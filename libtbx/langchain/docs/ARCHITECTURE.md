@@ -281,6 +281,22 @@ Persists workflow state across cycles:
   output files (e.g., map coefficients MTZ) and evaluate them through the best_files
   tracker. This ensures `best_files["map_coeffs_mtz"]` is populated even when the
   client doesn't track all output files.
+- **A cycle's metrics go to the files it wrote** — `session.written_in_cycle`
+  leaves out of a cycle's listed and found files those that are as they were
+  before the cycle ran (size and modification time, kept per cycle as
+  `input_file_stamps` for the files the command names and `output_file_stamps`
+  for the files listed or found; `removed_cycle_file_stamps` keeps those of
+  cycles removed by `cleanup_failed_cycles` or `remove_last_cycles`). A program that writes no file of a
+  category gives its metrics to the file of that category its command names; a
+  program whose definition lists no output file (`session.only_measures`) is
+  taken to have written none of the files it lists.
+  `record_result` asks once and saves the files kept with the cycle, by their
+  full paths (`written_files`, `found_files`); the rebuilds of the best files give the
+  cycle's metrics to those files; the rebuild on load also takes, as before, a
+  file found in the cycle's folder that the session does not know (not listed
+  or found for a cycle, not given by the user, not named by a command so far). With nothing to compare (a cycle that listed files and was
+  saved before these records, a project folder that was moved) every listed
+  file is kept.
 - **Duplicate detection** — `is_duplicate_command()` uses a two-tier check: exact
   match against all prior commands, then 80%-token-overlap against successful
   commands. The overlap heuristic now compares file tokens (basenames with
@@ -327,6 +343,8 @@ MTZ content inspection and per-program obs_labels selection:
   returns a dict describing each column group (anomalous intensities, merged
   intensities, amplitudes, R-free flags).  Keeps its answer for a file while the
   file is unchanged; never raises (returns None when the file cannot be read).
+- `observation_arrays(path)` — label string, anomalous flag, whether xtriage
+  accepts it and resolution limit of each array of intensities or amplitudes; empty when the file cannot be read.
 - `rfree_flags_found(path, test_flag_value=None)` — whether the routine
   phenix.refine selects its flags with finds flags in the file with that
   test flag value; used when the locked R-free file replaces the data file.
@@ -472,10 +490,15 @@ an earlier validation (`_changes_model`).  So a run recorded without its
 program name is not counted; the agent's own records name the program
 of every successful run.
 
-`needs_post_ligandfit_refine` is still read in the whole command of an
-entry that names its program: a later command that names a refined
-model ends the wait for a refinement after ligandfit, and one that
-names a ligandfit folder starts it again.
+`needs_post_ligandfit_refine` is also read from the program name (the
+program alone, where the name holds a whole command): a successful run of
+`phenix.ligandfit` starts the wait for a refinement and a successful run
+of `phenix.refine` or `phenix.real_space_refine` ends it, whatever the
+files and folders in the command are called.  A run whose result is
+empty and whose status is not a success counts as failed
+(`_run_failed`).  With the session's refinement on the user's skip list
+(`phenix.refine`, or `phenix.real_space_refine` in cryo-EM) the workflow
+engine does not hold the session for the wait (`get_workflow_state`).
 
 **Key functions:**
 - `get_program_done_flag_map()`: All programs → done flag names (from YAML)
@@ -497,14 +520,25 @@ done flag of a program on the skip list (`skip_programs`), so that the
 workflow moves on past its step, and lists each flag it set that way in
 `context["done_by_skip"]`. Where a done flag is read as evidence of what
 the program produced, `program_ran(context, flag)` is asked instead, and
-it is false for a flag set by a skip. Two things are read that way: the
-analysis is past only when xtriage (mtriage) has run or is itself
-skipped, or when a later program has really run; and phases exist only
-when autosol has really run (the step `build_from_phases`, and the two
-checks that let autobuild be offered and chosen). Before this, "skip
-autobuild" also skipped xtriage, and "skip autosol" offered autobuild
-with no phases. One rule is separate and unchanged: with a model file
-present, a skip of Phaser or autosol is taken as "the model is placed".
+it is false for a flag set by a skip. Three things are read that way:
+
+- the analysis is past only when xtriage (mtriage) has run or is itself
+  skipped, or when a later program has really run;
+- a skipped autosol gives no phases: neither for the step
+  `build_from_phases`, nor for `phases_for_autobuild`, the one condition
+  of the two checks that let autobuild be offered and chosen and of the
+  reason given when it is not. That condition is met by MR that ran, by
+  a skip of Phaser, by autosol that ran and by a placed model in the
+  history; not by a skip of autosol or of Voyager picard;
+- a high R-free after a refinement is read as a wrong MR solution only
+  when MR has really run (`_mr_ran`).
+
+Before this, "skip autobuild" also skipped xtriage, "skip autosol"
+offered autobuild with no phases, and "skip Phaser and autobuild" with a
+high R-free sent the run back to obtain a model. A skip of Phaser is
+read differently, and on purpose: it says that the structure is solved.
+With a model file present the model is taken as placed (a skip of
+autosol does not say that), and autobuild's phase check is passed.
 
 #### Summary Display (knowledge/summary_display.py)
 Configures session summary display from metrics.yaml:
@@ -5823,6 +5857,19 @@ the result could not be parsed — fail-safe: falls through to obtain_model).
 When the result is `"placed"`, `build_context` overrides `has_placed_model = True`
 so normal refinement routing takes over.
 
+For cryo-EM, `docked_since_needs_dock` is True once `phenix.dock_in_map` has
+run without failing: `"needs_dock"` is then a finding about the model before
+that docking and no longer routes to `dock_model`.  It is False again when a
+later `phenix.real_space_refine` fails with "Symmetry and/or box dimensions
+mismatch", or a later `phenix.map_correlations` finds the model outside the
+map or gives a correlation of 0.15 or less.  The record matters only when
+`placement_probe_result` is `"needs_dock"`.  The correlation of an entry is
+the first of `cc_mask`, `map_cc` and `cc_volume` that is a number; zero is one.
+The docking is run once, so when it has run and the finding stands the
+`dock_model` step offers no docking: the reason says that the docking ran
+(`dock_in_map_ran`: it ran without failing), and with no other program left
+the session stops and the reason also says what to check.
+
 The probe never repeats: `placement_probed = True` in `history_info` prevents
 `placement_uncertain` from being set on subsequent cycles.
 
@@ -6714,6 +6761,18 @@ refinement even when it appears as a phase-preferred program.
 After ligand fitting changes the model, re-refinement is scientifically
 required regardless of the current cycle count or R-free value.
 
+**Exception:** in the `refine` phase the target counts only after a
+refinement has completed in this session (`refine_count`, or `rsr_count`
+for cryo-EM, above 0). An R-free from a placement check or from model
+building does not take refinement off the list.
+
+**A stop the user asked for.** When a requested stop
+(`after_program` with `stop_after_requested`) reduces the list to `STOP`,
+`_apply_directives` sets `context["stop_requested_after"]`, and the
+reason reads "Stopping after <program> as requested (not done: ...)"
+in place of the "STUCK: ... Upload ..." text, which is kept for a
+session with nothing to go on with.
+
 The validation gate prevents stopping without validation: if R-free is below the success threshold or 3+ refinement cycles have completed, STOP is removed from valid_programs until validation runs.
 
 ## Client-Server Update Model
@@ -7204,13 +7263,67 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 1. **Detection**: After a program fails, the error output is matched against
    `detection_patterns` in `recoverable_errors.yaml`
 2. **Extraction**: Regex patterns extract the parameter name and available choices
-   from the error message
+   from the error message or, for the `ambiguous_data_labels` error,
+   from the command's log when the error text has no choices or its list is cut
 3. **Resolution**: A strategy selects the best choice based on program type and
    workflow context (e.g., anomalous vs merged data)
 4. **Storage**: The resolution is saved as a file-keyed recovery strategy in the
    session (`session.set_recovery_strategy`), and `force_retry_program` is set
 5. **Retry**: On the next cycle, `force_retry` bypasses the LLM's program choice,
    the command builder applies recovery flags, and the command is re-executed
+
+**Choices read from the command's log.** For `ambiguous_data_labels` and
+`ambiguous_experimental_phases` the choices are read from the error text.
+For `ambiguous_data_labels`, when the error text has none (`phenix.refine`
+prints the message with its choices and then a one-line `Sorry:`, and the
+client's error text starts at that line) or its list is cut (see "A list
+cut by the client" below), they are read from the log of
+the command, which the client passes as `full_log`
+(`ErrorAnalyzer._last_choices_block` has the rules): the last list of the
+step's error text or, if that has none, of what the program printed.  The
+list follows a line that starts with the error's `choices_header`
+(`Possible choices:`).  The nearest non-blank line before the list must
+match one of this error's `detection_patterns`; only rows of an `.mtz`
+file whose path has no space count as choices, as in the error text.
+After the list, only the text that names the parameter is read
+(`keyword_extraction`).  That name is recorded and shown with the
+recovery; the retry command takes its parameter from
+`data_label_parameters`.
+
+**A list cut by the client.**  The client passes the first 500
+characters of the error, so with long paths the list of choices is
+cut.  The list of the command's log is used when it is the same
+list with the rest of it: each choice of the error text at the same
+place, and the error text ending in its last choice (possibly cut
+short) or in the start of the log's next row.  If the step's own
+error text in the log is cut too, what the program printed is
+read; if the step's own list is whole, what the program printed
+is not looked at (it can be an older list that starts in the same
+way; whether the step's own list is cut is seen from the step's
+own text).  A step's own text that is cut inside its first row takes
+a printed list only if that list's first row starts in the same way.
+If the error text goes on in another way after its list, the
+list is complete and is used as it is
+(`ErrorAnalyzer._log_list_continues`,
+`test_list_cut_by_the_client_is_completed_from_the_log`).
+
+Not covered:
+
+- A log in which the program fails twice with this error and prints the
+  list only the first time: the first list is used.
+- `ambiguous_experimental_phases`: the log is not read. The recovery writes
+  the phases label to the parameter of the data label, where it would
+  replace a data label that the user set.
+- The same labels in two MTZ files: the label chosen cannot tell the files
+  apart, so the retry fails as the first run did.
+- `get_suggestion` (the hint shown when automatic recovery is off) is not
+  given the log.
+- A program that the client runs inside its own process (in GUI mode this
+  includes `phenix.refine`) writes the end of its log only after a
+  successful run, so the list is normally missing from the log.
+- A program that takes no label parameter (no entry in
+  `data_label_parameters`) gets the recovery, but its retry command is
+  built without the label.
 
 ### Recovery Parameter Injection (v112.74)
 
@@ -7254,6 +7367,108 @@ return dict to the top-level graph output.
   merged intensities and anomalous pairs). The agent picks the right array based on
   whether the program needs anomalous or merged data.  Resolution kind:
   `select_value`.
+  - *How the request is read.*  Whether it asks for anomalous data (for
+    the choice among data arrays and among arrays of experimental
+    phases, standard or anomalous Hendrickson-Lattman coefficients) is
+    read from the session when it has them: the user's own words
+    (`raw_advice`, with the README if one was read, searched for the
+    keywords) and the directives taken
+    from the advice (`use_experimental_phasing`, `use_mr_sad`).  When
+    `raw_advice` is there, the language model's rewrite of the advice is
+    not searched: its form has headings such as "Heavy atom type".  The
+    keywords (`context_keywords.anomalous_workflow`) are matched as
+    whole words, and not in the names of files.  A SAD or MAD
+    experiment type, or a phasing program in the history, asks for
+    anomalous data as before.
+  - *Which array is anomalous.*  The analyser runs in the client.  A
+    choice that its file holds is anomalous or merged as iotbx reads
+    the file (`ErrorAnalyzer._arrays_from_files`, with the reader
+    `mtz_inspector.observation_arrays`), whatever its names:
+    amplitudes with anomalous differences
+    (`F,SIGF,DANOF,SIGDANOF,ISYMF`) and pairs named `Iplus`/`Iminus`
+    are anomalous, `F_NADplus` or `FANCD2` are merged
+    (`test_arrays_are_classified_from_the_file`).  A choice that is not
+    found that way (a file that cannot be read here, a label cut by
+    the client) is classified by the names of its labels
+    (`label_patterns`); an anomalous name is never taken as merged
+    (iotbx can write `,merged` after the labels of Bijvoet pairs).
+    Among several merged arrays, one with a known name of merged data
+    (`IMEAN`, `FP`) is taken before another (the data of a derivative);
+    if none has a known name, the first array that is not anomalous;
+    if all are anomalous, the first one listed.
+  - *xtriage and the phasing programs.*  The programs of
+    `program_data_preferences.anomalous_when_present` (`phenix.xtriage`)
+    and those of the `anomalous` list that have an entry in
+    `data_label_parameters` (`phenix.autosol`) get the anomalous array
+    whenever one file has all the choices and at least one of them is an array
+    of anomalous observations (with several it is not known which is
+    meant, and the first is taken), whatever the request
+    says and whichever program stopped (a file
+    with native merged data and the pairs of a derivative is not told
+    from one data set: xtriage then measures the derivative, unless
+    the pairs stop at clearly lower resolution, see below): xtriage
+    measures the anomalous signal, and the workflow offers experimental
+    phasing from what it reports.  (So a plain request on such a file can
+    now lead to phasing: with no model, autosol is offered beside
+    predict_and_build; after molecular replacement the workflow runs
+    autosol, MR-SAD, before any refinement, unless the model is
+    already confirmed as placed.)  The recovery's flags carry that array
+    under the label parameter of each of these programs, and the command
+    builder gives a program the flag that names its own label parameter.
+    The stored label, which the other programs that have an entry in
+    `data_label_parameters` get, is the choice that the request asks
+    for (the anomalous array if a phasing program, `phenix.autosol`,
+    is the first to stop on the file, as before).  The client stores one
+    recovery for a file, at the first program that stops on the
+    ambiguity (often xtriage), so a refinement after a later phasing
+    run also gets the stored label of that file.
+  - *The label.*  The stored label and the flags hold the first column
+    name of the array.  It selects that array alone, also when it is
+    part of another array's names (`F` beside `F(+)`): iotbx prefers the
+    array that has the whole label
+    (`test_first_label_selects_one_array_in_iotbx`).
+  - *An anomalous array that xtriage does not accept, or of lower
+    resolution.*  Where the file can be read: xtriage and autosol get
+    the anomalous array against the request only if `phenix.xtriage`'s
+    own check of its input accepts it
+    (`check_for_pathological_input_data`: at least 10% complete, at
+    least 25 acentric reflections, more than one plane); otherwise
+    xtriage would stop where it ran before (unless autosol is itself
+    the program that stopped: its choice is then stored for the file).
+    A request for anomalous data takes the first anomalous array that
+    xtriage accepts, if there is one.  xtriage has a second condition:
+    the resolution limit of the anomalous array and that of the array
+    the other programs get differ by at most
+    `anomalous_max_d_min_ratio` (1.05), either way.  The session takes
+    the resolution of the data from what xtriage reports, so pairs to
+    3.2 A beside native data to 1.8 A (a second data set in the file)
+    would set 3.2 A for the programs that follow.  xtriage then gets
+    the merged array, as before, and autosol the pairs.  The check is
+    made on the array as it is in the file, before any resolution cut
+    given to xtriage.  Of several anomalous arrays the first that
+    passes is taken, and autosol gets the array that xtriage gets
+    (the signal measured is that of the data phased); the first
+    array that xtriage's check accepts only if none passes for
+    xtriage.  If any anomalous choice was read from its file, one that
+    was not found there is not taken.  Labels that the message lists
+    for several files are judged by all of those files (accepted in
+    each; the lowest resolution).
+  - *Not covered.*  For a file that cannot be read, pairs with names
+    such as `Iplus`/`Iminus` are not known as anomalous.  An anomalous
+    array that iotbx does not list among the choices (it lists the
+    arrays with the best score) is not looked for.  "Molecular
+    replacement phasing" counts as a request for anomalous data
+    (`phasing`), and so does a folder named on its own
+    (`/data/sad/run1`); the name of a file is left out with its folders.
+    A refusal with a keyword ("do not use the anomalous
+    data") counts as a request; array names in the user's words are not
+    read; an atom type among the directives is not read (the rule-based
+    extractor sets one for any mention of zinc, iron or sulfur).
+  - *Order of update.*  The choice is made in the client and the command
+    is built on the server.  With a client that has this rule and a
+    server that does not, xtriage and autosol get the stored label
+    (the merged array for a plain request), so the server is updated
+    first.
 - **`ambiguous_experimental_phases`**: MTZ file contains multiple phase arrays.
   The agent selects standard vs anomalous HL coefficients based on context.
   Resolution kind: `select_value`.
@@ -7521,6 +7736,9 @@ The agent supports these resolution kinds:
 - **`label_patterns`**: How to classify data labels as anomalous or merged
 - **`program_data_preferences`**: Which programs need anomalous vs merged data
 - **`context_keywords`**: Workflow hints from user advice (e.g., "SAD" → anomalous)
+- **`data_label_parameters`**: The label parameter of each program
+- **`anomalous_max_d_min_ratio`**: When an anomalous array of lower
+  resolution is not given to xtriage against the request
 
 ### Adding a New Recoverable Error
 
@@ -7549,7 +7767,9 @@ The agent supports these resolution kinds:
 After a program succeeds with a selected label (e.g., `obs_labels=I(+)`), the
 recovery strategy for that MTZ file is NOT cleared.  The ambiguity is a property
 of the MTZ file, not the program.  Downstream programs (phaser, refine) that use
-the same MTZ also need the label selection.
+the same MTZ also need the label selection.  They get the stored label,
+which can differ from the label that the failed program was retried with
+(`phenix.xtriage`, see `anomalous_when_present`).
 
 ### Key Files
 
@@ -7692,7 +7912,7 @@ The agent generates structured summaries of completed sessions with optional LLM
 3. **Input Section**: Files, user advice, experiment type, resolution
 4. **Input Data Quality**: Metrics from xtriage/mtriage (resolution, completeness, twinning)
 5. **Workflow Path**: High-level description of strategy taken
-6. **Steps Performed**: Table of all cycles with key metrics
+6. **Steps Performed**: Table of the program cycles with result (OK, FAILED, FAILED*) and key metric; below it, the stages of the plan that were not run (rules: `_plan_stages_not_run`)
 7. **Final Quality**: Final metrics with quality assessments
 8. **Key Output Files**: Output files from the session with relative paths
 9. **Failure Diagnosis** *(only on fatal error)*: Path to `ai_failure_diagnosis.html` — shown when the session ended due to a diagnosable terminal failure; see [Diagnosable Terminal Errors](#diagnosable-terminal-errors)

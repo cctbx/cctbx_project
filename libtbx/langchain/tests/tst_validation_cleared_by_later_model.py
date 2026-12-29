@@ -406,9 +406,10 @@ def test_failure_in_status_keeps_validation():
 
 def test_pdbtools_model_is_validated_before_complete():
   """refine, validate, ligandfit, pdbtools: the model with the ligand is
-  not the validated one.  Where no refinement follows (the pdbtools
-  command names a refined model, which ends the wait for a refinement
-  after ligandfit), the step is the validation, not complete."""
+  not the validated one, and it has not been refined.  The step is the
+  refinement (a file of the pdbtools command named as a refined model
+  does not end the wait for it); after the refinement the step is the
+  validation, not complete."""
   ligandfit = _entry("phenix.ligandfit",
     "data=refine_001_001.mtz model=refine_001_001.pdb ligand=lig.pdb")
   pdbtools = _entry("phenix.pdbtools", "refine_001_001.pdb "
@@ -418,15 +419,25 @@ def test_pdbtools_model_is_validated_before_complete():
   names = _names(1) + ["lig.pdb", "ligand_fit_1_1.pdb",
                        "refine_001_001_with_ligand.pdb"]
   info = workflow_state._analyze_history(history)
-  assert_equal(info["needs_post_ligandfit_refine"], False,
+  assert_equal(info["needs_post_ligandfit_refine"], True,
     "needs_post_ligandfit_refine")
   assert_equal(info["validation_done"], False, "validation_done")
   state = workflow_state.detect_workflow_state(
     history, names, files_local=False)
   print("  state=%s valid=%s" % (state["state"], state["valid_programs"]))
+  assert_equal(state["step_info"]["step"], "refine", "step")
+  assert_in("phenix.refine", state["valid_programs"], "valid programs")
+  history.append(_refine(0.21, 2))
+  names = _names(2) + names
+  info = workflow_state._analyze_history(history)
+  assert_equal(info["needs_post_ligandfit_refine"], False,
+    "needs_post_ligandfit_refine after the refinement")
+  assert_equal(info["validation_done"], False, "validation_done")
+  state = workflow_state.detect_workflow_state(
+    history, names, files_local=False)
   assert_equal(state["step_info"]["step"], "validate", "step")
   assert_in("phenix.molprobity", state["valid_programs"], "valid programs")
-  history.append(_molprobity("refine_001_001_with_ligand.pdb"))
+  history.append(_molprobity("refine_002_001.pdb"))
   state = workflow_state.detect_workflow_state(
     history, names, files_local=False)
   assert_equal(state["state"], "complete", "state after the validation")

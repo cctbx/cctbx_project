@@ -233,16 +233,6 @@ def _contents_and_ligand_conformers(hierarchy):
     "CO", "NA", "K", "CL", "CD", "HG", "PT",
     "AU", "AG", "PB", "SR", "BA", "RB", "CS",
   ])
-  _STD_AA = frozenset([
-    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN",
-    "GLU", "GLY", "HIS", "ILE", "LEU", "LYS",
-    "MET", "PHE", "PRO", "SER", "THR", "TRP",
-    "TYR", "VAL", "MSE", "UNK", "SEC", "PYL",
-  ])
-  _STD_NA = frozenset([
-    "DA", "DT", "DG", "DC", "DU",
-    "A", "T", "G", "C", "U",
-  ])
 
   # The entry of each ligand by (name, chain, resid):
   # alternate conformers, models and segments of a chain
@@ -290,7 +280,7 @@ def _contents_and_ligand_conformers(hierarchy):
               and resname not in n_ligand):
           if resname not in ion_names:
             ion_names.append(resname)
-        elif resname in _STD_AA or resname in _STD_NA:
+        elif _is_amino_acid(resname) or _is_nucleotide(resname):
           is_residue = True
         elif n_conformer[resname] > 3:
           # Non-standard, multi-atom -> ligand candidate
@@ -440,7 +430,9 @@ def _chain_completeness(model, sequence_path=None):
   Walks the model hierarchy to report built residues,
   gaps in numbering, average B-factor, and disordered
   fraction per chain. If a sequence file is provided,
-  compares against expected residue counts.
+  the expected count of a protein chain found in it is
+  the length of its sequence; that of every other chain
+  comes from its residue numbers.
 
   "Disordered fraction" = fraction of residues with
   average B-factor > 2x the chain average, OR with
@@ -452,8 +444,9 @@ def _chain_completeness(model, sequence_path=None):
 
   Args:
     model: cctbx model object.
-    sequence_path: str or None. Path to FASTA/PIR
-      sequence file for expected residue counts.
+    sequence_path: str or None. Path to a sequence
+      file (FASTA or plain sequence; a PIR file is not
+      used: see _expected_lengths_from_sequence).
 
   Returns:
     list of {chain_id, residues_built,
@@ -475,6 +468,44 @@ def _chain_completeness(model, sequence_path=None):
     return []
 
 
+def _is_amino_acid(resname):
+  """True for a residue name that iotbx.pdb.amino_acid_codes has a
+  one-letter code for: the amino acids that the model contents and
+  the chain completeness count as residues."""
+  try:
+    from iotbx.pdb.amino_acid_codes import one_letter_given_three_letter
+  except ImportError:
+    return False
+  return resname in one_letter_given_three_letter
+
+
+def _residue_class(resname):
+  """The class of a residue name, as
+  iotbx.pdb.common_residue_names_get_class gives it."""
+  try:
+    from iotbx.pdb import common_residue_names_get_class
+  except ImportError:
+    return None
+  return common_residue_names_get_class(resname)
+
+
+# The nucleotides that are counted as residues.  The class
+# common_rna_dna of iotbx.pdb.common_residue_names_get_class is not
+# used for them: it has the names of CNS (ADE, CYT, GUA, THY, URI),
+# which in a PDB file of today are ligands (ADE is adenine), and DU
+# is in no nucleotide class of it.
+_NUCLEOTIDES = frozenset([
+  "DA", "DT", "DG", "DC", "DU",
+  "A", "T", "G", "C", "U",
+])
+
+
+def _is_nucleotide(resname):
+  """True for a nucleotide that the model contents and the chain
+  completeness count as a residue."""
+  return resname in _NUCLEOTIDES
+
+
 def _chain_completeness_inner(model, sequence_path):
   """Inner chain completeness. May raise."""
   hierarchy = model.get_hierarchy()
@@ -482,21 +513,9 @@ def _chain_completeness_inner(model, sequence_path):
   # --- Read expected chain lengths from sequence ---
   expected_lengths = {}
   if sequence_path and os.path.isfile(sequence_path):
-    expected_lengths = _read_sequence_lengths(
-      sequence_path
+    expected_lengths = _expected_lengths_from_sequence(
+      hierarchy, sequence_path
     )
-
-  # Standard residue names (protein + nucleic acid)
-  _STD_AA = frozenset([
-    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN",
-    "GLU", "GLY", "HIS", "ILE", "LEU", "LYS",
-    "MET", "PHE", "PRO", "SER", "THR", "TRP",
-    "TYR", "VAL", "MSE", "UNK", "SEC", "PYL",
-  ])
-  _STD_NA = frozenset([
-    "DA", "DT", "DG", "DC", "DU",
-    "A", "T", "G", "C", "U",
-  ])
 
   # The segments of each chain ID in the first model
   chain_ids = []
@@ -529,8 +548,7 @@ def _chain_completeness_inner(model, sequence_path):
         continue
       ag = ags[0]
       resname = ag.resname.strip()
-      if resname not in _STD_AA and \
-          resname not in _STD_NA:
+      if not (_is_amino_acid(resname) or _is_nucleotide(resname)):
         continue
 
       res_idx = n_residues
@@ -637,35 +655,168 @@ def _chain_completeness_inner(model, sequence_path):
   return results
 
 
-def _read_sequence_lengths(sequence_path):
-  """Read chain lengths from a FASTA/PIR sequence file.
+def _sequences_of_file(sequence_path):
+  """The sequences of a sequence file, each as its letters in upper
+  case, or None for a file that is not used.  Read here, not with
+  iotbx.bioinformatics: any_sequence_format joins sequences parted by
+  a blank line into one, and get_sequences leaves out a character it
+  does not know without saying so.
 
-  Returns dict of {chain_id: residue_count}.
-  Very forgiving parser — skips malformed entries.
+  A line that begins with > is a name and begins a sequence.  A line
+  that begins with ; is a comment.  A blank line, and a * at the end
+  of a line, end a sequence (PHENIX programs take a blank line as the
+  end of a chain).  Any other line is sequence, whatever it says: its
+  letters, with spaces and digits left out (a layout of PHENIX's
+  wizards has a residue number on a line of its own).
+
+  Not used: a file with anything but letters in a line of sequence,
+  and a file with a name in the form of a PIR name (> and two
+  characters, then ;, with or without spaces after the >), where the
+  next line may be a title or the sequence."""
+  import io
+  import re
+  sequences = []
+  letters = None  # the parts of the sequence being read
+  with io.open(sequence_path, encoding="utf-8", errors="replace") as f:
+    for line in f:
+      line = line.strip().lstrip(u"\ufeff")
+      if line.startswith(">") or not line:
+        if line[1:].lstrip()[2:3] == ";":
+          return None
+        if letters:
+          sequences.append("".join(letters))
+        letters = None
+        continue
+      if line.startswith(";"):
+        continue
+      text = "".join(c for c in line if not (c.isspace() or c.isdigit()))
+      ends = text.endswith("*")
+      if ends:
+        text = text[:-1]
+      if text and not re.match("[A-Za-z]+$", text):
+        return None
+      if letters is None:
+        letters = []
+      letters.append(text.upper())
+      if ends:
+        sequences.append("".join(letters))
+        letters = None
+  if letters:
+    sequences.append("".join(letters))
+  return sequences
+
+
+def _expected_lengths_from_sequence(hierarchy, sequence_path,
+    min_residues=6):
+  """The expected number of residues of each protein chain, from a
+  sequence file (see _sequences_of_file).
+
+  Each protein chain of the model is matched to a sequence of the file
+  by its residues, not by the name of the sequence: a name is rarely a
+  chain ID.  The amino acids that the chain completeness counts
+  (_is_amino_acid) are written as their one-letter codes,
+  all segments of a chain ID one after the other in the order of the
+  file, with one place of any residue
+  for each residue number passed over (a number with no residue, or
+  with a residue that is not counted: a modified residue); a chain ID
+  is given the length of a sequence when this is found in the sequence
+  as it stands.  So every counted residue is the same as in the
+  sequence, and the sequence has as many residues in a gap as the
+  residue numbers leave out (a gap wider than the sequence allows, or
+  a residue left out with the numbers running on, is no agreement).
+  An unknown residue (UNK) is the X of a sequence and no other letter.
+
+  A chain ID is left out (the caller then counts it from its residue
+  numbers) when:
+    - it has a nucleotide (_is_nucleotide): a DNA or RNA chain is not
+      matched (a few nucleotides are found by chance in a long RNA);
+    - it has fewer than min_residues counted residues (one or two
+      residues are found in nearly any sequence);
+    - its residue numbers go down (two copies under one chain ID);
+    - a residue number of it does not stand for one place of the
+      sequence: two counted residues have one number and insertion
+      code (two segments that meet at one number), or a residue that
+      is not counted, other than a water, has an insertion code or
+      the number of another residue that is no water (a modified
+      residue at 3A, or at 4 before a residue at 4A or beside a
+      second modified residue at 4, has no place in the numbers);
+    - it is found in no sequence, or in sequences of different lengths
+      (a fragment found in a whole construct and in a shorter one, a
+      tag that two proteins share: which of them the chain is cannot
+      be told);
+    - it is found in a sequence written in the letters of DNA and RNA
+      alone, those for a nucleotide that is one of several among them
+      (A, C, G and T are amino acids too).
+
+  Returns dict of {chain_id: residue_count}, the count being that of
+  the letters of the sequence; {} where nothing can be read (no
+  sequence in the file, a file that is not used, a model file with
+  several models, or any error).
   """
   result = {}
   try:
-    from iotbx import bioinformatics
-    seqs = bioinformatics.any_sequence_format(
-      file_name=sequence_path
-    )
-    if seqs and hasattr(seqs, 'sequence'):
-      # Single sequence
-      result["A"] = len(seqs.sequence)
-    elif seqs:
-      # Multiple sequences
-      for i, seq_obj in enumerate(seqs):
-        seq = getattr(seq_obj, 'sequence', '')
-        name = getattr(seq_obj, 'name', '')
-        # Try to extract chain ID from name
-        cid = name.strip()[:1].upper() if name \
-          else chr(65 + i)  # A, B, C...
-        if seq:
-          result[cid] = len(seq)
+    import re
+    from iotbx.pdb.amino_acid_codes import (
+      one_letter_given_three_letter, validate_sequence)
+    texts = set(_sequences_of_file(sequence_path) or ())
+    models = hierarchy.models()
+    if not texts or len(models) != 1:
+      return result
+    pieces = {}        # chain ID -> the pattern of its residues, in parts
+    last = {}          # chain ID -> the number of its last residue
+    left_out = set()   # chain IDs that are not matched (see above)
+    counted = {}       # chain ID -> (number, insertion code), counted
+    others = {}        # chain ID -> the same, not counted and no water
+    for chain_obj in models[0].chains():
+      cid = chain_obj.id.strip()
+      for rg in chain_obj.residue_groups():
+        ags = rg.atom_groups()
+        if not ags:
+          continue
+        resname = ags[0].resname.strip()
+        if _is_nucleotide(resname):
+          left_out.add(cid)
+        number = rg.resseq_as_int()
+        identity = (number, rg.icode.strip())
+        if not _is_amino_acid(resname):
+          if _residue_class(resname) != "common_water":
+            others.setdefault(cid, []).append(identity)
+          continue
+        counted.setdefault(cid, []).append(identity)
+        passed_over = 0
+        if cid in last:
+          if number < last[cid]:
+            left_out.add(cid)
+          # (10 and 10A have one number: nothing is passed over)
+          passed_over = max(0, number - last[cid] - 1)
+        last[cid] = number
+        if passed_over:
+          pieces[cid].append(".{%d}" % passed_over)
+        pieces.setdefault(cid, []).append(
+          one_letter_given_three_letter[resname])
+    for cid in pieces:
+      if cid in left_out or len(counted[cid]) < min_residues:
+        continue
+      # A residue number stands for one place of the sequence
+      numbers = set(number for number, icode in counted[cid])
+      not_counted = others.get(cid, [])
+      if (len(set(counted[cid])) != len(counted[cid])
+          or len(set(not_counted)) != len(not_counted)
+          or [1 for number, icode in not_counted
+            if icode or number in numbers]):
+        continue
+      found = re.compile("".join(pieces[cid])).search
+      found_in = [text for text in texts if found(text)]
+      if (len(set(len(text) for text in found_in)) == 1
+          and not [text for text in found_in
+            if not validate_sequence(text, protein=False,
+              nucleic_acid=True, strict_nucleic_acid=False)]):
+        result[cid] = len(found_in[0])
   except Exception:
-    # Non-critical — completeness will be estimated
-    # from residue numbering instead.
-    pass
+    # Non-critical: the caller counts from the residue numbers.
+    logger.debug(
+      "_expected_lengths_from_sequence failed", exc_info=True)
+    return {}
   return result
 
 
@@ -760,16 +911,9 @@ def _validate_data_model_inner(model, data_path,
 
   # Collect protein CCs for Z-score computation
   protein_ccs = []
-  _STD_AA = frozenset([
-    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN",
-    "GLU", "GLY", "HIS", "ILE", "LEU", "LYS",
-    "MET", "PHE", "PRO", "SER", "THR", "TRP",
-    "TYR", "VAL", "MSE",
-  ])
-
   for r in rsc_result:
     resname = r.residue.resname.strip()
-    if resname in _STD_AA:
+    if _residue_class(resname) == "common_amino_acid":
       cc = getattr(r, 'cc', None)
       if cc is not None:
         protein_ccs.append(float(cc))

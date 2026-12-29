@@ -538,9 +538,8 @@ def _categorize_files(available_files, ligand_hints=None, files_local=True):
     #
     # Ensure ALL .ccp4/.mrc/.map files appear in at least one map
     # category.  The YAML categorizer may not match simple filenames
-    # like "map.mrc" if patterns are too specific.  The hardcoded
-    # categorizer has its own safety net (line ~852), but this runs
-    # for BOTH YAML and hardcoded paths.
+    # like "map.mrc" if patterns are too specific.  Runs after both
+    # the YAML and the hardcoded categorizer.
     try:
         _all_maps = set()
         for _mcat in ("full_map", "half_map",
@@ -921,49 +920,6 @@ def _categorize_files(available_files, ligand_hints=None, files_local=True):
                         if f in files.get(subcat, []):
                             files[subcat].remove(f)
 
-    except Exception:
-        pass  # Safety net must not break categorization
-
-    # Post-processing: Map extension safety net (Fix 6, v115).
-    #
-    # Ensure ALL .ccp4/.mrc/.map files appear in at least one map
-    # category.  Some tutorials (actin_sharpen_local_resolution)
-    # have map files that fall through the YAML and hardcoded
-    # categorizers, producing 0 files in original_files.
-    #
-    # Categorize by filename pattern:
-    #   'half' in name → half_map
-    #   everything else → full_map
-    try:
-        all_maps = set()
-        for cat in ("full_map", "half_map",
-                    "optimized_full_map", "sharpened",
-                    "map"):
-            for f in files.get(cat, []):
-                all_maps.add(f)
-
-        for f in available_files:
-            if not f:
-                continue
-            _, ext = os.path.splitext(f.lower())
-            if ext not in _MAP_EXTENSIONS:
-                continue
-            if f in all_maps:
-                continue
-            # Uncategorized map file — rescue it
-            bn = os.path.basename(f).lower()
-            if "half" in bn:
-                dest = "half_map"
-            else:
-                dest = "full_map"
-            if dest not in files:
-                files[dest] = []
-            files[dest].append(f)
-            # Also add to parent 'map' category
-            if "map" not in files:
-                files["map"] = []
-            if f not in files["map"]:
-                files["map"].append(f)
     except Exception:
         pass  # Safety net must not break categorization
 
@@ -1999,32 +1955,16 @@ def _read_mtz_array_labels(filepath):
 
     Returns list of (label_string, is_anomalous) tuples,
     or empty list if iotbx unavailable or file unreadable.
+    The file is read by mtz_inspector.observation_arrays.
     """
     try:
         try:
-            from iotbx.reflection_file_reader import (
-                any_reflection_file)
+            from libtbx.langchain.agent.mtz_inspector import (
+                observation_arrays)
         except ImportError:
-            from iotbx import reflection_file_reader
-            any_reflection_file = (
-                reflection_file_reader
-                .any_reflection_file)
-
-        reader = any_reflection_file(filepath)
-        if reader is None:
-            return []
-        arrays = reader.as_miller_arrays()
-        obs_arrays = []
-        for ma in arrays:
-            if ma.is_xray_intensity_array():
-                label = ma.info().label_string()
-                is_anom = ma.anomalous_flag()
-                obs_arrays.append((label, is_anom))
-            elif ma.is_xray_amplitude_array():
-                label = ma.info().label_string()
-                is_anom = ma.anomalous_flag()
-                obs_arrays.append((label, is_anom))
-        return obs_arrays
+            from agent.mtz_inspector import observation_arrays
+        return [(found[0], found[1])
+                for found in observation_arrays(filepath)]
     except Exception:
         return []
 
@@ -2420,6 +2360,14 @@ def _analyze_history(history):
         # Placement probe results (Tier 3)
         "placement_probed": False,
         "placement_probe_result": None,
+        # dock_in_map ran without failing, and nothing since has found
+        # its model misplaced (a real_space_refine that failed with
+        # "Symmetry and/or box dimensions mismatch"; a map_correlations
+        # that found it outside the map, or gave a correlation as low
+        # as "needs docking")
+        "docked_since_needs_dock": False,
+        # dock_in_map ran without failing (not taken back)
+        "dock_in_map_ran": False,
     }
 
     # Initialize done flags and count fields from YAML (single source of truth)
@@ -2590,10 +2538,19 @@ def _analyze_history(history):
         # Track whether refinement is needed after ligandfit.
         # After ligandfit adds a ligand, the complex always needs re-refinement.
         # This flag is True when ligandfit succeeded but no refine happened after.
-        if named and not _is_failed_result(result):
-            if "ligandfit" in combined:
+        # Read from the name of the program that ran: a file or folder
+        # of the command named after a program (refine_001_001.pdb,
+        # LigandFit_run_1_/) neither ends nor starts the wait.  Nor
+        # does a run that failed, also one with an empty result whose
+        # status is not a success (_run_failed).
+        if named and not _run_failed(result, entry.get("status")):
+            # (the program alone, where the name holds a whole command)
+            ran = _program_and_arguments(prog, cmd)[0]
+            if "ligandfit" in ran:
                 info["needs_post_ligandfit_refine"] = True
-            elif "refine" in combined and "real_space" not in combined:
+            elif "refine" in ran:
+                # (phenix.refine, or phenix.real_space_refine: the
+                # refinement of a cryo-EM session)
                 info["needs_post_ligandfit_refine"] = False
 
         # A validation counts for the model it was run on.  A later
@@ -2672,16 +2629,20 @@ def _analyze_history(history):
                 #   obtain_model → predict/dock fallback.
                 _is_xray_probe = ("model_vs_data" in _ecomb and not _seen_refine_or_dock)
                 _is_cryoem_probe = ("map_correlations" in _ecomb and not _seen_refine_or_dock)
+                _rl = (_result or "").lower()
+                _outside_signals = [
+                    "entirely outside map",
+                    "outside map",
+                    "model is outside",
+                    "model entirely outside",
+                    "stopping as model",
+                ]
+                _model_outside = any(s in _rl for s in _outside_signals)
+                if "map_correlations" in _ecomb and _model_outside:
+                    # evidence from after any docking so far
+                    info["docked_since_needs_dock"] = False
                 if _is_cryoem_probe or _is_xray_probe:
-                    _rl = (_result or "").lower()
-                    _outside_signals = [
-                        "entirely outside map",
-                        "outside map",
-                        "model is outside",
-                        "model entirely outside",
-                        "stopping as model",
-                    ]
-                    if any(s in _rl for s in _outside_signals):
+                    if _model_outside:
                         # Hard evidence: model is not in the map at all
                         info["placement_probed"] = True
                         info["placement_probe_result"] = "needs_dock"
@@ -2701,7 +2662,6 @@ def _analyze_history(history):
                 # cell doesn't match the data cell → needs MR.
                 # Set placement_probed so the next cycle routes to
                 # dock_in_map (cryo-EM) or phaser (X-ray).
-                _rl = (_result or "").lower()
                 _sym_mismatch_signals = [
                     "symmetry and/or box",
                     "dimensions mismatch",
@@ -2722,11 +2682,20 @@ def _analyze_history(history):
                         info["placement_probe_result"] = (
                             "needs_dock" if _is_rsr
                             else "needs_mr")
+                    if _is_rsr:
+                        # evidence from after any docking so far
+                        info["docked_since_needs_dock"] = False
                 continue   # Ignore failed cycles for remaining detection
 
             # Once refinement or docking has run, anything after is validation
             if _refines_or_docks(_ecomb):
                 _seen_refine_or_dock = True
+            if ("dock_in_map" in _ecomb and
+                    not _run_failed(_result, _entry.get("status"))):
+                # a "needs docking" found so far is of the model
+                # before this docking
+                info["docked_since_needs_dock"] = True
+                info["dock_in_map_ran"] = True
 
             # model_vs_data before any refine → X-ray placement probe
             if "model_vs_data" in _ecomb and not _seen_refine_or_dock:
@@ -2784,34 +2753,34 @@ def _analyze_history(history):
                         except (ValueError, TypeError):
                             pass
 
-            # map_correlations before any refine/dock → cryo-EM placement probe
-            if "map_correlations" in _ecomb and not _seen_refine_or_dock:
-                _analysis = _entry.get("analysis", _entry.get("metrics", {}))
-                _cc = None
-                if isinstance(_analysis, dict):
-                    _cc = (_analysis.get("cc_mask") or _analysis.get("map_cc")
-                           or _analysis.get("cc_volume"))
-                if _cc is not None:
-                    try:
-                        _cc = float(_cc)
-                        info["placement_probed"] = True
-                        info["placement_probe_result"] = (
-                            "placed" if _cc > 0.15 else "needs_dock"
-                        )
-                    except (ValueError, TypeError):
-                        pass
+            # map_correlations before any refine/dock → cryo-EM placement
+            # probe.  After one, a correlation as low as "needs docking"
+            # is evidence from after any docking so far.
+            if "map_correlations" in _ecomb:
+                _cc = _map_cc_of(_entry)
+                if _cc is not None and not _seen_refine_or_dock:
+                    info["placement_probed"] = True
+                    info["placement_probe_result"] = (
+                        "placed" if _cc > MAP_CC_NEEDS_DOCK else "needs_dock"
+                    )
+                elif _cc is not None and _cc <= MAP_CC_NEEDS_DOCK:
+                    info["docked_since_needs_dock"] = False
 
     # ── Post-probe correction: unset validation_done if it was set by a ─────
-    # placement probe rather than actual post-refinement validation.
+    # placement probe rather than a validation after a refinement or docking.
     # model_vs_data has done_tracking.flag = "validation_done" in YAML,
     # so _set_done_flags() always sets it.  But if model_vs_data ran BEFORE
-    # any refinement (i.e. as a placement probe), it's not real validation.
+    # any refinement or docking (i.e. as a placement probe), it's not real
+    # validation.
     # Leaving it set causes the workflow to think validation is complete and
     # skip to "complete" phase prematurely.
     if info.get("placement_probed") and info.get("validation_done"):
-        # Check if any validation program ran AFTER refinement
+        # Check if any validation program ran AFTER a refinement or a
+        # docking (the steps after which the placement-probe pass
+        # above reads model_vs_data and map_correlations as
+        # validations: _refines_or_docks)
         _validation_after_refine = False
-        _seen_refine = False
+        _seen_refine = False  # a refinement or a docking
         for _entry in (history or []):
             if not isinstance(_entry, dict):
                 continue
@@ -2821,7 +2790,7 @@ def _analyze_history(history):
             if _run_failed(_entry.get("result", ""), _entry.get("status")):
                 continue
             _ep = (_entry.get("program") or "").lower()
-            if "refine" in _ep and "model_vs_data" not in _ep:
+            if _refines_or_docks(_ep):
                 _seen_refine = True
             if _seen_refine and _ep in ("phenix.molprobity", "phenix.model_vs_data",
                                          "phenix.map_correlations", "phenix.validation_cryoem"):
@@ -2882,6 +2851,30 @@ def _refines_or_docks(ran):
     return (("refine" in ran and "real_space" not in ran and
              "model_vs_data" not in ran) or
             "dock_in_map" in ran or "real_space_refine" in ran)
+
+
+# A map correlation up to this says that the model is not placed in
+# the map ("needs docking").
+MAP_CC_NEEDS_DOCK = 0.15
+
+
+def _map_cc_of(entry):
+    """Return the map correlation a history entry reports as a float:
+    the first of cc_mask, map_cc and cc_volume that is a finite number
+    (a correlation of zero is one; True and False are none), or
+    None."""
+    try:
+        from libtbx.langchain.agent.workflow_engine import _finite_number
+    except ImportError:
+        from agent.workflow_engine import _finite_number
+    analysis = entry.get("analysis", entry.get("metrics", {}))
+    if not isinstance(analysis, dict):
+        return None
+    for name in ("cc_mask", "map_cc", "cc_volume"):
+        value = _finite_number(analysis.get(name))
+        if value is not None:
+            return value
+    return None
 
 
 def _program_and_arguments(program, command):
@@ -3281,22 +3274,18 @@ def validate_program_choice(chosen_program, workflow_state):
                 # Lazy import to avoid circular dependencies
                 try:
                     from libtbx.langchain.agent.workflow_engine import (
-                        program_ran)
+                        phases_for_autobuild, program_ran)
                 except ImportError:
-                    from agent.workflow_engine import program_ran
-                # a skipped autosol has produced no phases
-                phasing_done = (
-                    context.get("phaser_done") or
-                    program_ran(context, "autosol_done")
-                )
-                placed_from_history = context.get(
-                    "has_placed_model_from_history")
-                if not phasing_done and not placed_from_history:
+                    from agent.workflow_engine import (
+                        phases_for_autobuild, program_ran)
+                # a skipped autosol has produced no phases (and is
+                # reported below as not done)
+                if not phases_for_autobuild(context):
                     error = (
                         "phenix.autobuild requires a phased MTZ "                        "(PHIB/FOM columns). Run phenix.phaser or "                        "phenix.autosol first to obtain phase information. "                        "Current state: phaser_done=%s, autosol_done=%s."
                     ) % (
                         context.get("phaser_done", False),
-                        context.get("autosol_done", False),
+                        program_ran(context, "autosol_done"),
                     )
                     return False, error
         # P6 fix: predict_and_build guard for autosol.

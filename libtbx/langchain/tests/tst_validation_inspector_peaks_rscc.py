@@ -969,6 +969,21 @@ def _check_ligand_rscc(with_map_coefficients):
     "%s: RSCC of the ligand in place %r, expected > 0.9"
     % (what, good["rscc"])
   )
+  # The protein residues of the Z-score are the 20 amino
+  # acids and MSE: with every residue named UNK there
+  # are none, and no Z-score.
+  if with_map_coefficients:
+    unknown = _model("\n".join(
+      line[:17] + "UNK" + line[20:]
+      if line.startswith("ATOM") and line[21] in "AB" else line
+      for line in _ligand_text(RING_CENTER).splitlines()) + "\n")
+    entry = _only_ligand(
+      _silent(
+        vi._validate_data_model_inner, unknown, mtz, map_coeffs
+      ),
+      what + ", residues named UNK",
+    )
+    assert entry["rscc_z"] is None, entry
   assert bad["rscc"] < good["rscc"] - 0.3, (
     "%s: RSCC displaced %r, in place %r"
     % (what, bad["rscc"], good["rscc"])
@@ -1867,13 +1882,17 @@ def test_no_completeness_where_residue_numbers_repeat():
   # With the length of the sequence (a stand-in gives it here)
   import shutil, tempfile
   folder = tempfile.mkdtemp(prefix="tst_completeness_")
-  real = vi._read_sequence_lengths
+  real = vi._expected_lengths_from_sequence
+
+  def stand_in(lengths):
+    vi._expected_lengths_from_sequence = (
+      lambda hierarchy, sequence_path: lengths)
   try:
     path = os.path.join(folder, "seq.fa")
     with open(path, "w", encoding="utf-8") as f:
       f.write(">chain A\nGGGGGGGGGG\n")
     whole = _lines_of("A") + ["TER"] + strand_b + ring
-    vi._read_sequence_lengths = lambda sequence_path: {"A": 10}
+    stand_in({"A": 10})
     found = chain_a(whole, path)
     assert found == (7, 10, 0.7, [], None), found
     # numbers that repeat are not counted against the sequence
@@ -1888,26 +1907,26 @@ def test_no_completeness_where_residue_numbers_repeat():
       + renumbered(_lines_of("A", (5, 6, 7)), -4, "A") + ring, path)
     assert found == (6, 10, None, [], repeat % 3), found
     # more residues than the sequence has: no fraction (it was 1.4)
-    vi._read_sequence_lengths = lambda sequence_path: {"A": 5}
+    stand_in({"A": 5})
     found = chain_a(whole, path)
     assert found == (7, 5, None, [], "more residues than expected "
                      "(7 built, 5 expected)"), found
     # as many as it has
-    vi._read_sequence_lengths = lambda sequence_path: {"A": 7}
+    stand_in({"A": 7})
     assert chain_a(whole, path) == (7, 7, 1.0, [], None)
     # the length of the sequence is what is expected whatever the
     # numbering: nothing is added to it for an insertion code
     assert chain_a(inserted, path) == (7, 7, 1.0, [], None)
     assert chain_a(first_coded, path) == (7, 7, 1.0, [], None)
-    vi._read_sequence_lengths = lambda sequence_path: {"A": 10}
+    stand_in({"A": 10})
     assert chain_a(inserted, path) == (7, 10, 0.7, [], None)
     # a sequence of no residues: no fraction, with the reason
-    vi._read_sequence_lengths = lambda sequence_path: {"A": 0}
+    stand_in({"A": 0})
     found = chain_a(whole, path)
     assert found == (7, 0, None, [], "more residues than expected "
                      "(7 built, 0 expected)"), found
   finally:
-    vi._read_sequence_lengths = real
+    vi._expected_lengths_from_sequence = real
     shutil.rmtree(folder, ignore_errors=True)
 
   # As run_validation gives it for a file, and as the structure model
