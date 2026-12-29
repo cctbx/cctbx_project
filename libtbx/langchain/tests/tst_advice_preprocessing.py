@@ -595,6 +595,16 @@ def test_new_rfree_flags_only_where_the_user_asks():
             assert directives["program_settings"] == {
                 "phenix.refine": {"generate_rfree_flags": False}}, (
                     said, more, directives)
+    # (an outside review, 2026-12-29: the value in words after the
+    # name; "set to False" was read as a request for new flags, and
+    # the model's correct False was taken out)
+    for said in (" Refine with generate_rfree_flags set to False.",
+                 " generate_rfree_flags should be off."):
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS + said, reply)
+        assert directives["program_settings"] == {
+            "phenix.refine": {"generate_rfree_flags": False}}, (
+                said, directives)
     # without the user's own text (an older client) the text given
     # is read.  It has the sentence of the rewrite, which asks under
     # a condition: the setting is not kept, and the builder makes
@@ -698,6 +708,20 @@ def test_new_rfree_flags_only_where_the_user_asks():
             ("Do not use data_manager.r_free_flags.generate=True.", False),
             ("Use the R-free flags from old.mtz.", False),
             ("Refine new_rfree_flags.pdb.", None),
+            # (an outside review, 2026-12-29: the value in words)
+            ("Refine with generate_rfree_flags set to False.", False),
+            ("generate_rfree_flags should be off.", False),
+            ("Leave generate_rfree_flags switched off", False),
+            ("generate_rfree_flags must be set to True.", True),
+            ("Set generate_rfree_flags to False; make a new model.",
+             False),
+            # (a word for a value that belongs to something else)
+            ("Turn on generate_rfree_flags and turn off NCS.", True),
+            ("Use generate_rfree_flags and no twin law.", True),
+            ("generate_rfree_flags with NCS off", True),
+            ("Use generate_rfree_flags no matter what.", True),
+            ("generate_rfree_flags is no", False),
+            ("generate_rfree_flags off", False),
             ("", None), (None, None), (3, None)):
         assert asks(text) is expected, (text, asks(text))
     # a long text is read in time (a review, 2026-12-28: a pattern

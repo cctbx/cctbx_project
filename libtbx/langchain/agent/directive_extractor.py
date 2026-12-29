@@ -4828,6 +4828,21 @@ _RFREE_FLAGS_SETTING = "generate_rfree_flags"
 _NEW_FLAGS_REACH = 60
 _SETTING_REFUSAL_REACH = 5
 _SETTING_LOOK_BACK = 200
+# (the value of the setting in words right after its name, joined to
+# it by these words only: "generate_rfree_flags set to False",
+# "generate_rfree_flags should be off".  A word for a value further
+# on belongs to something else: "... and turn off NCS".  "no" and
+# "on" are a value only after a joining word: "generate_rfree_flags
+# no matter what" gives none)
+_SETTING_VALUE_JOINS = (
+    "is", "are", "be", "to", "as", "set", "should", "must",
+    "switched", "turned")
+_SETTING_VALUE_NEEDS_JOIN = ("no", "on")
+_SETTING_VALUE_AFTER = re.compile(
+    r"(?P<joins>(?:\s+(?:%s))*)\s+(?P<word>%s)\b" % (
+        "|".join(_SETTING_VALUE_JOINS),
+        "|".join(word for word in _TEXT_TRUE + _TEXT_FALSE
+                 if word.isalpha())))
 _SETS_RFREE_FLAGS = re.compile(
     r"(?<![\w.])(?P<name>(?:\w+\.)*(?:generate_rfree_flags"
     r"|r_free_flags\s*\.\s*generate))\b"
@@ -4961,12 +4976,22 @@ def _asks_for_new_rfree_flags(text):
                 lower, max(0, position - _NEW_FLAGS_REACH), position))
     said = []
     for found in _SETS_RFREE_FLAGS.finditer(lower):
-        value = True
+        value = None
         if found.group("value"):
             try:
                 value = _bool_from_text(found.group("value"))
             except ValueError:
                 pass
+        if value is None:
+            # (no value right after the name: a word for one that
+            # is joined to the name is the value; without any, the
+            # name alone asks)
+            word = _SETTING_VALUE_AFTER.match(lower, found.end("name"))
+            if word and (word.group("joins") or word.group("word")
+                         not in _SETTING_VALUE_NEEDS_JOIN):
+                value = _bool_from_text(word.group("word"))
+            else:
+                value = True
         # (only the text right before the setting: the time does not
         # grow with the length of the text)
         clause = re.split(
