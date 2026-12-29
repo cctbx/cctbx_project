@@ -834,6 +834,36 @@ def test_file_categorization():
     print("  PASSED")
 
 
+def test_map_files_the_rules_miss_are_still_map_files():
+    """With rules whose "map" category knows one extension only (the
+    shipped rules know all three), the safety net of _categorize_files
+    still puts a map file with another extension into a map category."""
+    print("Test: map_files_the_rules_miss_are_still_map_files")
+    # (the module _categorize_files was imported from, under either name)
+    workflow_state = sys.modules[_categorize_files.__module__]
+
+    shipped = workflow_state._load_category_rules()
+    assert ".map" in shipped["map"]["extensions"]
+    narrowed = dict(shipped)
+    narrowed["map"] = dict(shipped["map"], extensions=[".mrc"])
+    load = workflow_state._load_category_rules
+    workflow_state._load_category_rules = lambda: narrowed
+    try:
+        categorized = _categorize_files(
+            ["emd_1234.map", "run_half_1.ccp4", "run_half_2.ccp4",
+             "sharpened.mrc", "model.pdb"], files_local=False)
+    finally:
+        workflow_state._load_category_rules = load
+    assert "emd_1234.map" in categorized["full_map"], categorized
+    assert "emd_1234.map" in categorized["map"], categorized
+    assert "run_half_1.ccp4" in categorized["half_map"], categorized
+    assert "run_half_2.ccp4" in categorized["map"], categorized
+    assert "sharpened.mrc" in categorized["map"], categorized
+    assert "model.pdb" not in categorized["map"]
+
+    print("  PASSED")
+
+
 def test_file_categorization_edge_cases():
     """Test file categorization for edge cases."""
     print("Test: file_categorization_edge_cases")
