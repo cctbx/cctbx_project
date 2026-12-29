@@ -284,6 +284,21 @@ def test_a_name_still_tells_the_kind_of_experiment():
                  "Refine PHASER.1.pdb and stop"):
         assert _stop(text) == ("phenix.refine", None), (
             text, _stop(text))
+    # only the name of a map says it: not the name of a model, and
+    # not a folder
+    for text in ("Refine half_map_model.pdb and stop",
+                 "Refine sharpened_model.pdb and stop",
+                 "Refine model.map_backup.pdb and stop",
+                 "Refine cryoem/model.pdb and stop",
+                 "Refine the model into cryoem/sample.ccp4 and stop"):
+        assert _stop(text) == ("phenix.refine", None), (
+            text, _stop(text))
+    assert raw_advice_scanner.map_file_names(
+        "Refine a/b/half_map_1.mrc.gz, cryoem_map.CCP4 and m.pdb"
+        " with full.map") == [
+            "half_map_1.mrc.gz", "cryoem_map.CCP4", "full.map"]
+    assert raw_advice_scanner.map_file_names("refine the model") == []
+    assert raw_advice_scanner.map_file_names(None) == []
     # a program's name in the name of a map does not say X-ray
     text = "Refine the model into phaser_map.mrc and stop"
     assert _stop(text) == ("phenix.real_space_refine", None), (

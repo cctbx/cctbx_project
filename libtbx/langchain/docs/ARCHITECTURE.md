@@ -8358,7 +8358,16 @@ before, so `continue with refine_001.pdb` names a refined model and
 the model is taken as placed (in the plan context the rebuild words
 count there too: `autobuild_1.pdb`). This holds for the name of any
 file, as before, not only for a model's: `refine_001.mtz`, the map
-coefficients of a refinement, says so too. A request for MR in the user's
+coefficients of a refinement, says so too. In the same way the name of
+a map file may say cryo-EM: `extract_directives_simple` and
+`_resolve_after_program` look for the cryo-EM words in the text
+without file names and in the names of its map files
+(`map_file_names`: `.ccp4`, `.mrc`, `.map`, without folders), so
+`refine the model into cryoem_map.ccp4 and stop` stops after
+`phenix.real_space_refine`; the name of a model or of a folder
+(`half_map_model.pdb`, `cryoem/model.pdb`) does not say it, and the
+X-ray words, which are names of programs, are not read in any name.
+A request for MR in the user's
 own words stands against that, as it always did; a word for MR in a
 name does not (`refine PHASER.1.pdb, then validate`). So a name asks
 for nothing and takes no placement away, except one that came from a

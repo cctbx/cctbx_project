@@ -500,9 +500,11 @@ _WORD_AT = re.compile(r"\w")
 _DENIED_BEFORE = re.compile(
     r"\b" + any_of(NOT_WORD, NO_NEED)
     + r"\s+(?:" + any_of(*SMALL_WORDS) + r"\s+)*$")
-# ("Not" right after "if" denies nothing: "if not skip autobuild"
-# is "if that is not so, skip autobuild".)
-_IF_BEFORE = re.compile(r"\bif\s+$")
+# (For a rejecting word, reading_at: the word "not" right after "if"
+# denies nothing.  "If not skip autobuild" is "if that is not so,
+# skip autobuild".  Only that word: "if cannot skip xtriage" and "if
+# no need to skip xtriage" deny as anywhere.)
+_IF_NOT_BEFORE = re.compile(r"\bif\s+not\s+$")
 # (A stated limit: only a word right before it denies a rejecting
 # word.  "Not without rebuilding" asks for the rebuilding, but an
 # order not to come to an end without something, "do not stop
@@ -755,8 +757,7 @@ def _or_joins_after(text, start, end, things=None):
 def denied_before(before):
     """Say whether a word that says "not" stands at the end of a
     text, alone or with the small words that may follow a rejecting
-    word ("we cannot ", "should not even ").  A "not" right after
-    "if" is none ("if not ").
+    word ("we cannot ", "should not even ").
 
     Parameters
     ----------
@@ -767,10 +768,7 @@ def denied_before(before):
     -------
     bool
     """
-    found = _DENIED_BEFORE.search(before)
-    if not found:
-        return False
-    return not _IF_BEFORE.search(before[:found.start()])
+    return bool(_DENIED_BEFORE.search(before))
 
 
 def reading_at(advice_lower, position, things=None):
@@ -832,7 +830,8 @@ def reading_at(advice_lower, position, things=None):
             if not (by_or or _or_joins_after(
                     advice_lower, position, after, things)):
                 continue
-        if (denied_before(before[:start])
+        if ((_DENIED_BEFORE.search(before[:start])
+             and not _IF_NOT_BEFORE.search(before[:start]))
                 or _limited_at(advice_lower, position, after)):
             return NO_ORDER
         if more and _DENIES.fullmatch(word.group()):
