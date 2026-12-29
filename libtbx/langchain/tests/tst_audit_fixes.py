@@ -7167,8 +7167,11 @@ def test_s6f_files_overlap_scope_aware_fallback():
 
 
 def test_s6g_markdown_table_superseded_footnote():
-    # Fix 3: markdown summary table uses ✗* for superseded failures
-    # and emits a footnote explaining the symbol.
+    # Fix 3: markdown summary table marks a superseded failure with a
+    # star after the word for a failure, and emits a footnote
+    # explaining the star.  (A word, not a cross: the server reply's
+    # text encoding removes the cross; see
+    # tst_summary_table_and_descriptions.py.)
     print("  Test: s6g_markdown_table_superseded_footnote")
     import sys as _sys, os as _os
     _sys.path.insert(0, _PROJECT_ROOT)
@@ -7176,9 +7179,12 @@ def test_s6g_markdown_table_superseded_footnote():
     session_path = _os.path.join(_PROJECT_ROOT, "agent", "session.py")
     src = open(session_path, encoding='utf-8').read()
 
-    # Source must contain the ✗* symbol logic
-    assert_true('"\\u2717*"' in src or "'✗*'" in src or '"✗*"' in src,
-        "_format_summary_markdown must use ✗* for superseded failures")
+    # Source must contain the starred mark and use it in the table
+    assert_true('STEP_RESULT_FAILED_SUPERSEDED = STEP_RESULT_FAILED + "*"'
+        in src, "a superseded failure must be marked with a star")
+    assert_true("result_symbol = STEP_RESULT_FAILED_SUPERSEDED"
+        in src[src.find("def _format_summary_markdown"):],
+        "_format_summary_markdown must mark superseded failures")
     # superseded_by appears in both _format_summary_markdown and _extract_steps;
     # just verify it is present somewhere after the _format_summary_markdown def
     fmt_idx = src.find("def _format_summary_markdown")
@@ -7189,12 +7195,13 @@ def test_s6g_markdown_table_superseded_footnote():
         "_format_summary_markdown must include footnote text")
 
     # superseded_by must be propagated through _extract_steps
-    extract_steps_section = src[src.find("def _extract_steps"):
-                                src.find("def _extract_steps") + 2000]
+    # (the whole method: up to the next one)
+    _start = src.find("def _extract_steps")
+    extract_steps_section = src[_start:src.find("\n    def ", _start)]
     assert_true("superseded_by" in extract_steps_section,
         "_extract_steps must include superseded_by in the step dict")
 
-    print("  PASSED: markdown table uses ✗* with footnote for superseded steps")
+    print("  PASSED: markdown table marks superseded steps, with footnote")
 
 
 def test_s7a_exact_failed_duplicate_detected():

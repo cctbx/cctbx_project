@@ -281,6 +281,22 @@ Persists workflow state across cycles:
   output files (e.g., map coefficients MTZ) and evaluate them through the best_files
   tracker. This ensures `best_files["map_coeffs_mtz"]` is populated even when the
   client doesn't track all output files.
+- **A cycle's metrics go to the files it wrote** — `session.written_in_cycle`
+  leaves out of a cycle's listed and found files those that are as they were
+  before the cycle ran (size and modification time, kept per cycle as
+  `input_file_stamps` for the files the command names and `output_file_stamps`
+  for the files listed or found; `removed_cycle_file_stamps` keeps those of
+  cycles removed by `cleanup_failed_cycles` or `remove_last_cycles`). A program that writes no file of a
+  category gives its metrics to the file of that category its command names; a
+  program whose definition lists no output file (`session.only_measures`) is
+  taken to have written none of the files it lists.
+  `record_result` asks once and saves the files kept with the cycle, by their
+  full paths (`written_files`, `found_files`); the rebuilds of the best files give the
+  cycle's metrics to those files; the rebuild on load also takes, as before, a
+  file found in the cycle's folder that the session does not know (not listed
+  or found for a cycle, not given by the user, not named by a command so far). With nothing to compare (a cycle that listed files and was
+  saved before these records, a project folder that was moved) every listed
+  file is kept.
 - **Duplicate detection** — `is_duplicate_command()` uses a two-tier check: exact
   match against all prior commands, then 80%-token-overlap against successful
   commands. The overlap heuristic now compares file tokens (basenames with
@@ -474,10 +490,15 @@ an earlier validation (`_changes_model`).  So a run recorded without its
 program name is not counted; the agent's own records name the program
 of every successful run.
 
-`needs_post_ligandfit_refine` is still read in the whole command of an
-entry that names its program: a later command that names a refined
-model ends the wait for a refinement after ligandfit, and one that
-names a ligandfit folder starts it again.
+`needs_post_ligandfit_refine` is also read from the program name (the
+program alone, where the name holds a whole command): a successful run of
+`phenix.ligandfit` starts the wait for a refinement and a successful run
+of `phenix.refine` or `phenix.real_space_refine` ends it, whatever the
+files and folders in the command are called.  A run whose result is
+empty and whose status is not a success counts as failed
+(`_run_failed`).  With the session's refinement on the user's skip list
+(`phenix.refine`, or `phenix.real_space_refine` in cryo-EM) the workflow
+engine does not hold the session for the wait (`get_workflow_state`).
 
 **Key functions:**
 - `get_program_done_flag_map()`: All programs → done flag names (from YAML)
@@ -499,14 +520,25 @@ done flag of a program on the skip list (`skip_programs`), so that the
 workflow moves on past its step, and lists each flag it set that way in
 `context["done_by_skip"]`. Where a done flag is read as evidence of what
 the program produced, `program_ran(context, flag)` is asked instead, and
-it is false for a flag set by a skip. Two things are read that way: the
-analysis is past only when xtriage (mtriage) has run or is itself
-skipped, or when a later program has really run; and phases exist only
-when autosol has really run (the step `build_from_phases`, and the two
-checks that let autobuild be offered and chosen). Before this, "skip
-autobuild" also skipped xtriage, and "skip autosol" offered autobuild
-with no phases. One rule is separate and unchanged: with a model file
-present, a skip of Phaser or autosol is taken as "the model is placed".
+it is false for a flag set by a skip. Three things are read that way:
+
+- the analysis is past only when xtriage (mtriage) has run or is itself
+  skipped, or when a later program has really run;
+- a skipped autosol gives no phases: neither for the step
+  `build_from_phases`, nor for `phases_for_autobuild`, the one condition
+  of the two checks that let autobuild be offered and chosen and of the
+  reason given when it is not. That condition is met by MR that ran, by
+  a skip of Phaser, by autosol that ran and by a placed model in the
+  history; not by a skip of autosol or of Voyager picard;
+- a high R-free after a refinement is read as a wrong MR solution only
+  when MR has really run (`_mr_ran`).
+
+Before this, "skip autobuild" also skipped xtriage, "skip autosol"
+offered autobuild with no phases, and "skip Phaser and autobuild" with a
+high R-free sent the run back to obtain a model. A skip of Phaser is
+read differently, and on purpose: it says that the structure is solved.
+With a model file present the model is taken as placed (a skip of
+autosol does not say that), and autobuild's phase check is passed.
 
 #### Summary Display (knowledge/summary_display.py)
 Configures session summary display from metrics.yaml:
@@ -5825,6 +5857,19 @@ the result could not be parsed — fail-safe: falls through to obtain_model).
 When the result is `"placed"`, `build_context` overrides `has_placed_model = True`
 so normal refinement routing takes over.
 
+For cryo-EM, `docked_since_needs_dock` is True once `phenix.dock_in_map` has
+run without failing: `"needs_dock"` is then a finding about the model before
+that docking and no longer routes to `dock_model`.  It is False again when a
+later `phenix.real_space_refine` fails with "Symmetry and/or box dimensions
+mismatch", or a later `phenix.map_correlations` finds the model outside the
+map or gives a correlation of 0.15 or less.  The record matters only when
+`placement_probe_result` is `"needs_dock"`.  The correlation of an entry is
+the first of `cc_mask`, `map_cc` and `cc_volume` that is a number; zero is one.
+The docking is run once, so when it has run and the finding stands the
+`dock_model` step offers no docking: the reason says that the docking ran
+(`dock_in_map_ran`: it ran without failing), and with no other program left
+the session stops and the reason also says what to check.
+
 The probe never repeats: `placement_probed = True` in `history_info` prevents
 `placement_uncertain` from being set on subsequent cycles.
 
@@ -6715,6 +6760,18 @@ refinement even when it appears as a phase-preferred program.
 **Exception:** `needs_post_ligandfit_refine` always allows refinement.
 After ligand fitting changes the model, re-refinement is scientifically
 required regardless of the current cycle count or R-free value.
+
+**Exception:** in the `refine` phase the target counts only after a
+refinement has completed in this session (`refine_count`, or `rsr_count`
+for cryo-EM, above 0). An R-free from a placement check or from model
+building does not take refinement off the list.
+
+**A stop the user asked for.** When a requested stop
+(`after_program` with `stop_after_requested`) reduces the list to `STOP`,
+`_apply_directives` sets `context["stop_requested_after"]`, and the
+reason reads "Stopping after <program> as requested (not done: ...)"
+in place of the "STUCK: ... Upload ..." text, which is kept for a
+session with nothing to go on with.
 
 The validation gate prevents stopping without validation: if R-free is below the success threshold or 3+ refinement cycles have completed, STOP is removed from valid_programs until validation runs.
 
@@ -7810,7 +7867,7 @@ The agent generates structured summaries of completed sessions with optional LLM
 3. **Input Section**: Files, user advice, experiment type, resolution
 4. **Input Data Quality**: Metrics from xtriage/mtriage (resolution, completeness, twinning)
 5. **Workflow Path**: High-level description of strategy taken
-6. **Steps Performed**: Table of all cycles with key metrics
+6. **Steps Performed**: Table of the program cycles with result (OK, FAILED, FAILED*) and key metric; below it, the stages of the plan that were not run (rules: `_plan_stages_not_run`)
 7. **Final Quality**: Final metrics with quality assessments
 8. **Key Output Files**: Output files from the session with relative paths
 9. **Failure Diagnosis** *(only on fatal error)*: Path to `ai_failure_diagnosis.html` — shown when the session ended due to a diagnosable terminal failure; see [Diagnosable Terminal Errors](#diagnosable-terminal-errors)

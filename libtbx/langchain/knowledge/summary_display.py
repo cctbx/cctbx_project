@@ -195,7 +195,8 @@ def format_step_metric(program, metrics_dict):
         pass
 
     return result
-  except (KeyError, ValueError):
+  except (KeyError, ValueError, TypeError):
+    # (TypeError: a metric that is recorded as None or as a list)
     return step_config.get('fallback_format')
 
 

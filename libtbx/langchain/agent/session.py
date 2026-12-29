@@ -19,6 +19,7 @@ Usage:
 from __future__ import absolute_import, division, print_function
 
 import os
+import stat
 import re
 import json
 from datetime import datetime
@@ -35,6 +36,76 @@ except Exception:
 # ---------------------------------------------------------------------------
 # Module-level helpers for superseded-issue provenance matching
 # ---------------------------------------------------------------------------
+
+# The result of a step in the summary.  Words, not symbols: the summary
+# may be built on the server, and the text encoding of the server's
+# reply (agent/utils.py, text_as_simple_string) keeps letters, digits
+# and the usual punctuation only, so a check mark or a cross arrives as
+# nothing.
+STEP_RESULT_OK = "OK"
+STEP_RESULT_FAILED = "FAILED"
+# a failure made good by a later step (see the note under the table)
+STEP_RESULT_FAILED_SUPERSEDED = STEP_RESULT_FAILED + "*"
+
+# What a cycle has as its program when it is no run of a program: a
+# decision to stop, or a cycle that names none (the session ended, or
+# the cycle was started and not finished).  See program_of_cycle.
+NOT_A_PROGRAM_RUN = ("STOP", None, "unknown", "")
+
+# The description of the best model in the summary, by the stage the
+# best-files tracker gave it.  _describe_output_file, which describes a
+# file by its name when there are no best files, uses the same words
+# (it has its own for refined models).
+BEST_MODEL_DESCRIPTIONS = {
+    "refined": "Best refined model",
+    "rsr_output": "Best refined model",
+    "autobuild_output": "Best model from automated building",
+    "ligand_fit_output": "Fitted ligand coordinates",
+    "with_ligand": "Model with fitted ligand",
+    "phaser_output": "Molecular replacement solution",
+    "docked": "Docked model in map",
+}
+# for a stage not listed above
+BEST_MODEL_DESCRIPTION_OTHER = "Best model"
+# for a file the user gave and no cycle wrote: its stage is a guess
+# from its name
+BEST_MODEL_DESCRIPTION_INPUT = "Input model"
+# for a session file that records no stage (the path only), as before
+BEST_MODEL_DESCRIPTION_NO_RECORD = "Best refined model"
+DATA_WITH_FLAGS_DESCRIPTION = "Reflection data with R-free flags"
+DATA_DESCRIPTION = "Reflection data"
+
+
+def program_of_cycle(cycle):
+    """The program a cycle of a session ran, or a member of
+    NOT_A_PROGRAM_RUN.
+
+    A cycle recorded with a command and no program name (none, an
+    empty one or "unknown") has the program its command names
+    (workflow_state._program_identity), when that is a program of the
+    agent.
+
+    Args:
+        cycle: A cycle record of the session (dict)
+
+    Returns:
+        str or None
+    """
+    program = cycle.get("program", "unknown")
+    if (program in NOT_A_PROGRAM_RUN and program != "STOP"
+            and (cycle.get("command") or "").strip()):
+        try:
+            from libtbx.langchain.agent.workflow_state import (
+                _program_identity)
+            from libtbx.langchain.knowledge.yaml_loader import get_program
+        except ImportError:
+            from agent.workflow_state import _program_identity
+            from knowledge.yaml_loader import get_program
+        named = _program_identity("", cycle["command"])
+        if get_program(named):
+            program = named
+    return program
+
 
 def _strip_stage_prefix(basename):
     """Strip leading stage-prefix from a PHENIX output filename stem.
@@ -99,6 +170,33 @@ def _extract_file_basenames(command_str):
     return result
 
 
+def only_measures(program):
+    """True for a program the agent knows whose definition lists no
+    file that it writes (knowledge/programs.yaml, outputs: files),
+    for example phenix.model_vs_data and phenix.molprobity.  A cycle
+    of such a program is taken to leave the files it lists as they
+    were.
+
+    Parameters
+    ----------
+    program : str
+        The program name, as "phenix.X".
+
+    Returns
+    -------
+    bool
+    """
+    try:
+        from libtbx.langchain.knowledge.yaml_loader import get_program
+    except ImportError:
+        from knowledge.yaml_loader import get_program
+    definition = get_program(program)
+    if not definition:
+        return False
+    outputs = definition.get("outputs")
+    return isinstance(outputs, dict) and not outputs.get("files")
+
+
 def _values_in_command(command):
     """
     The words of a recorded command, and the value of each key=value
@@ -130,6 +228,127 @@ def _values_in_command(command):
             if value and value not in values:
                 values.append(value)
     return values
+
+
+def _file_stamps(paths):
+    """Size and modification time of each file that is there, by its
+    real path (one file can be reached under several names).
+
+    Two equal stamps of one file are taken to mean that it was not
+    written between them (a file written again with the same size
+    within the time step of the file system is missed).
+    """
+    stamps = {}
+    for path in paths or []:
+        try:
+            status = os.stat(path)
+        except (OSError, TypeError, ValueError):
+            continue
+        if stat.S_ISREG(status.st_mode):
+            stamps[os.path.realpath(path)] = [
+                status.st_size, status.st_mtime_ns]
+    return stamps
+
+
+def written_in_cycle(cycles, cycle, files, category_of=None,
+                     also_written=(), removed_stamps=None,
+                     writes_no_file=False):
+    """
+    The files of a cycle that the cycle's metrics belong to.
+
+    A client lists, among the output files of a cycle, files the
+    command took as input and files written by earlier cycles.  A file
+    is unchanged when it is as it was before the cycle ran: the same
+    size and modification time as recorded when the command was decided
+    (a file the command names: input_file_stamps of the cycle), when
+    the command of an earlier cycle named it, or when an earlier cycle
+    listed or found it (output_file_stamps), also a cycle that has
+    since been removed (removed_stamps).  A program that writes no file
+    (writes_no_file) leaves every file as it was.  The file is
+    compared as it is now, so this is asked once, when the result of
+    the cycle is recorded; the answer is saved with the cycle
+    (written_files, found_files).  A file that the cycle wrote again
+    counts as written.
+
+    Without category_of, the unchanged files are left out.  With it,
+    one kind of unchanged file is kept, as before: a file that the
+    command names, of a category of which the cycle wrote no file.  A
+    program that only measures (for example phenix.model_vs_data)
+    gives its metrics to the model it was given, and to no other model
+    listed with it, also one that no cycle named or listed before.
+    Where the command names none of the listed kinds of file (its
+    files are not known, or it names a parameter file only), every
+    unchanged file of such a category is kept.
+
+    Without a record to compare, every file is kept, as before: a file
+    that is not on this machine, and every file of a session in which
+    an earlier cycle was saved before the records were made.
+
+    Parameters
+    ----------
+    cycles : list of dict
+        The cycle records of the session, in order.
+    cycle : dict
+        The cycle record: the same object as in cycles, not a copy.
+    files : list of str
+        Files listed or found for the cycle.
+    category_of : callable, optional
+        Gives the category of a file (BestFilesTracker).
+    also_written : list of str, optional
+        Files the cycle wrote that are not among files (found in its
+        folder): their categories count as written.
+    removed_stamps : dict, optional
+        The stamps of the files of cycles removed from the session
+        (removed_cycle_file_stamps), by real path: a list of stamps.
+    writes_no_file : bool, optional
+        The program of the cycle only measures: its definition lists no
+        output file (only_measures).  A file that is there is then
+        unchanged, with or without an earlier record of it.
+
+    Returns
+    -------
+    list of str
+        The files kept, in the order given.
+    """
+    # every stamp recorded for a file before this cycle ran
+    before = {}
+    for key, stamps in (removed_stamps or {}).items():
+        before[key] = list(stamps)
+    for earlier in cycles:
+        if earlier is cycle:
+            break
+        if (earlier.get("output_files") and
+                "output_file_stamps" not in earlier):
+            return list(files)
+        for record in ("input_file_stamps", "output_file_stamps"):
+            for key, stamp in (earlier.get(record) or {}).items():
+                before.setdefault(key, []).append(stamp)
+    named = cycle.get("input_file_stamps") or {}
+    for key, stamp in named.items():
+        before.setdefault(key, []).append(stamp)
+    unchanged = set()
+    for f in files:
+        if not f:
+            continue
+        key = os.path.realpath(f)
+        stamp = _file_stamps([f]).get(key)
+        if stamp is not None and (
+                writes_no_file or stamp in before.get(key, ())):
+            unchanged.add(f)
+    if unchanged and category_of is not None:
+        written = set(category_of(f)
+                      for f in list(files) + list(also_written)
+                      if f and f not in unchanged)
+        # (the command says which file was the input only if it names
+        # a file of one of the listed kinds)
+        names_a_listed_kind = (
+            set(category_of(key) for key in named) &
+            set(category_of(f) for f in files if f)) - {None}
+        unchanged = set(
+            f for f in unchanged
+            if category_of(f) in written
+            or (names_a_listed_kind and os.path.realpath(f) not in named))
+    return [f for f in files if f not in unchanged]
 
 
 class AgentSession:
@@ -368,7 +587,12 @@ class AgentSession:
                 )
 
         # Replay each cycle's output files with their metrics
+        # (a file a command names is known from that cycle on: an
+        # earlier cycle may be the one that wrote it)
+        known_files = self._known_files()
         for cycle in self.data.get("cycles", []):
+            known_files.update(cycle.get("input_file_stamps") or {})
+            known_files.update(cycle.get("output_file_stamps") or {})
             cycle_num = cycle.get("cycle_number", 1)
             program = cycle.get("program", "")
             result = cycle.get("result", "")
@@ -381,7 +605,22 @@ class AgentSession:
 
             # Discover output files — tries stored paths first, then falls
             # back to scanning the expected output directory on disk.
+            # A cycle recorded with the files its metrics went to
+            # (written_files: record_result) gives them to those files
+            # again.  A file that is found as before and that no record
+            # of the session knows (also every file of a project that
+            # was moved) is taken as before.
             output_files = self._discover_cycle_outputs(cycle)
+            recorded = "written_files" in cycle
+            # (none of the files listed for the cycle is where it was:
+            # a project that was moved; a deleted output is not that)
+            stamps = cycle.get("output_file_stamps") or {}
+            moved = bool(stamps) and not any(
+                os.path.exists(f) for f in stamps)
+            if recorded:
+                output_files = self._recorded_or_unknown(
+                    cycle["written_files"], output_files, known_files,
+                    add_unknown=not only_measures(program), moved=moved)
 
             # Determine stage from program
             stage = self._infer_stage_from_program(program)
@@ -493,6 +732,10 @@ class AgentSession:
             # and programs with require_best_files_only (like ligandfit) can't build.
             already_seen = {os.path.basename(f) for f in output_files if f}
             supplemental = self._find_missing_outputs(cycle, already_seen)
+            if recorded:
+                supplemental = self._recorded_or_unknown(
+                    cycle.get("found_files"), supplemental, known_files,
+                    add_unknown=not only_measures(program), moved=moved)
             for sf in supplemental:
                 if sf and os.path.exists(sf):
                     sf_basename = os.path.basename(sf).lower()
@@ -1799,6 +2042,11 @@ class AgentSession:
             cycle["explanation"] = explanation
         if command is not None:
             cycle["command"] = command
+            if not cycle.get("result"):
+                # the files the command names, as they are before it
+                # runs (a decision corrected after the run leaves them)
+                cycle["input_file_stamps"] = _file_stamps(
+                    _values_in_command(command))
         if expert_assessment and isinstance(
           expert_assessment, dict
         ):
@@ -1827,6 +2075,7 @@ class AgentSession:
             if isinstance(output_files, str):
                 output_files = [output_files]
             cycle["output_files"] = list(output_files)
+            cycle["output_file_stamps"] = _file_stamps(output_files)
 
             # Store the output directory for reliable future lookups.
             # Session cycle_number may not match GUI directory numbering
@@ -1878,7 +2127,29 @@ class AgentSession:
                 "real_space" not in program.lower()  # real_space_refine is cryo-EM
             )
 
-            for f in output_files:
+            # The files found in the cycle's folder that the client did
+            # not list (see below) are looked for first: a model among
+            # them is the model the cycle wrote.
+            # Which files the metrics go to is asked here, once, and
+            # saved with the cycle: the best files rebuilt from the
+            # saved session are then those of the run.
+            found = self._find_missing_outputs(
+                cycle, {os.path.basename(f) for f in output_files if f})
+            cycle["output_file_stamps"].update(_file_stamps(found))
+            removed_stamps = self.data.get("removed_cycle_file_stamps")
+            supplemental = written_in_cycle(
+                self.data.get("cycles", []), cycle, found,
+                removed_stamps=removed_stamps)
+            written = written_in_cycle(
+                self.data.get("cycles", []), cycle, output_files,
+                self.best_files._classify_category,
+                also_written=supplemental, removed_stamps=removed_stamps,
+                writes_no_file=only_measures(program))
+            # (saved by full path, as the found files are: a session
+            # read again from another folder finds the same files)
+            cycle["found_files"] = list(supplemental)
+            cycle["written_files"] = [os.path.abspath(f) for f in written]
+            for f in written:
                 # Build file-specific metrics
                 file_metrics = dict(metrics) if metrics else {}
 
@@ -2048,8 +2319,6 @@ class AgentSession:
             # coefficients) alongside refine_001_data.mtz, but the client may
             # only report the _data.mtz.  Without this, best_files["map_coeffs_mtz"]
             # stays empty and ligandfit can't build.
-            already_seen = {os.path.basename(f) for f in output_files if f}
-            supplemental = self._find_missing_outputs(cycle, already_seen)
             for sf in supplemental:
                 if sf and os.path.exists(sf):
                     sf_basename = os.path.basename(sf).lower()
@@ -2214,6 +2483,18 @@ class AgentSession:
             if c.get("program") not in ("CRASH", "")
             and c.get("result", "").startswith("SUCCESS")
         ]
+        # (the files of a removed cycle stay known as they were: a
+        # later cycle that lists one of them unchanged did not write
+        # it; written_in_cycle)
+        try:
+            from libtbx.langchain.agent.session_tools import (
+                keep_file_stamps_of_removed_cycles)
+        except ImportError:
+            from agent.session_tools import (
+                keep_file_stamps_of_removed_cycles)
+        keep_file_stamps_of_removed_cycles(self.data, [
+            cycle for cycle in self.data["cycles"]
+            if not any(cycle is c for c in kept)])
         self.data["cycles"] = kept
 
         removed = original_count - len(self.data["cycles"])
@@ -2501,7 +2782,7 @@ class AgentSession:
             f"{'#'*60}",
             f"Session ID: {self.data.get('session_id', 'N/A')}",
             f"Project Advice: {self.data.get('project_advice', 'None')}",
-            f"Total Cycles: {sum(1 for c in self.data['cycles'] if c.get('program') not in ['STOP', None, 'unknown'])}",
+            f"Total Cycles: {sum(1 for c in self.data['cycles'] if program_of_cycle(c) not in NOT_A_PROGRAM_RUN)}",
         ]
 
         for i in range(1, len(self.data["cycles"]) + 1):
@@ -2844,6 +3125,43 @@ class AgentSession:
                        for sub in _intermediate_substrings)
         ]
 
+        return files
+
+    def _known_files(self):
+        """The real paths of the files the session knows apart from
+        the commands of its cycles: written or found by a cycle, of a
+        cycle that was removed, or given by the user (original_files).
+        (The rebuild adds the files each command names and each cycle
+        lists, cycle by cycle: a file a later cycle only lists may be
+        one an earlier cycle wrote and did not list.)"""
+        known = set(self.data.get("removed_cycle_file_stamps") or {})
+        known.update(os.path.realpath(f)
+                     for f in self.data.get("original_files") or [] if f)
+        for cycle in self.data.get("cycles", []):
+            known.update(
+                os.path.realpath(f)
+                for f in (cycle.get("written_files") or []) +
+                (cycle.get("found_files") or []) if f)
+        return known
+
+    @staticmethod
+    def _recorded_or_unknown(recorded, found, known, add_unknown=True,
+                             moved=False):
+        """The files of a cycle for the rebuild of the best files: the
+        recorded ones that are there, then those of found that no
+        record of the session knows (known: _known_files; none for a
+        program that only measures: add_unknown False).  For a cycle
+        of a project that was moved, found is returned whole, as for a
+        cycle with no record."""
+        if moved:
+            return list(found)
+        files = [f for f in recorded or [] if f and os.path.exists(f)]
+        if not add_unknown:
+            return files
+        have = set(os.path.realpath(f) for f in files) | known
+        for f in found:
+            if f and os.path.realpath(f) not in have:
+                files.append(f)
         return files
 
     def _find_missing_outputs(self, cycle, already_seen):
@@ -3313,13 +3631,15 @@ class AgentSession:
             "resolution": self.data.get("resolution"),
             "workflow_path": workflow_path,
             "steps": steps,
+            "plan_stages_not_run": self._plan_stages_not_run(),
             "final_metrics": final_metrics,
             "final_files": final_files,
             "input_quality": input_quality,
             # Exclude STOP cycles from counts - STOP is a decision, not a real program run
-            "total_cycles": sum(1 for c in cycles if c.get("program") not in ["STOP", None, "unknown"]),
+            # ... nor is the cycle that ends a session and names no program
+            "total_cycles": sum(1 for c in cycles if program_of_cycle(c) not in NOT_A_PROGRAM_RUN),
             "successful_cycles": sum(1 for c in cycles
-                                    if c.get("program") not in ["STOP", None, "unknown"]
+                                    if program_of_cycle(c) not in NOT_A_PROGRAM_RUN
                                     and "SUCCESS" in str(c.get("result", ""))),
             "run_name": run_name,
             "is_tutorial": is_tutorial,
@@ -3365,7 +3685,8 @@ class AgentSession:
 
     def _determine_workflow_path(self, cycles, experiment_type):
         """Determine the workflow path taken."""
-        programs = [c.get("program", "") for c in cycles if c.get("program")]
+        programs = [program_of_cycle(c) for c in cycles]
+        programs = [p for p in programs if p]
 
         if experiment_type == "cryoem" or "Cryo-EM" in str(experiment_type):
             if "phenix.predict_and_build" in programs:
@@ -3394,22 +3715,38 @@ class AgentSession:
         """Extract step-by-step summary including reasoning and expert."""
         steps = []
         stop_info = None
+        stop_names_no_program = False
         for cycle in cycles:
-            program = cycle.get("program", "unknown")
+            program = program_of_cycle(cycle)
 
-            # Capture STOP cycle separately
-            if program == "STOP":
-                stop_info = {
+            # Capture STOP cycle separately; also a cycle that names no
+            # program and says why the session ended
+            if program == "STOP" or program == "":
+                info = {
                     "cycle": cycle.get("cycle_number", "?"),
                     "reasoning": cycle.get("reasoning", ""),
                     "explanation": cycle.get("explanation", ""),
                     "expert_assessment": cycle.get(
                         "expert_assessment", {}),
                 }
+                if program == "":
+                    if not (info["reasoning"] or info["explanation"]):
+                        # no decision was recorded: the result says why
+                        info["reasoning"] = cycle.get("result") or ""
+                    if not (info["reasoning"] or info["explanation"]):
+                        # a cycle that was started and not finished
+                        continue
+                stop_info = info
+                stop_names_no_program = (program == "")
                 continue
 
             if program in [None, "unknown"]:
                 continue
+
+            if stop_names_no_program:
+                # the session went on after it: it was not the end
+                stop_info = None
+                stop_names_no_program = False
 
             result = cycle.get("result", "")
             success = "SUCCESS" in str(result)
@@ -3461,7 +3798,10 @@ class AgentSession:
         result = str(cycle.get("result", ""))
 
         # Check for failed runs FIRST - don't show misleading metrics
-        if "FAILED" in result.upper() or "IGNORED" in result.upper():
+        # (also a run the Result column does not show as a success:
+        # "SKIPPED", "TIMEOUT", a repeated command, no result)
+        if ("FAILED" in result.upper() or "IGNORED" in result.upper()
+                or "SUCCESS" not in result):
             # Extract the error message if possible
             if ":" in result:
                 error_part = result.split(":", 1)[1].strip()
@@ -3737,6 +4077,191 @@ class AgentSession:
         else:
             return "Needs improvement"
 
+    def _input_files_like(self, path):
+        """The files the user gave that are the file at path, or have
+        its extension: (is path one of them, how many have the
+        extension)."""
+        given = [os.path.realpath(f)
+                 for f in self.data.get("original_files") or [] if f]
+        extension = os.path.splitext(path)[1].lower()
+        return (os.path.realpath(path) in given,
+                sum(1 for f in given if f.lower().endswith(extension)))
+
+    def _best_model_description(self, record):
+        """What the summary calls the best model: by the stage in its
+        best-files record (a model from molecular replacement is not a
+        refined model).  A file the user gave, and no cycle of the
+        session wrote, is the input model: the tracker has its stage
+        from its name only.  (A model of the session that the user
+        gives again on a resume is in original_files too.)  A cycle
+        wrote the model it lists only if its run succeeded and its
+        program is one that changes the model (_changes_model) or
+        phenix.ligandfit: a measurement, a map calculation or a failed
+        run lists the model it was given.  With no record, or none of
+        the stage, as before."""
+        try:
+            from libtbx.langchain.agent.workflow_state import _changes_model
+        except ImportError:
+            from agent.workflow_state import _changes_model
+        def wrote_a_model(cycle):
+            program = program_of_cycle(cycle)
+            return ("SUCCESS" in str(cycle.get("result") or "") and (
+                _changes_model(program, cycle.get("command") or "")
+                or program == "phenix.ligandfit"))
+        if not record or not record.get("stage"):
+            return BEST_MODEL_DESCRIPTION_NO_RECORD
+        path = os.path.realpath(record["path"])
+        # (a relative path is looked for where _discover_cycle_outputs
+        # looks for it)
+        session_dir = self._get_session_dir()
+        bases = [os.getcwd()] + (
+            [session_dir, os.path.dirname(session_dir)]
+            if session_dir else [])
+        written = any(
+            os.path.realpath(os.path.join(base, f)) == path
+            for cycle in self.data.get("cycles", [])
+            if wrote_a_model(cycle)
+            for f in cycle.get("output_files") or [] if f
+            for base in bases)
+        if not written and self._input_files_like(record["path"])[0]:
+            return BEST_MODEL_DESCRIPTION_INPUT
+        return BEST_MODEL_DESCRIPTIONS.get(
+            record["stage"], BEST_MODEL_DESCRIPTION_OTHER)
+
+    def _data_file_description(self, record):
+        """What the summary calls the best data file.  It is said to
+        have R-free flags when its record says so, when it is the file
+        this session locked as the one with the flags, or when it is
+        the one data file the user gave and the client found flags in
+        the input data (input_mtz_has_rfree; that is one answer for
+        all the input data).  With no record, as before."""
+        if not record:
+            return DATA_WITH_FLAGS_DESCRIPTION
+        if (record.get("metrics") or {}).get("has_rfree_flags"):
+            return DATA_WITH_FLAGS_DESCRIPTION
+        locked = self.data.get("rfree_mtz")
+        if locked and (os.path.realpath(locked) ==
+                       os.path.realpath(record["path"])):
+            return DATA_WITH_FLAGS_DESCRIPTION
+        if (self.data.get("input_mtz_has_rfree") and
+                self._input_files_like(record["path"]) == (True, 1)):
+            return DATA_WITH_FLAGS_DESCRIPTION
+        return DATA_DESCRIPTION
+
+    def _plan_stages_not_run(self):
+        """The stages of the session's plan that were not run, as
+        words (ligand_fitting -> "ligand fitting"), in the plan's
+        order.
+
+        A program was run when a cycle of the session names it and
+        its result says that the run succeeded, or failed after it was
+        started.  No run: a cycle with the result "IGNORED: ..." (the
+        command failed on its input, or the client did not start it),
+        a duplicate the client refused, a cycle with no result.
+
+        A stage was run when the plan counted a cycle for it and a
+        program it lists was run, or when one of these was run
+        anywhere in the session: its lead program (the first it
+        lists, as in plan_schema._unrun_and_must_run), a program it
+        lists that no other stage of the plan lists, or a variant of
+        one of them (plan_schema._program_matches_phase).  A
+        refinement therefore does not stand for a rebuilding stage
+        that lists phenix.autobuild and then phenix.refine.  (The
+        count alone is no run: the client counts the cycle when the
+        program is chosen, before the command is run.)
+
+        Also left out:
+        - a stage that was skipped, or that lists no program;
+        - a stage whose own programs (those above) the user excluded
+          (plan_generator._program_is_skipped);
+        - after a stop the user asked for (after_program with
+          stop_after_requested): the stages after the first one that
+          lists that program, and every stage when none lists it.
+          They were not asked for, unless the directives name one of
+          their programs (start_with_program, prefer_programs): those
+          stages stay;
+        - every stage when the user's limit of cycles (after_cycle)
+          was reached, counted as the stop check counts them
+          (perceive_checks.check_directive_stop): every cycle before
+          the one that ends the session.
+        """
+        try:
+            from libtbx.langchain.knowledge.plan_schema import (
+                _program_matches_phase)
+            from libtbx.langchain.agent.plan_generator import (
+                _program_is_skipped)
+            from libtbx.langchain.agent.workflow_state import (
+                _is_failed_result, _is_ignored_result)
+        except ImportError:
+            from knowledge.plan_schema import _program_matches_phase
+            from agent.plan_generator import _program_is_skipped
+            from agent.workflow_state import (
+                _is_failed_result, _is_ignored_result)
+        def started(result):
+            # a run that succeeded, or one that failed after it was
+            # started (not "IGNORED: ...", a refused duplicate, or a
+            # command with no result)
+            result = str(result or "")
+            return "SUCCESS" in result or (
+                _is_failed_result(result)
+                and not _is_ignored_result(result))
+        plan = self.data.get("plan") or {}
+        # ("phases" is the name older session files have for the stages)
+        all_stages = plan.get("stages") or plan.get("phases") or []
+        directives = self.data.get("directives") or {}
+        stop = directives.get("stop_conditions") or {}
+        ran = [program_of_cycle(cycle)
+               for cycle in self.data.get("cycles", [])
+               if started(cycle.get("result"))]
+        ran = [program for program in ran
+               if program not in NOT_A_PROGRAM_RUN]
+        cycles = self.data.get("cycles", [])
+        completed = len(cycles) - (
+            1 if cycles and program_of_cycle(cycles[-1])
+            in NOT_A_PROGRAM_RUN else 0)
+        if stop.get("after_cycle") and completed >= stop["after_cycle"]:
+            return []
+        stages = list(all_stages)
+        if stop.get("stop_after_requested") and stop.get("after_program"):
+            named = [stop.get("start_with_program")] + list(
+                (directives.get("workflow_preferences") or {}).get(
+                    "prefer_programs") or [])
+            asked_for = [
+                i for i, stage in enumerate(stages)
+                if stop.get("after_program") in (stage.get("programs") or [])]
+            last = asked_for[0] if asked_for else -1
+            stages = [
+                stage for i, stage in enumerate(stages)
+                if i <= last or any(
+                    program in named
+                    for program in stage.get("programs") or [])]
+        names = []
+        for stage in stages:
+            programs = stage.get("programs") or []
+            if stage.get("status") == "skipped":
+                continue
+            if stage.get("cycles_used") and any(
+                    _program_matches_phase(program, programs)
+                    for program in ran):
+                continue
+            elsewhere = set(
+                program for other in all_stages if other is not stage
+                for program in other.get("programs") or [])
+            its_own = [program for program in programs
+                       if program == programs[0]
+                       or program not in elsewhere]
+            # (true also of a stage that lists no program)
+            if all(_program_is_skipped(directives, program)
+                   for program in its_own):
+                continue
+            if any(_program_matches_phase(program, its_own)
+                   for program in ran):
+                continue
+            # (a stage with no name is "unknown", as in
+            # plan_schema.StageDef.from_dict)
+            names.append((stage.get("id") or "unknown").replace("_", " "))
+        return names
+
     def _get_final_output_files(self, cycles):
         """
         Get the most relevant final output files with descriptions.
@@ -3750,12 +4275,14 @@ class AgentSession:
         # Use best_files from session - these are the definitive outputs
         # Handle both old format (best_files.category) and new format (best_files.best.category)
         best_files_raw = self.data.get("best_files", {})
+        best_records = {}  # category -> the record, where there is one
         if "best" in best_files_raw:
             # New format: best_files.best.category.path
             best_files = {}
             for category, info in best_files_raw.get("best", {}).items():
                 if isinstance(info, dict) and "path" in info:
                     best_files[category] = info["path"]
+                    best_records[category] = info
         else:
             # Old format: best_files.category = path
             best_files = best_files_raw
@@ -3764,8 +4291,10 @@ class AgentSession:
             # Define what we want to show and in what order
             # Each entry: (category, display_type, description_template)
             categories_to_show = [
-                ("model", "model", "Best refined model"),
-                ("data_mtz", "data", "Reflection data with R-free flags"),
+                ("model", "model", self._best_model_description(
+                    best_records.get("model"))),
+                ("data_mtz", "data", self._data_file_description(
+                    best_records.get("data_mtz"))),
                 ("map_coeffs_mtz", "map_coeffs", "Map coefficients for visualization"),
                 ("map", "map", "Best electron density map"),
                 ("full_map", "map", "Full reconstructed map"),
@@ -3826,7 +4355,7 @@ class AgentSession:
                                 "name": chosen,
                                 "path": chosen_path,
                                 "type": "ligand",
-                                "description": "Fitted ligand coordinates",
+                                "description": BEST_MODEL_DESCRIPTIONS["ligand_fit_output"],
                             })
                             seen_types.add("ligand")
                         if "ligand" in seen_types:
@@ -3990,14 +4519,14 @@ class AgentSession:
                 return {
                     "name": basename,
                     "type": "model",
-                    "description": "Best model from automated building",
+                    "description": BEST_MODEL_DESCRIPTIONS["autobuild_output"],
                     "priority": True
                 }
             elif "phaser" in basename_lower or is_picard_model_name(basename_lower):
                 return {
                     "name": basename,
                     "type": "model",
-                    "description": "Molecular replacement solution"
+                    "description": BEST_MODEL_DESCRIPTIONS["phaser_output"]
                 }
             elif "autosol" in basename_lower:
                 return {
@@ -4015,7 +4544,7 @@ class AgentSession:
                 return {
                     "name": basename,
                     "type": "model",
-                    "description": "Docked model in map"
+                    "description": BEST_MODEL_DESCRIPTIONS["docked"]
                 }
             elif "with_ligand" in basename_lower or (
                     "_modified" in basename_lower and
@@ -4023,13 +4552,13 @@ class AgentSession:
                 return {
                     "name": basename,
                     "type": "model",
-                    "description": "Model with fitted ligand"
+                    "description": BEST_MODEL_DESCRIPTIONS["with_ligand"]
                 }
             elif "ligand_fit" in basename_lower:
                 return {
                     "name": basename,
                     "type": "ligand",
-                    "description": "Fitted ligand coordinates"
+                    "description": BEST_MODEL_DESCRIPTIONS["ligand_fit_output"]
                 }
             else:
                 return {
@@ -4425,11 +4954,11 @@ class AgentSession:
         lines.append("|-------|---------|--------|------------|")
         for step in data["steps"]:
             if step["success"]:
-                result_symbol = "\u2713"
+                result_symbol = STEP_RESULT_OK
             elif step.get("superseded_by"):
-                result_symbol = "\u2717*"
+                result_symbol = STEP_RESULT_FAILED_SUPERSEDED
             else:
-                result_symbol = "\u2717"
+                result_symbol = STEP_RESULT_FAILED
             program_short = step["program"].replace("phenix.", "")
             key_metric = step['key_metric']
             key_metric = key_metric.replace('\n', ' ').replace(
@@ -4442,6 +4971,11 @@ class AgentSession:
                 "| %s | %s | %s | %s |"
                 % (step['cycle'], program_short,
                    result_symbol, key_metric))
+        if data.get("plan_stages_not_run"):
+            lines.append("")
+            lines.append(
+                "**Stages of the plan that were not run:** %s"
+                % ", ".join(data["plan_stages_not_run"]))
         if _has_superseded_step:
             lines.append("")
             lines.append(
@@ -4459,9 +4993,9 @@ class AgentSession:
             for step in data["steps"]:
                 program_short = step["program"].replace("phenix.", "")
                 if step["success"]:
-                    status_str = "\u2713"
+                    status_str = STEP_RESULT_OK
                 else:
-                    status_str = "\u2717"
+                    status_str = STEP_RESULT_FAILED
                 lines.append(
                     "**Cycle %s: %s** %s"
                     % (step['cycle'], program_short, status_str))
@@ -4507,7 +5041,7 @@ class AgentSession:
             lines.append("")
             stop_reasoning = (
                 stop_info.get("reasoning")
-                or stop_info.get("explanation", "")).strip()
+                or stop_info.get("explanation") or "").strip()
             if stop_reasoning:
                 if len(stop_reasoning) > 600:
                     stop_reasoning = stop_reasoning[:597] + "..."
@@ -4729,7 +5263,8 @@ class AgentSession:
 
         lines.append("STEPS TAKEN:")
         for step in data["steps"]:
-            status = "OK" if step["success"] else "FAILED"
+            status = (STEP_RESULT_OK if step["success"]
+                      else STEP_RESULT_FAILED)
             fc = _fc_by_cycle.get(step["cycle"])
             if fc and fc.get("superseded_by"):
                 tag = " [SUPERSEDED by %s]" % fc["superseded_by"]
@@ -4752,12 +5287,18 @@ class AgentSession:
                         % (ea.get("action", ""), ea_analysis))
         lines.append("")
 
+        if data.get("plan_stages_not_run"):
+            lines.append(
+                "STAGES OF THE PLAN THAT WERE NOT RUN: %s"
+                % ", ".join(data["plan_stages_not_run"]))
+            lines.append("")
+
         # Stop decision (v113)
         stop_info = data.get("stop_info")
         if stop_info and isinstance(stop_info, dict):
             stop_reasoning = (
                 stop_info.get("reasoning")
-                or stop_info.get("explanation", "")).strip()
+                or stop_info.get("explanation") or "").strip()
             if stop_reasoning:
                 if len(stop_reasoning) > 400:
                     stop_reasoning = stop_reasoning[:397] + "..."
