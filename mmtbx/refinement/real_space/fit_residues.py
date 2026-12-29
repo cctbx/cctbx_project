@@ -163,7 +163,11 @@ def fit_altlocs_with_masking(model, fmodel, sin_cos_table=None,
           residue = conformer.only_residue()
           sel = residue.atoms().extract_i_seq()
 
-          if len(residue_group.conformers()) > 1:
+          # (no fit by map values with side-chain atoms of zero occupancy:
+          # see run.loop)
+          zero_occupancy = mmtbx.refinement.real_space.\
+            side_chain_has_zero_occupancy_atoms(residue)
+          if(len(residue_group.conformers()) > 1 and not zero_occupancy):
             t1 = maptbx.real_space_target_simple(
               unit_cell   = uc,
               density_map = map_data,
@@ -344,6 +348,7 @@ class run(object):
     #
     self.pdb_hierarchy_start = self.pdb_hierarchy.deep_copy()
     self.processed = 0
+    self.not_fit_zero_occupancy = 0
     self.total_time_residue_loop = 0
     t0 = time.time()
     self.atoms = self.pdb_hierarchy.atoms()
@@ -381,6 +386,10 @@ class run(object):
     self.mes.append("outliers final: %d"%self.count_outliers())
     #
     self.mes.append("residues processed: %d"%self.processed)
+    if(self.not_fit_zero_occupancy > 0):
+      self.mes.append(
+        "residues not fit (side-chain atoms of zero occupancy): %d"%
+        self.not_fit_zero_occupancy)
     if(self.processed > 0):
       self.mes.append("average time/residue: %6.4f"%(
         self.total_time_residue_loop/self.processed))
@@ -627,6 +636,17 @@ class run(object):
             for conformer in residue_group.conformers():
               residue = conformer.only_residue()
               if(not self.bselection[residue.atoms()[0].i_seq]): continue
+              # A side chain with atoms of zero occupancy is not fit to
+              # the map. By the model's own statement there is no density
+              # for these atoms, so a fit by map values puts them into the
+              # density of something else: a water (waters are not among
+              # the atoms that a side chain must keep away from) or atoms
+              # that the model lacks.
+              zero_occupancy = mmtbx.refinement.real_space.\
+                side_chain_has_zero_occupancy_atoms(residue)
+              if(self.target_map is not None and zero_occupancy):
+                self.not_fit_zero_occupancy += 1
+                continue
               xyz_start = residue.atoms().extract_xyz()
               function(residue = residue)
               # Check for symmetry clash
