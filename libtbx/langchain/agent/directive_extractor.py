@@ -77,11 +77,13 @@ except ImportError:
 try:
     from libtbx.langchain.agent.advice_words import (
         ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
-        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, rejected_at)
+        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, denied_before,
+        rejected_at)
 except ImportError:
     from agent.advice_words import (
         ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
-        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, rejected_at)
+        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, denied_before,
+        rejected_at)
 try:
     from libtbx.langchain.agent.raw_advice_scanner import (
         without_file_names)
@@ -992,6 +994,9 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             directives, _advice_for_intent,
             rejected_too=_skip_a_declined_ligand_fit(
                 directives, _advice_for_intent))
+        # (after every step that can set skip_validation)
+        _keep_the_validation_the_text_keeps(
+            directives, (rules_raw, user_advice), log)
 
         return directives
 
@@ -4756,6 +4761,27 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
             "stop_after_predict"] = True
 
 
+def _keep_the_validation_the_text_keeps(directives, texts, log=None):
+    """The last word on skip_validation: where a text speaks of
+    skipping the validation only to deny it ("never skip
+    validation"), the directives do not skip it, whichever rule or
+    reply set that (the stop after the one task of a text sets it).
+    texts: the user's own text and the advice, lower case or not."""
+    stop = directives.get("stop_conditions")
+    if not isinstance(stop, dict) or not stop.get("skip_validation"):
+        return
+    for text in texts:
+        if isinstance(text, str) and _denies_skipping_validation(
+                without_file_names(text).lower()):
+            del stop["skip_validation"]
+            if not stop:
+                del directives["stop_conditions"]
+            if log:
+                log("DIRECTIVES: skip_validation taken out (the text"
+                    " says not to skip the validation)")
+            return
+
+
 def _program_is_rejected(advice_lower, program, found_by=()):
     """The intent classifier's program_is_not_the_task (rejected:
     "do not run phaser"; or asked for with more: "do not just run
@@ -4775,6 +4801,23 @@ def _program_is_rejected(advice_lower, program, found_by=()):
 # "skip validation", "don't validate", "no validation": the text
 # itself asks that the validation is skipped
 _ASKS_TO_SKIP_VALIDATION = re.compile(VALIDATION_LEFT_OUT)
+
+
+def _asks_to_skip_validation(advice_lower):
+    """Say whether the lower-case text itself asks that the
+    validation is skipped.  A denied skip does not ("never skip
+    validation", "we cannot skip validation")."""
+    return any(
+        not denied_before(advice_lower[:found.start()])
+        for found in _ASKS_TO_SKIP_VALIDATION.finditer(advice_lower))
+
+
+def _denies_skipping_validation(advice_lower):
+    """Say whether the lower-case text speaks of skipping the
+    validation only to deny it ("never skip validation"): the stop
+    after the one task of a text then does not set skip_validation."""
+    return (bool(_ASKS_TO_SKIP_VALIDATION.search(advice_lower))
+            and not _asks_to_skip_validation(advice_lower))
 
 
 def _stop_after_rejected_task(directives, intent_result):
@@ -4872,7 +4915,7 @@ def _strike_rejected_programs(directives, advice_lower, found_by=None,
         # the stop point and the two flags that came with it (to
         # skip the validation: unless the text itself asks for that)
         struck = ["after_program", "stop_after_requested"]
-        if not _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
+        if not _asks_to_skip_validation(advice_lower):
             struck.append("skip_validation")
     if (sc.get("start_with_program")
             and rejected(sc["start_with_program"])):
@@ -5344,7 +5387,11 @@ def extract_directives_simple(
             directives["stop_conditions"]["after_cycle"] = int(cycle_match.group(1))
 
         # "stop after first/one refinement" - also accept "stop after refinement"
-        if re.search(r'stop\s+after\s+(?:the\s+)?(?:first|one|1|a\s+single)?\s*refine', advice_lower):
+        # (not a stop that is denied: "do not stop after refinement")
+        if any(not denied_before(advice_lower[:found.start()])
+               for found in re.finditer(
+                   r'stop\s+after\s+(?:the\s+)?(?:first|one|1|a\s+single)?\s*refine',
+                   advice_lower)):
             directives["stop_conditions"]["after_program"] = "phenix.refine"
             # v116.x: this regex matches "stop after" — an explicit user stop.
             directives["stop_conditions"]["stop_after_requested"] = True
@@ -5353,7 +5400,7 @@ def extract_directives_simple(
                 directives["stop_conditions"]["max_refine_cycles"] = 1
 
         # "skip validation" or "don't validate" or "no validation"
-        if _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
+        if _asks_to_skip_validation(advice_lower):
             directives["stop_conditions"]["skip_validation"] = True
 
         # Clean up empty stop_conditions
@@ -5598,6 +5645,9 @@ def extract_directives_simple(
 
     # Extract unit_cell and space_group if mentioned
     _extract_crystal_symmetry_simple(user_advice, directives)
+
+    _keep_the_validation_the_text_keeps(
+        directives, (raw_advice, user_advice))
 
     # Strip internal flags before returning
     sc = directives.get("stop_conditions", {})

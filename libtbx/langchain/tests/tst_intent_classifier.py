@@ -1471,6 +1471,45 @@ def test_phenix_program_name_under_the_package_name():
                         "READ task phenix.xtriage"],
                  done.stderr[-600:])
 
+def test_a_denied_stop_names_no_task():
+    """ "Do not stop after xtriage" does not make xtriage the one
+    thing to do."""
+    for text in ("Do not stop after xtriage.",
+                 "Don't stop after refinement.",
+                 "Never stop after the first refinement.",
+                 # (a name written in full)
+                 "Do not stop after phenix.xtriage.",
+                 "Never stop after phenix.refine.",
+                 # (the "refine" inside the longer name is no task)
+                 "Do not stop after real space refine.",
+                 "Do not stop after phenix.real_space_refine.",
+                 "Do not stop at xtriage.",
+                 "Do not stop once refinement is done."):
+        r = classify_intent(text)
+        assert_true(r["intent"] != "task", text)
+        assert_true(not r.get("task_program"), text)
+    for text, program in (
+            ("Stop after xtriage.", "phenix.xtriage"),
+            ("Stop after phenix.xtriage.", "phenix.xtriage"),
+            # (a denial of something else)
+            ("Do not rebuild, stop after xtriage.", "phenix.xtriage"),
+            # (a text that names another program too, or says how a
+            # program is to run, is read as before)
+            ("Do not stop after MR, validate with molprobity.",
+             "phenix.phaser"),
+            ("Do not stop after sharpening the map, refine the model.",
+             "phenix.refine"),
+            ("Refine only. Do not stop refinement early.",
+             "phenix.refine"),
+            ("Refine the model, do not stop the refinement early.",
+             "phenix.refine"),
+            ("Stop after autobuild. Do not stop autobuild early.",
+             "phenix.autobuild"),
+            ("Refine the model.", "phenix.refine")):
+        r = classify_intent(text)
+        assert_equal((r["intent"], r["task_program"]),
+                     ("task", program), text)
+
 
 def run_all_tests():
     run_tests_with_fail_fast()
