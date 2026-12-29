@@ -981,6 +981,24 @@ def test_mr_that_was_done_is_no_request():
   without it, as before, the MR plan)."""
   refine = {"constraints": ["Refine and validate the model"]}
   _check((
+    # MR that was run ("did run"), a file of it ("the Phaser PDB"),
+    # and settings "as used for MR"
+    ("We did run Phaser successfully. The model is already placed; "
+     "refine and validate it.",
+     MODEL, refine, ("refine_placed", False, False)),
+    ("The model is already placed. Use the Phaser PDB as the starting "
+     "model. Do not rerun MR; refine and validate it.",
+     MODEL, refine, ("refine_placed", False, False)),
+    ("The model is already placed. Refine it. Use the same settings "
+     "as used for MR.",
+     MODEL, refine, ("refine_placed", False, False)),
+    # "already placed" said plainly stands against a request beside it
+    ("The model is already placed. Run phaser only to check, then "
+     "refine.",
+     MODEL, refine, ("refine_placed", False, False)),
+    # (placed wrongly is not placed: the request stands)
+    ("Run phaser again; the model is already placed in the wrong "
+     "cell.", SEARCH, refine, ("mr_refine", True, True)),
     ("Rebuild the phaser solution.",
      MODEL, RULES, ("refine_rebuild_placed", False, True)),
     ("Refine the MR solution.",
@@ -1184,6 +1202,12 @@ def test_a_rejected_rebuild_takes_the_rebuild_stage_out():
     ("3. **Primary Goal**: Solve the structure.\n6. **Special "
      "Instructions**: Do not rebuild\n   **unless** R-free stays above "
      "0.35.", ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    # only a part of the model is not to be rebuilt: kept
+    ("Predict a model from sequence, then build the missing loops. Do "
+     "not rebuild the well ordered regions.", ["seq.fa", "data.mtz"],
+     None, ("predict_refine", False, True)),
+    ("Solve the structure. Do not rebuild chain B.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
     # the rejection is itself denied: the rebuild is wanted
     ("Solve the structure from seq.fa and data.mtz. No rebuilding "
      "during initial refinement; fill missing loops afterwards.",

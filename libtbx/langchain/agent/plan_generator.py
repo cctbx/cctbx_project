@@ -735,7 +735,9 @@ _STILL_TO_COME = re.compile(
 _ALREADY_DONE_BEFORE = re.compile(
   r"\b(?:have|has|had|already|previously)\s+"
   r"(?:(?:already|just|now|recently)\s+)?"
-  r"(?:run|done|used|performed|tried)\s+(?:the\s+)?$")
+  r"(?:run|done|used|performed|tried)\s+(?:the\s+)?$"
+  r"|\bdid\s+(?:(?:already|just)\s+)?"
+  r"(?:run|do|use|perform|try)\s+(?:the\s+)?$")
 # MR asked for in plain words ("Run phaser again; the model is
 # placed in the wrong cell.").  The verb
 # has the MR word as what it asks for, in one of three forms:
@@ -753,7 +755,9 @@ _SMALL_WORDS = r"(?:(?:the|an?|new|another)\s+){0,2}$"
 _BY_MR = re.compile(r"\b(?:by|with|using|via|through)\s+" + _SMALL_WORDS)
 _SOLVE_VERB = re.compile(
   r"\b(?:solve|determine|phase|place|find|get|obtain)\b")
-_FOR_MR = re.compile(r"(?<!\bas\s)\bfor\s+" + _SMALL_WORDS)
+# ("the same settings as for MR" and "as used for MR" ask for none)
+_FOR_MR = re.compile(
+  r"(?<!\bas\s)(?<!\bused\s)\bfor\s+" + _SMALL_WORDS)
 _USE_VERB = re.compile(r"\buse\b")
 # No request in plain words: MR under a condition, as a fallback or
 # for later ("if R-free stays above 0.40, run Phaser", "run Phaser
@@ -776,7 +780,15 @@ _POSSESSIVE = re.compile(r"^['\u2019]s\b")
 _NOT_MR_ITSELF_AFTER = re.compile(
   r"-(?:placed|derived|generated|phased|solved|positioned)\b"
   r"|\s+(?:solution|model|output|results?|structure|coordinates|logs?"
-  r"|files?|maps?|settings|parameters|statistics|scores?|phases)\b")
+  r"|files?|maps?|settings|parameters|statistics|scores?|phases"
+  r"|pdb|mtz|cif)\b")
+# The text says in plain words that the model is placed: no request
+# for MR beside it stands against that ("The model is already
+# placed. Use the same settings as for MR."); "already placed in the
+# wrong cell" says no such thing
+_SAYS_ALREADY_PLACED = re.compile(
+  r"\balready\s+(?:been\s+)?placed\b"
+  r"(?!\s+(?:in\s+(?:the\s+|an?\s+)?)?(?:wrong|incorrect)\w*\b)")
 _FIND_VERB = re.compile(r"\b(?:find|get|obtain)\s")
 _NOT_FOUND_AFTER = re.compile(
   r"\s+(?:output|results?|logs?|files?|maps?|settings|parameters"
@@ -912,7 +924,8 @@ def _asks_for_mr(text_lower, read=None):
   plain words: a word for MR that a request verb before it in its
   clause asks for ("solve by MR", "run phaser"; _ASKED_DIRECTLY and
   the lines after it), not rejected ("do not run MR"), not under
-  a condition or in a question, and not run before.  A word for MR
+  a condition or in a question, and not run before, in a text that
+  does not say the model is already placed.  A word for MR
   that is only named ("refine the MR solution", "Phaser gave a TFZ
   of 12") asks for nothing here: the text is read as before.
 
@@ -923,6 +936,9 @@ def _asks_for_mr(text_lower, read=None):
   Returns:
     bool
   """
+  if any(not rejected_at(text_lower, m.start())
+         for m in _SAYS_ALREADY_PLACED.finditer(text_lower)):
+    return False
   if read is None:
     read = _mr_words_read(text_lower)
   return MR_PLAIN_REQUEST in read
@@ -935,7 +951,11 @@ def _asks_for_mr(text_lower, read=None):
 _REBUILD_ALLOWED_AFTER = re.compile(
   r"\b(?:unless|until|if|except|when|while|during|after|before|yet|now"
   r"|first"
-  r"|initially|later|at\s+this\s+(?:stage|point|time))\b"
+  r"|initially|later|at\s+this\s+(?:stage|point|time)"
+  # only a part of the model is not to be rebuilt ("do not rebuild
+  # the well ordered regions", "do not rebuild chain B")
+  r"|regions?|residues?|chains?|loops?|parts?|domains?|segments?"
+  r"|helix|helices|strands?|sheets?|termin\w+)\b"
   r"|^\w*\s+(?:was|were|(?:has|had|have)\s+(?:\w+\s+)?been)\b")
 
 
