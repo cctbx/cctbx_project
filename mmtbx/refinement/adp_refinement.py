@@ -390,7 +390,7 @@ class refine_adp(object):
       delta_b_target = max(min_diff_b_iso_bonded, flex.mean(self.fmodels.
         fmodel_xray().xray_structure.extract_u_iso_or_u_equiv()*
           adptbx.u_as_b(1))*mean_diff_b_iso_bonded_fraction)
-      trial_results, w_best = self.weight_search(
+      trial_results, w_best, w_start = self.weight_search(
         wx                 = wx,
         scale_start        = weight_scale_start,
         d_min              = d_min,
@@ -400,12 +400,10 @@ class refine_adp(object):
         nproc              = nproc,
         parallel           = (nproc is Auto) or (nproc > 1))
       if(w_best is not None):
-        scale_first = self.first_trial_scales(
-          scale_start = weight_scale_start, d_min = d_min)[0]
         # (the first search of a run does not confirm: it starts from a
         # default scale, and may be made before the model is refined)
         self.weight_scale_confirmed = weight_scale_start is not None and \
-          abs(w_best/wx-scale_first) <= 1.e-6*scale_first
+          abs(w_best-w_start) <= 1.e-6*w_start
     else:
       trial_results = self.try_weights(weights=[wx], nproc=nproc,
         parallel=False)
@@ -467,8 +465,9 @@ class refine_adp(object):
         r_free_range_width, delta_b_target, nproc, parallel):
     """
     The weight search: see the comment at the top of the class. wx: weight
-    that the scales multiply. Returns results of all trials and the weight
-    chosen (None if no trial gave a result).
+    that the scales multiply. Returns results of all trials, the weight
+    chosen (None if no trial gave a result) and the weight the search
+    started from.
     """
     log = self.log
     scales = self.first_trial_scales(scale_start = scale_start, d_min = d_min)
@@ -496,7 +495,7 @@ class refine_adp(object):
         rfrw   .append(result.r_gap)
         deltab .append(result.delta_b)
         w      .append(result.weight)
-    if(rw.size() == 0): return results, None
+    if(rw.size() == 0): return results, None, weight_start
     # filter by rfree-rwork: the upper limit only, a model with R-free below
     # R-work is not rejected for that
     rw,rf,rfrw,deltab,w = self.score(rw=rw,rf=rf,rfrw=rfrw,deltab=deltab,w=w,
@@ -515,7 +514,7 @@ class refine_adp(object):
       score_target=deltab,score_target_value=delta_b_target)
     i_best = self.preferred_trial(
       weights = w, r_frees = rf, weight_start = weight_start)
-    return results, w[i_best]
+    return results, w[i_best], weight_start
 
   def try_weights(self, weights, nproc, parallel, print_stats=True):
     if(parallel):
