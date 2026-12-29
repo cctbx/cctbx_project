@@ -812,7 +812,53 @@ def add_chain_to_hierarchy(hierarchy, new_chain, keep_resseq=False):
   hierarchy.atoms().reset_i_seq()
   return hierarchy
 
+def map_grid_step(d_min):
+  """
+  Grid step of maps that water is scored and searched in.
+
+  It is 0.6 A, and a third of the resolution if that is finer (no lower
+  limit: it is the grid that structure factors are computed on). Peaks of
+  water at high resolution are sharp: on a 0.6 A grid a map value between
+  grid points is underestimated, the more the higher the resolution, and
+  tricubic interpolation alone does not cure that.
+
+  Parameters
+  ----------
+  d_min : float
+      High resolution limit of data, A.
+
+  Returns
+  -------
+  float
+      Grid step, A.
+  """
+  return min(0.6, d_min/3)
+
 class maps(object):
+  """
+  Maps for water update.
+
+  Difference map (water is searched in), model map and data map (water is
+  scored with), all in units of their rms. Map values at atoms are by
+  tricubic interpolation.
+
+  Parameters
+  ----------
+  fmodel : mmtbx.f_model.manager
+      Source of map coefficients.
+  model : mmtbx.model.manager
+      Model that mask_atoms_selection refers to.
+  mask_atoms_selection : str or None
+      Difference map is set to zero around these atoms.
+  difference_map_type : str
+      Type of the difference map.
+  model_map_type, data_map_type : str
+      Types of the two maps for scoring.
+  grid_step : float or None
+      Grid step, A; None: see map_grid_step.
+  radius : float
+      Radius of the sphere that map correlation at an atom is computed in.
+  """
   def __init__(self,
                fmodel,
                model,
@@ -820,9 +866,12 @@ class maps(object):
                difference_map_type,
                model_map_type,
                data_map_type,
-               grid_step=0.6,
+               grid_step=None,
                radius=2.0):
     self.radius = radius
+    if(grid_step is None):
+      grid_step = map_grid_step(d_min = fmodel.f_obs().d_min())
+    self.grid_step = grid_step
     self.fmodel = fmodel
     self.model  = model
     self.r_work = fmodel.r_work()
@@ -897,8 +946,8 @@ class maps(object):
     cc = flex.linear_correlation(
       x=self.model_map.select(sel),
       y=self.data_map.select(sel)).coefficient()
-    value_2 = self.data_map.eight_point_interpolation(site_frac)
-    diff_map_val = self.difference_map.eight_point_interpolation(site_frac)
+    value_2 = self.data_map.tricubic_interpolation(site_frac)
+    diff_map_val = self.difference_map.tricubic_interpolation(site_frac)
     cutoff = -3
     result = (cc > min_cc and value_2 > min_value*atom.occ) and \
              not (diff_map_val < cutoff)
@@ -3123,7 +3172,7 @@ class manager(object):
     uc = self.model.crystal_symmetry().unit_cell()
     atoms = self.model.get_hierarchy().atoms()
     for i_seq, i_seqs in weak.items():
-      value = map_data.eight_point_interpolation(
+      value = map_data.tricubic_interpolation(
         uc.fractionalize(atoms[i_seq].xyz))
       if(value < self.params.primary_map_cutoff):
         selection.set_selected(i_seqs, False)
@@ -3222,6 +3271,7 @@ class manager(object):
         anisotropic=self._anisotropic())
       fpp.map_next_to_model.min_model_peak_dist = self.params.dist_min_altloc
     assert self.params.primary_map_type is not None
+    fpp.grid_step = self._get_maps().grid_step # the grid of the map
     self._peaks = find_peaks.manager(
       xray_structure = self.fmodel.xray_structure,
       map_data       = self._get_maps().difference_map, # diff-map
