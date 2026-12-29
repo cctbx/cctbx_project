@@ -354,9 +354,244 @@ def test_get_preprocessing_prompt():
     print("  PASSED")
 
 
+def test_the_prompt_asks_for_no_setting_the_user_did_not_ask_for():
+    """The prompt showed generate_rfree_flags=True as its example of a
+    good key, and the model then wrote "If the MTZ has no R-free
+    flags, generate them with generate_rfree_flags=True" for advice
+    that says nothing of flags (two live runs of 2026-12-27); a new
+    test set then replaced the file's own.  The
+    setting is now named only as the translation of the user's words
+    for it, and the prompt says that the model adds no setting of its
+    own as a precaution or under a condition of its own."""
+    print("Test: the_prompt_asks_for_no_setting_the_user_did_not_ask_for")
+    prompt = get_preprocessing_prompt(
+        raw_advice="The model placed_model.pdb is already placed in the"
+        " cell, so do not run molecular replacement. Refine it against"
+        " the data in lyso2001_scala1.mtz. Then stop.",
+        file_list=["placed_model.pdb", "lyso2001_scala1.mtz"])
+    lines = [line for line in prompt.splitlines()
+             if "generate_rfree_flags" in line
+             or "r_free_flags.generate" in line]
+    # (only as the translation of the user's own words for it)
+    assert len(lines) == 1, lines
+    assert '"generate R-free flags"' in lines[0], lines[0]
+    assert "ONLY where the user's text asks" in lines[0], lines[0]
+    assert "NEVER write this flags setting" in prompt
+    assert "ONLY settings that the user" in prompt
+    assert "setting of your own as a precaution" in prompt
+    assert "under a condition of your" in prompt
+    # (what the user asks for under a condition is kept)
+    assert "condition that the user's text states is kept" in prompt
+    print("  PASSED")
+
+
 # =============================================================================
 # TEST: extract_files_from_processed_advice
 # =============================================================================
+
+# A live run of 2026-12-27: the user's words, the text that
+# the language model made of them, and the directives that the model
+# then gave
+_FLAGS_RUN_WORDS = (
+    "The model placed_model.pdb is already placed in the cell, so do not"
+    " run molecular replacement. Refine it against the data in"
+    " lyso2001_scala1.mtz. Then stop.")
+_FLAGS_RUN_REWRITE = """1. **Input Files Found**: placed_model.pdb, lyso2001_scala1.mtz
+
+2. **Experiment Type**: X-ray crystallography, refinement only. The model is already placed in the cell, so molecular replacement is not needed.
+
+3. **Primary Goal**: Refine the pre-placed model (placed_model.pdb) against the reflection data in lyso2001_scala1.mtz, for example with phenix.refine.
+
+4. **Key Parameters**:
+   - Wavelength: Not mentioned
+   - Resolution limit: Not mentioned (use the full data resolution)
+   - Number of expected sites: Not applicable
+   - Heavy atom type: Not applicable
+   - Space group: Not mentioned (take it from the MTZ/model)
+
+5. **Program Parameters**:
+   None
+
+6. **Special Instructions**:
+   - Do NOT run molecular replacement (Phaser or similar). The model is already positioned in the unit cell.
+   - Do not run model building, ligand fitting or experimental phasing.
+   - If the MTZ has no R-free flags, generate them with `generate_rfree_flags=True`. Otherwise use the existing flags.
+   - The filename suggests lysozyme, but no sequence file is provided.
+
+7. **Stop Condition**: None"""
+_FLAGS_RUN_REPLY = {
+    "program_settings": {"phenix.refine": {"generate_rfree_flags": True}},
+    "stop_conditions": {"max_refine_cycles": 1},
+    "file_preferences": {"model": "placed_model.pdb",
+                         "data_mtz": "lyso2001_scala1.mtz"},
+    "workflow_preferences": {"model_is_placed": True,
+                             "skip_programs": ["phenix.phaser"]},
+    "constraints": [
+        "Do not run molecular replacement; the model is already placed"
+        " in the unit cell.",
+        "Refine placed_model.pdb against lyso2001_scala1.mtz, then stop.",
+        "If the MTZ has no R-free flags, generate them; otherwise use"
+        " existing flags.",
+        "Do not run model building, ligand fitting or experimental"
+        " phasing."]}
+
+
+def _directives_with_model(rewrite, words, reply, **kw):
+    """The directives of the language-model path, with a stand-in for
+    the model that gives the reply; and what was logged."""
+    import copy
+    import json
+    try:
+        from libtbx.langchain.agent import directive_extractor as de
+    except ImportError:
+        from agent import directive_extractor as de
+    logged = []
+    real = de._call_llm
+    de._call_llm = lambda *a, **k: json.dumps(copy.deepcopy(reply))
+    try:
+        directives = de.extract_directives(
+            rewrite, provider="openai", log_func=logged.append,
+            raw_advice=(combine_raw_advice(words, None)
+                        if words is not None else None), **kw)
+    finally:
+        de._call_llm = real
+    return directives, logged
+
+
+def test_new_rfree_flags_not_where_the_text_is_silent():
+    """The fault (a live run of 2026-12-27): the advice says nothing
+    of R-free flags, the language model that rewrites it added "If
+    the MTZ has no R-free flags, generate them with
+    generate_rfree_flags=True", and the model that makes the
+    directives wrote generate_rfree_flags=True for phenix.refine: a
+    file with flags of its own got a new test set.  The setting is
+    now taken out where the user's own text does not speak of flags.
+    Where it has a word of flags or of a test set, the reply is kept
+    as it is; a false value is always kept."""
+    print("Test: new_rfree_flags_not_where_the_text_is_silent")
+    # the run as it was: the setting is taken out and that is logged;
+    # the files, the constraints and the placed model stay
+    directives, logged = _directives_with_model(
+        _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS, _FLAGS_RUN_REPLY)
+    # (the program's entry stays, empty: an entry also makes the
+    # workflow engine offer the program)
+    assert directives["program_settings"] == {"phenix.refine": {}}, directives
+    assert any("Dropped generate_rfree_flags=True for phenix.refine"
+               in line for line in logged), logged
+    for key in ("file_preferences", "constraints"):
+        assert directives[key] == _FLAGS_RUN_REPLY[key], directives[key]
+    assert directives["workflow_preferences"]["model_is_placed"] is True
+    # another setting of the program stays, under each name of the
+    # flags setting that the model can give
+    for name in ("generate_rfree_flags",
+                 "data_manager.r_free_flags.generate",
+                 "xray_data.r_free_flags.generate",
+                 "r_free_flags.generate"):
+        reply = dict(_FLAGS_RUN_REPLY, program_settings={
+            "phenix.refine": {name: True, "nproc": 4},
+            "default": {name: True}})
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS, reply)
+        assert directives["program_settings"] == {
+            "phenix.refine": {"nproc": 4}, "default": {}}, (
+                name, directives)
+    # a true value given as text or as 1 is taken out too
+    for value in ("True", 1):
+        reply = dict(_FLAGS_RUN_REPLY, program_settings={
+            "phenix.refine": {"generate_rfree_flags": value}})
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS, reply)
+        assert directives["program_settings"] == {"phenix.refine": {}}, (
+            value, directives)
+    # the user's text has a word of the flags or of a test set: the
+    # reply is kept as on master, true or false
+    kept = {"phenix.refine": {"generate_rfree_flags": True}}
+    for said in (
+            " Generate new R-free flags.",
+            " Generate new R-free flags even if the file has some.",
+            " The R-free flags in the file are wrong. Make new ones.",
+            " Do not use the existing R-free flags; make a new set.",
+            " Generate new Rfree flags and add waters if needed.",
+            " Reset the free R flags.",
+            " Use a new test set.",
+            " Use generate_rfree_flags=True.",
+            " Use xray_data.r_free_flags.generate=True.",
+            " Make new flags.",
+            " Make a new FreeR_flag column.",
+            " Regenerate the freeR_flags.",
+            " Create a new free set.",
+            " Make a new set of free reflections.",
+            " Create new test reflections.",
+            " Use a different validation set.",
+            " Set aside 5% of the reflections and refine.",
+            " Use a fresh 5% holdout set.",
+            " Make a new R(free) set.",
+            " Refine until R-free is below 0.25.",
+            " Make a new cross-validation set.",
+            " Use new free R values for the test.",
+            " Refine with new test and working sets.",
+            " Withhold a new part of the reflections.",
+            " Make a new set of held-out reflections first.",
+            " Hold a new part of the reflections out.",
+            " Set 1000 new reflections aside.",
+            " Reserve 1000 new reflections for validation.",
+            " Leave out a new random five percent of the reflections.",
+            " Choose a new random subset of reflections.",
+            " Pick a new random 5% of the reflections for validation.",
+            " Make a new R<sub>free</sub> set.",
+            " If the file has no R-free flags, generate them.",
+            ):
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS + said, _FLAGS_RUN_REPLY)
+        assert directives.get("program_settings") == kept, (
+            said, directives)
+        assert not any("Dropped" in line for line in logged), logged
+    # a false value is never taken out, also where the text is silent
+    reply = dict(_FLAGS_RUN_REPLY, program_settings={
+        "phenix.refine": {"generate_rfree_flags": False}})
+    for said in ("", " Leave the R-free flags alone.",
+                 " Do not make new flags."):
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS + said, reply)
+        assert directives["program_settings"] == {
+            "phenix.refine": {"generate_rfree_flags": False}}, (
+                said, directives)
+    # without the user's own text (an older client) the advice itself
+    # is read: this rewrite speaks of flags, so the reply is kept
+    directives, logged = _directives_with_model(
+        _FLAGS_RUN_REWRITE, None, _FLAGS_RUN_REPLY)
+    assert directives.get("program_settings") == kept, directives
+    # and an advice that is silent loses the setting
+    directives, logged = _directives_with_model(
+        "Refine the model against the data.", None, _FLAGS_RUN_REPLY)
+    assert directives["program_settings"] == {"phenix.refine": {}}, directives
+    # the setting with its PHIL path in the rewrite: nothing is taken
+    # out (a later step would put the path on the command)
+    for path in ("data_manager.r_free_flags.generate=True",
+                 "Data_Manager.r_free_flags.generate = True",
+                 "refinement.input.xray_data.r_free_flags.generate=True"):
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE + "\n" + path,
+            _FLAGS_RUN_WORDS, _FLAGS_RUN_REPLY)
+        assert directives.get("program_settings") == kept, (
+            path, directives)
+    # (not for a path that the later step leaves alone, or a false one)
+    for path in ("xray_data.r_free_flags.generate=True",
+                 "phenix.refine.xray_data.r_free_flags.generate=True",
+                 "data_manager.r_free_flags.generate = False"):
+        directives, logged = _directives_with_model(
+            _FLAGS_RUN_REWRITE + "\n" + path,
+            _FLAGS_RUN_WORDS, _FLAGS_RUN_REPLY)
+        assert directives["program_settings"] == {
+            "phenix.refine": {}}, (path, directives)
+    # the name of a file is no word of the text
+    directives, logged = _directives_with_model(
+        _FLAGS_RUN_REWRITE,
+        "Refine model.pdb against data_with_rfree_flags.mtz.",
+        _FLAGS_RUN_REPLY)
+    assert directives["program_settings"] == {"phenix.refine": {}}, directives
+    print("  PASSED")
+
 
 def test_extract_files_from_processed_advice():
     """Test extraction of file names from processed advice."""

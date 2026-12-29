@@ -782,6 +782,10 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         directives = validate_directives(
             directives, log, user_advice=user_advice,
             raw_advice=raw_advice)
+        # No new R-free flags where the user's own text does not
+        # speak of flags (a language model added the setting)
+        _drop_unasked_rfree_flags(
+            directives, rules_raw, log, advice=user_advice)
 
         # v116.19a (Option A): narrow grounding guardrail — drop
         # LLM-fabricated after_program / prefer_programs in two cases:
@@ -4793,6 +4797,82 @@ def _stop_after_rejected_task(directives, intent_result):
         after_program=task, skip_validation=True,
         stop_after_requested=True)
     return True
+
+
+# The setting that makes new R-free flags, in the directives, and the
+# words by which a text may speak of R-free flags or of a test set:
+# "free" (R-free, Rfree, R(free), free R, FreeR_flag, free set),
+# "flag", "test", "validation", "hold out" and "held-out", "withheld",
+# "set aside", "reserve", "leave out", "exclude", "subset", and a
+# percentage ("5% of the reflections").  The list is wide on purpose:
+# a word of it only keeps what the language model wrote.
+_RFREE_FLAGS_SETTING = "generate_rfree_flags"
+_SPEAKS_OF_RFREE_FLAGS = re.compile(
+    r"free|flag|\btest|validation|withh[eo]ld|reserv|subset|exclud"
+    r"|h[eo]ld[\s_-]*out|\bh[eo]ld\b[^.\n]{0,40}\bout\b"
+    r"|\bset\b[^.\n]{0,40}\baside\b|\ble(?:ave|ft)\s+out\b"
+    r"|%|percent")
+# The setting written in the advice as true, with a PHIL path that a
+# later step (command_postprocessor.inject_user_params) puts on the
+# command unless the command already makes flags: one that starts with
+# data_manager or with the program's own scope.
+_RFREE_FLAGS_PATH_IN_ADVICE = re.compile(
+    r"(?<![\w.])(?:data_manager|refine\w*)\.(?:\w+\.)*"
+    r"r_free_flags\.generate\s*=(?!\s*(?:false|no|0|none)\b)",
+    re.IGNORECASE)
+
+
+def _drop_unasked_rfree_flags(directives, text, log, advice=None):
+    """Take a true generate_rfree_flags out of the program settings
+    where the text does not speak of R-free flags at all
+    (_SPEAKS_OF_RFREE_FLAGS, read without the names of files).
+
+    text: the user's own text (the raw advice), or the advice where
+    there is none.  A language model that rewrites the advice can add
+    "if the MTZ has no R-free flags, generate them with
+    generate_rfree_flags=True" as a precaution of its own, and the
+    model that makes the directives then writes the setting: a file
+    that had flags got new ones (a live run, 2026-12-27).  The
+    command builder makes flags for a file that has none without
+    this setting.
+
+    Where the text has one of the words of _SPEAKS_OF_RFREE_FLAGS
+    (also "R-free" as a statistic), the setting is left as the model
+    gave it, and a false value is always left: what the text asks
+    for is not judged here.  Nothing is taken out either where the
+    advice (the rewrite) holds the setting as true with a PHIL path
+    of _RFREE_FLAGS_PATH_IN_ADVICE: a later step would put that path
+    on a command that makes no flags, in a form phenix.refine may
+    not take.
+
+    The program's entry stays in program_settings, empty if this
+    was its only setting: an entry there also makes the workflow
+    engine offer the program and reopens its stage of a plan."""
+    settings = directives.get("program_settings")
+    if (not isinstance(settings, dict) or not isinstance(text, str)
+            or _SPEAKS_OF_RFREE_FLAGS.search(
+                without_file_names(text).lower())
+            or (isinstance(advice, str)
+                and _RFREE_FLAGS_PATH_IN_ADVICE.search(advice))):
+        return
+    for program in list(settings):
+        of_program = settings[program]
+        if not isinstance(of_program, dict):
+            continue
+        value = of_program.get(_RFREE_FLAGS_SETTING)
+        if isinstance(value, str):
+            try:
+                value = _bool_from_text(value)
+            except ValueError:
+                continue
+        # (True, or 1 as the command builder reads it)
+        if value != 1:
+            continue
+        log("DIRECTIVES: Dropped %s=%r for %s (the user's text does"
+            " not speak of R-free flags)" % (
+                _RFREE_FLAGS_SETTING, of_program[_RFREE_FLAGS_SETTING],
+                program))
+        del of_program[_RFREE_FLAGS_SETTING]
 
 
 def _skip_a_declined_ligand_fit(directives, advice_lower):
