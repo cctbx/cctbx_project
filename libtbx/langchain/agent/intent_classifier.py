@@ -24,6 +24,7 @@ Usage:
 
 from __future__ import absolute_import, division, print_function
 
+import bisect
 import re
 
 try:
@@ -55,8 +56,8 @@ TUTORIAL = "tutorial"
 # letters are not part of a file name: written with the other words
 # of advice (advice_words), read here and by the tutorial patterns
 # of directive_extractor.extract_directives_simple.  When it is
-# loaded this module imports re and advice_words (which imports re),
-# and nothing else.
+# loaded this module imports re, bisect and advice_words (which
+# imports re), and nothing else.
 NOT_IN_A_FILE_NAME = advice_words.NOT_IN_A_FILE_NAME
 MR_AS_A_WORD = advice_words.MR_AS_A_WORD
 
@@ -593,8 +594,76 @@ _TASK_TRIGGERS = [
 # Method constraint patterns (solve_constrained)
 # ================================================================
 
+_GAP = ".*"
+_PIECES_OF = {}
+
+
+def found_with_gaps(pattern, text):
+    r"""True where re.search finds the pattern in the text (without
+    regard to case), for a pattern of pieces with ".*" between them
+    ("build.*model.*map"), in a time that grows with the length of
+    the text and not with its square or cube.  A pattern without
+    ".*" is searched as it is.
+
+    Not every pattern can be given: the pattern is cut at each ".*".
+    So no ".*" may stand inside a group, no alternative ("|") may
+    stand outside one, and each piece but the last must end at one
+    place for each place where it starts (a word, not "a\s*").  A
+    pattern of another form is not found, or raises re.error.  The
+    patterns of extract_directives_simple and _METHOD_CONSTRAINTS
+    keep to this.  Each piece must itself be found in a short time.
+    The look-ahead for a file name after "MR" reads to the next
+    blank, and here it is tried at every "MR" of the text, where
+    re.search tried it only after its first word was found: a text
+    with that first word in it and "MR," many times with no blank
+    between takes the square of its length.
+
+    Read from the last piece back: a place of a piece counts where,
+    after its end and before the end of that line, a place of the
+    next piece counts."""
+    pieces = _PIECES_OF.get(pattern)
+    if pieces is None:
+        parts = pattern.split(_GAP)
+        if len(parts) == 1:
+            pieces = [re.compile(pattern, re.IGNORECASE)]
+        else:
+            pieces = [re.compile("(?=(" + part + "))", re.IGNORECASE)
+                      for part in parts]
+        _PIECES_OF[pattern] = pieces
+    if len(pieces) == 1:
+        return pieces[0].search(text) is not None
+    # (without its first piece the pattern is not there: the later
+    # pieces are not looked for, as re.search did not)
+    if pieces[0].search(text) is None:
+        return False
+    # (where the next piece may start: sorted)
+    later = None
+    for piece in reversed(pieces):
+        places = []
+        line_from, line_end = 0, -1
+        for found in piece.finditer(text):
+            if later is None:
+                places.append(found.start())
+                continue
+            end = found.end(1)
+            if not line_from <= end <= line_end:
+                # ("." is anything but a line feed)
+                line_from = end
+                line_end = text.find("\n", end)
+                if line_end < 0:
+                    line_end = len(text)
+            at = bisect.bisect_left(later, end)
+            if at < len(later) and later[at] <= line_end:
+                places.append(found.start())
+        if not places:
+            return False
+        later = places
+    return True
+
+
 # Order matters: more specific patterns first.
 # MR-SAD must come before MR to avoid false match.
+# (searched with found_with_gaps: see there for the forms allowed)
 _METHOD_CONSTRAINTS = [
     ("mr_sad", [
         r"(?:solve|determine).*(?:with|using|by|via)"
@@ -924,8 +993,7 @@ def _detect_method_constraint(advice_lower):
     """
     for method, patterns in _METHOD_CONSTRAINTS:
         for pattern in patterns:
-            if re.search(pattern, advice_lower,
-                         re.IGNORECASE):
+            if found_with_gaps(pattern, advice_lower):
                 return method, (
                     "Solve-constrained: method=%s"
                     % method)

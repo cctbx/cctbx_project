@@ -5037,13 +5037,17 @@ def extract_directives_simple(
     # MR as a word, not within a file name ("MR.pdb", "map.mrc");
     # None without the intent classifier (MR is then not read)
     mr_as_a_word = None
+
+    # (a pattern with ".*" in it: without the classifier, one search)
+    def found_with_gaps(pattern, text):
+        return re.search(pattern, text, re.IGNORECASE) is not None
     try:
         try:
             from libtbx.langchain.agent.intent_classifier \
-                import classify_intent, MR_AS_A_WORD
+                import classify_intent, MR_AS_A_WORD, found_with_gaps
         except ImportError:
             from agent.intent_classifier \
-                import classify_intent, MR_AS_A_WORD
+                import classify_intent, MR_AS_A_WORD, found_with_gaps
         mr_as_a_word = MR_AS_A_WORD
         intent_result = classify_intent(
             without_file_names(user_advice))
@@ -5413,6 +5417,8 @@ def extract_directives_simple(
         for sig in _PREPROC_SIGS
     )
 
+    # (a pattern with ".*" is searched by found_with_gaps: see its
+    # docstring for the forms allowed)
     tutorial_patterns = [
         # Xtriage/twinning analysis
         (r'(?:run|check|analyze).*(?:xtriage|twinning)', 'phenix.xtriage'),
@@ -5475,8 +5481,7 @@ def extract_directives_simple(
 
     if _allow_patterns:
         for pattern, program in tutorial_patterns:
-            if re.search(pattern, advice_lower,
-                         re.IGNORECASE):
+            if found_with_gaps(pattern, advice_lower):
                 _found_by.setdefault(program, []).append(pattern)
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
@@ -5502,7 +5507,7 @@ def extract_directives_simple(
     # Handle density modification separately
     if _allow_patterns and "after_program" not in directives.get("stop_conditions", {}):
         for pattern in denmod_patterns:
-            if re.search(pattern, advice_lower, re.IGNORECASE):
+            if found_with_gaps(pattern, advice_lower):
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
                 # Determine program based on experiment type
