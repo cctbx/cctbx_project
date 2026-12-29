@@ -101,10 +101,68 @@ HETATM 1987 ZN    ZN A 401     -36.179  -4.406  15.125  0.49 18.61          ZN
 END
 '''
 
-# the same with a Zn placed 2.6 A from Zn A 401, on the side away from the His
+# the same with a Zn placed 2.4 A from Zn A 401, on the side away from the His
 pdb_string_7uho_zn_pair = pdb_string_7uho.replace('END\n',
-  'HETATM 1988 ZN    ZN A 501     -33.853  -5.377  14.488  1.00 20.00'
+  'HETATM 1988 ZN    ZN A 501     -34.032  -5.302  14.537  1.00 20.00'
   '          ZN\nEND\n')
+
+# the same with a Zn placed 1.0 A from Zn A 401, 1.9 to 2.2 A from its three
+# His N
+pdb_string_7uho_zn_shared = pdb_string_7uho.replace('END\n',
+  'HETATM 1988 ZN    ZN A 402     -37.074  -4.032  15.370  0.51 18.61'
+  '          ZN\nEND\n')
+
+# and with an NE2 of a Gln 2.5 A from Zn A 402 (3.5 A from Zn A 401): the
+# library has no restraints for a Zn with three His and a Gln
+pdb_string_7uho_zn_unlisted = pdb_string_7uho_zn_shared.replace('END\n',
+  'ATOM   1989  NE2 GLN A 500     -39.253  -2.829  15.606  1.00 20.00'
+  '           N\nEND\n')
+
+# 7UHO in a cell with a twofold axis 0.5 A from Zn A 401: the Zn is 1.0 A from
+# its own symmetry mate. Zn A 401 is set to full occupancy: a residue whose
+# atoms are all below occupancy 1 has no nonbonded pair with its own symmetry
+# mates
+pdb_string_7uho_zn_mate = pdb_string_7uho.replace(
+  'CRYST1  105.853  105.853   99.100  90.00  90.00 120.00 P 64 2 2',
+  'CRYST1   73.358   60.000   30.250  90.00  90.00  90.00 P 1 2 1').replace(
+  '15.125  0.49 18.61', '15.125  1.00 18.61')
+
+# two Zn bridged by the SG of Cys 10 and 11, each with two more Cys, built
+# with the library's values for four Cys (Zn-SG 2.33 A, SG-Zn-SG 109.45
+# degrees), which put the two Zn 2.69 A apart
+pdb_string_zn_bridged = '''
+CRYST1   60.000   60.000   60.000  90.00  90.00  90.00 P 1
+ATOM      1  CA  CYS A  10      31.874  34.022  29.297  1.00 20.00           C
+ATOM      2  CB  CYS A  10      31.593  32.522  29.403  1.00 20.00           C
+ATOM      3  SG  CYS A  10      30.000  31.903  30.000  1.00 20.00           S
+ATOM      4  CA  CYS A  11      28.126  25.978  30.703  1.00 20.00           C
+ATOM      5  CB  CYS A  11      28.407  27.478  30.597  1.00 20.00           C
+ATOM      6  SG  CYS A  11      30.000  28.097  30.000  1.00 20.00           S
+ATOM      7  CA  CYS A  12      24.980  31.712  32.278  1.00 20.00           C
+ATOM      8  CB  CYS A  12      26.295  31.455  31.539  1.00 20.00           C
+ATOM      9  SG  CYS A  12      27.308  30.000  31.901  1.00 20.00           S
+ATOM     10  CA  CYS A  13      26.410  31.386  25.697  1.00 20.00           C
+ATOM     11  CB  CYS A  13      27.510  31.178  26.740  1.00 20.00           C
+ATOM     12  SG  CYS A  13      27.308  30.000  28.099  1.00 20.00           S
+ATOM     13  CA  CYS A  14      33.590  28.614  34.303  1.00 20.00           C
+ATOM     14  CB  CYS A  14      32.490  28.822  33.260  1.00 20.00           C
+ATOM     15  SG  CYS A  14      32.692  30.000  31.901  1.00 20.00           S
+ATOM     16  CA  CYS A  15      35.020  28.288  27.722  1.00 20.00           C
+ATOM     17  CB  CYS A  15      33.705  28.545  28.461  1.00 20.00           C
+ATOM     18  SG  CYS A  15      32.692  30.000  28.099  1.00 20.00           S
+HETATM   19 ZN    ZN A 101      28.655  30.000  30.000  1.00 20.00          ZN
+HETATM   20 ZN    ZN A 102      31.345  30.000  30.000  1.00 20.00          ZN
+END
+'''
+
+# the model above with its first Zn moved to the other side of the second,
+# 2.2 A from it and 2.08 A from the SG of Cys 14 and 15, and with an NE2 of
+# a Gln 2.64 A from both Zn: the second Zn has four Cys, for which the
+# library has no bond to the Gln; the first has two of them and the Gln
+pdb_string_zn_four_cys_pair = pdb_string_zn_bridged.replace(
+  '28.655  30.000  30.000', '33.545  30.000  30.000').replace('END\n',
+  'ATOM     21  NE2 GLN A  20      32.445  27.600  30.000  1.00 20.00'
+  '           N\nEND\n')
 
 def metal_bonds(pdb_str):
   """Return the metal coordination bonds of a model.
@@ -116,9 +174,10 @@ def metal_bonds(pdb_str):
 
   Returns
   -------
-  list of (str, float, float)
+  list of (str, float, float, str, str)
     For each bond: the residue name of the atom bonded to the Zn, the
-    ideal distance (A) and the weight.
+    ideal distance (A), the weight, the residue number of that atom and
+    the residue number of the Zn.
   """
   import iotbx.pdb
   import mmtbx.model
@@ -136,21 +195,54 @@ def metal_bonds(pdb_str):
     if p.origin_id == origin_id:
       i_seq, j_seq = p.i_seqs
       if atoms[i_seq].name.strip() == 'ZN':
-        i_seq = j_seq
-      bonds.append((atoms[i_seq].parent().resname, p.distance_ideal, p.weight))
+        i_seq, j_seq = j_seq, i_seq
+      bonds.append((atoms[i_seq].parent().resname, p.distance_ideal, p.weight,
+                    atoms[i_seq].parent().parent().resseq.strip(),
+                    atoms[j_seq].parent().parent().resseq.strip()))
   for p in bond_proxies.asu:
     assert p.origin_id != origin_id
   return bonds
 
 def exercise_second_zn():
   """
-  A Zn placed 2.6 A from Zn A 401 of 7UHO, on the side away from its three
-  His, is no ligand of it: the site keeps its three Zn-N(His) bonds, and
-  there is no Zn-Zn bond.
+  A second Zn within 3 A of Zn A 401 of 7UHO is no ligand of it. Placed
+  2.4 A away, on the side away from the three His, it has no ligand atom
+  and leaves the site its three Zn-N(His) bonds, and there is no Zn-Zn bond.
+  Placed 1.0 A away, within 3 A of the same three His N, it is bonded to
+  none of them: both Zn would get three bonds, and Zn A 401, the first in
+  the model, keeps them. With a Gln NE2 as its fourth ligand atom that
+  second Zn gets no bonds, and Zn A 401 keeps its three as well. A Zn 1.0 A
+  from its own symmetry mate keeps its three His. Two Zn 2.69 A apart,
+  bridged by two Cys, both keep the bridging SG. A Zn 2.2 A from a Zn with
+  four Cys, within 3 A of two of its four SG, gets neither: the Zn with
+  four Cys keeps them, at the library's bond length. The other keeps the
+  NE2 of a Gln that is within 3 A of both, as the Zn with four Cys gets no
+  bond to it.
   """
-  resnames = [resname for resname, ideal, weight in
-              metal_bonds(pdb_string_7uho_zn_pair)]
-  assert resnames == ['HIS'] * 3, resnames
+  from libtbx.test_utils import approx_equal
+  bonds = metal_bonds(pdb_string_7uho_zn_pair)
+  assert [(b[0], b[4]) for b in bonds] == [('HIS', '401')] * 3, bonds
+  bonds = metal_bonds(pdb_string_7uho_zn_shared)
+  assert sorted((b[3], b[4]) for b in bonds) == [
+    ('116', '401'), ('118', '401'), ('192', '401')], bonds
+  bonds = metal_bonds(pdb_string_7uho_zn_unlisted)
+  assert sorted((b[3], b[4]) for b in bonds) == [
+    ('116', '401'), ('118', '401'), ('192', '401')], bonds
+  assert pdb_string_7uho_zn_mate.count('P 1 2 1') == 1
+  assert pdb_string_7uho_zn_mate.count('1.00 18.61          ZN') == 1
+  bonds = metal_bonds(pdb_string_7uho_zn_mate)
+  assert [(b[0], b[4]) for b in bonds] == [('HIS', '401')] * 3, bonds
+  bonds = metal_bonds(pdb_string_zn_bridged)
+  assert sorted((b[3], b[4]) for b in bonds) == [
+    ('10', '101'), ('10', '102'), ('11', '101'), ('11', '102'),
+    ('12', '101'), ('13', '101'), ('14', '102'), ('15', '102')], bonds
+  bonds = metal_bonds(pdb_string_zn_four_cys_pair)
+  assert sorted((b[3], b[4]) for b in bonds) == [
+    ('10', '102'), ('11', '102'), ('14', '102'), ('15', '102'),
+    ('20', '101')], bonds
+  for bond in bonds:
+    if bond[4] == '102':
+      assert approx_equal(bond[1], 2.33)
 
 def exercise_other_ligands():
   """
@@ -189,7 +281,8 @@ def exercise_incomplete_sites():
   for pdb_str, n_bonds in [(pdb_string, 6), (pdb_string_7uho, 3)]:
     bonds = metal_bonds(pdb_str)
     assert len(bonds) == n_bonds, bonds
-    for resname, distance_ideal, weight in bonds:
+    for bond in bonds:
+      resname, distance_ideal, weight = bond[:3]
       ideal, sigma = expected[resname]
       assert approx_equal(distance_ideal, ideal), resname
       assert approx_equal(weight, 1/sigma**2), resname
