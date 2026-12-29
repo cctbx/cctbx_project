@@ -953,8 +953,9 @@ def tst_save_box_map_ncs_au_boxed_map():
       (no_soft_mask + helical, 2, (0, 0, 0)),
       (origin_args + ["soft_mask = False"] + helical, 2, map_origin),
       # boxed twice for an au box, which is built from random points
+      # (write_output_maps = False: no one_au.pdb in the working directory)
       (origin_args + ["soft_mask = False", "select_au_box = True",
-        helical[1]], 2, map_origin),
+        "write_output_maps = False", helical[1]], 2, map_origin),
       # not boxed: the shift is the origin of the map
       (origin_args + ["soft_mask = False", "density_select = False"], 2,
         map_origin),
@@ -1001,12 +1002,13 @@ def tst_origin_shift_of_map_boxed_twice():
   density, then a range of z for helical symmetry, or an au box). For a
   map that does not start at (0, 0, 0), given with its symmetry, the shift
   includes the origin of that map, as it does for a map that is boxed
-  once, and the run keeps as many symmetry operators as for the same map
-  at (0, 0, 0)."""
+  once, and the run ends with the symmetry operators, in the frame of the
+  boxed map, that it has for the same map at (0, 0, 0)."""
   import random
   import iotbx.mrcfile
   from cctbx.array_family import flex
   from cctbx.maptbx.segment_and_split_map import run
+  from mmtbx.ncs.ncs import ncs
   map_origin = (-9, -7, -5)
   for boxing, select_au_box in (("once", None), ("twice_helical", False),
       ("twice_au_box", True)):
@@ -1020,19 +1022,30 @@ def tst_origin_shift_of_map_boxed_twice():
         tuple([float(o) / n for o, n in zip(origin, map_all)]))
       run_args = [args[0]] + args[3:] + ["soft_mask = False"]
       if select_au_box is not None: # the symmetry is moved with the map
+        # (write_output_maps = False: no one_au.pdb in the working directory)
         run_args += ["select_au_box = %s" % select_au_box,
+          "write_output_maps = False",
           "ncs_file = %s" % write_helical_ncs_file(tag, origin_cart)]
       random.seed(0) # an au box is built from random points
       flex.set_random_seed(0)
       tracking_data = run(run_args, out = StringIO())[2]
-      shutil.rmtree(out_dir, ignore_errors = True)
       shifts.append(tracking_data.origin_shift)
-      if select_au_box is not None:
-        operators.append(tracking_data.shifted_ncs_info.number_of_operators)
+      if select_au_box is not None: # the operators for the boxed map
+        ncs_object = ncs()
+        ncs_object.read_ncs(tracking_data.shifted_ncs_info.file_name,
+          log = StringIO(), quiet = True)
+        operators.append(sorted([tuple(r) + tuple(t) for r, t in zip(
+          ncs_object.ncs_groups()[0].rota_matrices_inv(),
+          ncs_object.ncs_groups()[0].translations_orth_inv())]))
+      shutil.rmtree(out_dir, ignore_errors = True)
     for i in range(3):
       assert abs(shifts[1][i] - (shifts[0][i] - origin_cart[i])) < 1.e-3, (
         boxing, shifts, origin_cart)
-    assert len(set(operators)) < 2, (boxing, operators)
+    if operators:
+      assert len(operators[0]) == len(operators[1]) > 1, (boxing, operators)
+      for rt_0, rt_1 in zip(operators[0], operators[1]):
+        assert max([abs(a - b) for a, b in zip(rt_0, rt_1)]) < 1.e-3, (
+          boxing, rt_0, rt_1)
 
 HALF_MAP_SCALES = (2., 4.) # exact in the single precision of map files
 
