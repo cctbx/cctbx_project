@@ -1499,6 +1499,8 @@ def test_a_denied_stop_names_no_task():
              "phenix.phaser"),
             ("Do not stop after sharpening the map, refine the model.",
              "phenix.refine"),
+            ("Do not stop after sharpening the map; refine against"
+             " that map.", "phenix.refine"),
             ("Refine only. Do not stop refinement early.",
              "phenix.refine"),
             ("Refine the model, do not stop the refinement early.",

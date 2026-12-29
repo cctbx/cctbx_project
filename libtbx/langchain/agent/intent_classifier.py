@@ -915,10 +915,13 @@ def _detect_task(advice_lower):
 
 # "Stop after", "stop at" or "stop once" right before what is named,
 # also a name written in full ("do not stop after phenix.xtriage").
-# "Stop the refinement early" is not such a stop.
+# "Stop the refinement early" is not such a stop.  _CLAUSE_END: where
+# what is named after such a stop ends at the latest (an alias with a
+# gap in it can reach into the next clause).
 _STOP_RIGHT_BEFORE = re.compile(
     r"\bstop\s+(?:after|at|once)\s+(?:(?:the|a|first)\s+)*"
     r"(?:phenix\.)?$")
+_CLAUSE_END = re.compile(r"[,;:.!?](?:\s|$)|\s(?:and|then|but)\s")
 
 
 def _after_a_denied_stop(advice_lower, position):
@@ -944,9 +947,12 @@ def _first_program_named(advice_lower):
         for program, aliases in _PROGRAM_ALIASES.items()
         for alias in aliases
         for found in re.finditer(alias, advice_lower, re.IGNORECASE)]
-    denied = [
-        (start, end) for _, start, end in mentions
-        if _after_a_denied_stop(advice_lower, start)]
+    denied = []
+    for _, start, end in mentions:
+        if _after_a_denied_stop(advice_lower, start):
+            clause_end = _CLAUSE_END.search(advice_lower, start, end)
+            denied.append(
+                (start, clause_end.start() if clause_end else end))
     if not mentions or all(
             any(first <= start < last for first, last in denied)
             for _, start, _ in mentions):
