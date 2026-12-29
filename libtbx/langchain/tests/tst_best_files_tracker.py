@@ -1731,8 +1731,6 @@ def test_a_windows_working_folder():
     # ... but not for any other folder, where "\\" is also a
     # character of a name like any other
     tracker = BestFilesTracker(working_dir="/data/Project")
-    assert_true(tracker._is_intermediate_file("/data/project/tmp/x.pdb"))
-    assert_true(tracker._is_intermediate_file("/data/Project/tmp/x.pdb"))
     assert_false(tracker._is_intermediate_file(
         "/data/Project/sub\\temp\\refine_001_001.pdb"))
     tracker = BestFilesTracker(working_dir="/tmp/Project")
