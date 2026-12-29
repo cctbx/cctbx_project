@@ -508,8 +508,6 @@ def test_with_data_files_that_can_be_read():
   phenix.autobuild, with the locked file for refinement, on this
   computer and as on the server, where the files are not read."""
   print("Test: with_data_files_that_can_be_read")
-  import shutil
-  import tempfile
   from tests.tst_rfree_lock_flag_settings import _write_files
   from agent.command_builder import CommandBuilder, CommandContext
   folder = tempfile.mkdtemp(prefix="tst rfree lock ")
@@ -777,6 +775,17 @@ def test_a_file_for_refinement_that_was_asked_for_stays():
     {"data_mtz": BETA, "model": MODEL, "refinement_file": LOCK})
   assert_equal(_flag_files(command), [LOCK], command)
   assert_equal(notes, [], notes)
+  # only the file for refinement is named, and the locked file is the
+  # data file the builder chooses: the user is told the same
+  command, logs, notes, builder = _built(
+    program, [other, LOCK, MODEL, SEQ],
+    {"model": MODEL, "refinement_file": other})
+  assert_in("data=%s" % LOCK, _words(command), command)
+  assert_equal(_flag_files(command), [other], command)
+  assert_equal(notes, [
+    "%s: the R-free flags are read from %s, which was asked for as the "
+    "file for refinement, and not from %s, which has the R-free flags "
+    "of this session" % (program, other, LOCK)], notes)
   print("  PASSED")
 
 
@@ -1525,6 +1534,16 @@ def test_the_original_observations_go_with_the_locked_file():
   # phenix.refine has no such setting
   command, logs, notes = _build("phenix.refine", named)
   assert_true(WORD not in _words(command), command)
+  # a locked file that AutoBuild or AutoSol wrote (the session locked
+  # it before any phenix.refine ran) has no record of its original
+  # data, and phenix.autobuild stops if asked for them: the file is
+  # given for refinement without the setting
+  for own in ("overall_best_refine_data.mtz",
+              "Overall_Best_refine_data.mtz"):
+    lock = ROOT + "/run/AutoBuild_run_1_/" + own
+    command = _built(AUTO, [BETA, lock, MODEL, SEQ], named, lock=lock)[0]
+    assert_equal(_flag_files(command), [lock], command)
+    assert_true(WORD not in _words(command), command)
   # the reader of the setting
   builder = CommandBuilder()
   assert_equal(builder._settings_with_locked_rfree_data(AUTO),

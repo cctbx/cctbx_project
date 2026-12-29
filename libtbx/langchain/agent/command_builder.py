@@ -1349,7 +1349,9 @@ class CommandBuilder:
     # (with the locked file beside the data, the settings that go with
     # it, where the strategy does not set them already)
     _lock_settings = []
-    if _lock_given_beside:
+    if _lock_given_beside and not os.path.basename(
+        str(context.rfree_mtz)).lower().startswith(
+          self._NO_ORIGINAL_DATA_PREFIX):
       for _key, _value in self._settings_with_locked_rfree_data(
           program).items():
         if _key not in strategy:
@@ -3786,8 +3788,7 @@ class CommandBuilder:
     """
     slot = self._slot_for_locked_rfree_data(program)
     lock = context.rfree_mtz
-    if (not slot or not lock or self._keeps_locked_rfree_data(program)
-        or not self._file_is_available(lock)):
+    if not slot or not lock or self._keeps_locked_rfree_data(program):
       return False
     lock_abs = os.path.abspath(str(lock))
     data = []
@@ -3796,9 +3797,16 @@ class CommandBuilder:
       for f in (value if isinstance(value, (list, tuple)) else [value]):
         if f:
           data.append(str(f))
-    if not data or any(os.path.abspath(f) == lock_abs for f in data):
-      return False
     current = files.get(slot)
+    asked_for_another = bool(
+      current and os.path.abspath(str(current)) != lock_abs)
+    if not data or any(os.path.abspath(f) == lock_abs for f in data):
+      # (the locked file is the data file, and another file was asked
+      # for as the file for refinement: the user is told as below)
+      if data and asked_for_another:
+        self._note_another_file_for_refinement(
+          program, slot, current, lock, context)
+      return False
     # The locked file is found to be gone (the files are the agent's
     # own and a data file of the command is on this disk, while the
     # locked file is not, with its folder or without): the command is
@@ -3816,16 +3824,9 @@ class CommandBuilder:
           "not found" % (program, f, str(lock)))
       return False
     if current:
-      if os.path.abspath(str(current)) != lock_abs:
-        self._log(context,
-            "BUILD: WARNING - %s was asked for as %s: the R-free flags "
-            "are not read from the locked R-free flag file, %s"
-            % (str(current), slot, str(lock)))
-        self._user_notes.append(
-          "%s: the R-free flags are read from %s, which was asked for "
-          "as the file for refinement, and not from %s, which has the "
-          "R-free flags of this session"
-          % (program, str(current), str(lock)))
+      if asked_for_another:
+        self._note_another_file_for_refinement(
+          program, slot, current, lock, context)
       return False
     files[slot] = lock
     self._record_selection(slot, lock, "rfree_lock_beside_data")
@@ -3838,6 +3839,40 @@ class CommandBuilder:
         "are read from %s, the file for refinement"
         % (program, f, str(lock)))
     return True
+
+  def _note_another_file_for_refinement(self, program, slot, current,
+                                        lock, context):
+    """Tell the user that the R-free flags are read from a file that
+    was asked for as the file for refinement, and not from the
+    session's locked R-free flag file.
+
+    Parameters
+    ----------
+    program : str
+      The program name.
+    slot : str
+      The slot of the file for refinement.
+    current : str
+      The file asked for in that slot.
+    lock : str
+      The locked R-free flag file.
+    context : CommandContext
+      For the log.
+    """
+    self._log(context,
+        "BUILD: WARNING - %s was asked for as %s: the R-free flags "
+        "are not read from the locked R-free flag file, %s"
+        % (str(current), slot, str(lock)))
+    self._user_notes.append(
+      "%s: the R-free flags are read from %s, which was asked for "
+      "as the file for refinement, and not from %s, which has the "
+      "R-free flags of this session"
+      % (program, str(current), str(lock)))
+
+  # A locked file under one of these names was written by AutoBuild
+  # or AutoSol: it has no record of its original data, and
+  # phenix.autobuild stops if asked to refine against them
+  _NO_ORIGINAL_DATA_PREFIX = "overall_best"
 
   def _settings_with_locked_rfree_data(self, program):
     """The settings a program gets with the session's locked R-free

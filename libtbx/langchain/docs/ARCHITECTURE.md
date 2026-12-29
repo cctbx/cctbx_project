@@ -6163,7 +6163,10 @@ generate decision consistent with the locked R-free MTZ:
   that AutoBuild refines against the original observations of the
   file for refinement and not the filtered amplitudes that
   `phenix.refine` wrote into it; a `refinement_data` that the command
-  has already stays.  The rest
+  has already stays.  A locked file that AutoBuild or AutoSol wrote
+  (`overall_best_refine_data.mtz`, locked before any `phenix.refine`
+  ran) is given without that setting: it has no record of its
+  original data, and AutoBuild stops if asked for them.  The rest
   of the command is as it was: a recovery setting stored for the
   locked file (`use_hl_if_present=False`) is for it as the data file
   and is not added for it here (`_apply_recovery_strategies`).  The

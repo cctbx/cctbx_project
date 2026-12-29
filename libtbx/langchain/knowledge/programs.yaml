@@ -843,7 +843,9 @@ phenix.autobuild:
   # the file for refinement are refined against (without this
   # AutoBuild takes the filtered amplitudes that phenix.refine wrote
   # into the file).  Read by _settings_with_locked_rfree_data in
-  # agent/command_builder.py.
+  # agent/command_builder.py.  Not given with a locked file that
+  # AutoBuild or AutoSol wrote (overall_best_refine_data.mtz): it
+  # has no record of its original data, and AutoBuild would stop.
   locked_rfree_data_settings:
     refinement_data: original
   log_detection:
