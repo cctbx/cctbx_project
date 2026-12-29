@@ -685,6 +685,30 @@ files for non-water HETATM records, sets
 polder without a ligandfit step when the model
 already contains ligands.
 
+The workflow context has two keys, and they are not
+the same thing:
+
+- `has_ligand_fit`: a ligand was fitted in this
+  session (a `ligand_fit_output` file is there, or
+  `phenix.ligandfit` ran). It is evidence that the
+  analysis is past, it says a requested ligand fit is
+  no longer to do, and it sends the workflow to
+  `combine_ligand` (`phenix.pdbtools`) until the
+  ligand is joined to the model.
+- `has_ligand_in_model`: the above, or
+  `input_has_ligand`. Only `phenix.polder` asks for it
+  (`has: ligand_in_model` in `workflows.yaml`).
+
+`input_has_ligand` must not set `has_ligand_fit`: a
+HETATM residue in an input file (an ion, a modified
+residue, a ligand that came with the model) says
+nothing about what has been run. When it did, a
+refined model that came with a ligand was sent to
+`combine_ligand`, where `phenix.pdbtools` had no
+fitted ligand to add and the session ended; the
+analysis was passed over; and a ligand the user asked
+for was not fitted (`tst_ligand_in_input_model.py`).
+
 ### 3f. Plan Enforcement (v114.2)
 
 **Files:** `agent/graph_nodes.py` (plan_node,
@@ -2813,6 +2837,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_directive_extractor.py` | 93 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation; the space group read from a text (setting written onto the symbol, words after a symbol, no symbol) |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
+| `tst_ligand_in_input_model.py` | 10 | A ligand in an input model is not a fitted ligand: no combine step, analysis first, a requested fit still offered and holding the automatic stop, polder offered; on the server the ligand slot takes a PDB file known to be a ligand (by its category or the client's hint) and otherwise the one PDB file that nothing says is something else (by its category, another slot, the history, the best files), so not an input model; beside a file that is no PDB file, a PDB file that only its name put out stays |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
 | `tst_directive_validator.py` | 54 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
