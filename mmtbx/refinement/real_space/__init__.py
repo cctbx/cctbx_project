@@ -248,6 +248,26 @@ def common_map_values(pdb_hierarchy, unit_cell, map_data):
     else:                   result[k] = overall_mean
   return result
 
+def side_chain_has_zero_occupancy_atoms(residue):
+  """
+  True if a side-chain atom of the residue has zero occupancy.
+
+  Hydrogens and the main-chain atoms N, CA, C, O and OXT do not count.
+
+  Parameters
+  ----------
+  residue : iotbx.pdb.hierarchy.residue
+
+  Returns
+  -------
+  bool
+  """
+  for atom in residue.atoms():
+    if(atom.occ > 0 or atom.element_is_hydrogen()): continue
+    if(atom.name.strip() in ["N", "CA", "C", "O", "OXT"]): continue
+    return True
+  return False
+
 class side_chain_fit_evaluator(object):
   def __init__(self,
                pdb_hierarchy,

@@ -327,6 +327,7 @@ general_tests = [
   "$D/refinement/real_space/tst_fit_residues_4.py",
   "$D/refinement/real_space/tst_fit_residues_5.py",
   "$D/refinement/real_space/tst_fit_residues_6.py",
+  "$D/refinement/real_space/tst_fit_residues_7.py",
   "$D/refinement/real_space/tst_fit_residues_selection.py",
   "$D/refinement/real_space/tst_fit_water.py",
   "$D/refinement/real_space/tst_individual_sites_1.py",

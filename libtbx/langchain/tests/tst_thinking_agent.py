@@ -285,6 +285,30 @@ def test_parse_none():
   print("  PASSED")
 
 
+def test_parse_keeps_only_text():
+  """An answer whose concerns, guidance or analysis are not text.
+
+  The kept memory joins the concerns as text and the session report
+  strips the guidance, so an object or a null there stopped the
+  thinking step of every later cycle.
+  """
+  print("Test: parse_keeps_only_text")
+  raw = json.dumps({
+    "analysis": None,
+    "guidance": None,
+    "concerns": [
+      {"issue": "weak anomalous signal", "severity": "high"},
+      "ice rings", 3, None],
+  })
+  a = parse_assessment(raw)
+  assert a["concerns"] == ["ice rings"], a["concerns"]
+  assert a["guidance"] == "", a["guidance"]
+  assert a["analysis"] == "", a["analysis"]
+  a = parse_assessment(json.dumps({"concerns": "ice rings"}))
+  assert a["concerns"] == [], a["concerns"]
+  print("  PASSED")
+
+
 # =========================================================================
 
 def run_tests_with_fail_fast():
