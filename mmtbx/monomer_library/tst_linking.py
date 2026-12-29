@@ -2721,6 +2721,46 @@ def lys_plp_link_conformers():
       ["C4 A - C4A - CE - NZ A", "C4 B - C4A - CE - NZ B"],
       (order, "NZ and C4"))
 
+def nag_asn_link_conformers():
+  """
+  The NAG-ASN link has its angles, chirality and plane in both conformers when
+  C1 of the NAG, an atom of the bond, or its neighbour C2 is split and the rest
+  of the two residues is not. Skipped without GeoStd, which has the link.
+  """
+  import libtbx.load_env
+  if libtbx.env.find_in_repositories(
+      relative_path="chem_data/geostd/list/geostd_list.cif",
+      test=os.path.isfile) is None:
+    print("chem_data/geostd missing, skipping nag_asn_link_conformers")
+    return
+  from mmtbx.regression.tst_reduce2_schiff_base_h import model_of
+  from mmtbx.regression.tst_reduce2_schiff_base_h_2 import in_conformers
+  for split, angles, chiralities, planes in [
+      ("C1",
+       ["C1 A - C2 - ND2", "C1 A - CG - ND2", "C1 A - ND2 - O5",
+        "C1 B - C2 - ND2", "C1 B - CG - ND2", "C1 B - ND2 - O5"],
+       ["C1 A - C2 - ND2 - O5", "C1 B - C2 - ND2 - O5"],
+       ["C1 A - CB - CG - ND2 - OD1", "C1 B - CB - CG - ND2 - OD1"]),
+      ("C2",
+       ["C1 - C2 A - ND2", "C1 - C2 B - ND2", "C1 - CG - ND2",
+        "C1 - ND2 - O5"],
+       ["C1 - C2 A - ND2 - O5", "C1 - C2 B - ND2 - O5"],
+       ["C1 - CB - CG - ND2 - OD1"])]:
+    model = model_of(in_conformers(pdbs["linking_test_ASN-NAG.pdb"], (split,)))
+    model.process(make_restraints=True)
+    atoms = model.get_hierarchy().atoms()
+    grm = model.get_restraints_manager().geometry
+    for proxies, expected in [(grm.angle_proxies, angles),
+                              (grm.chirality_proxies, chiralities),
+                              (grm.planarity_proxies, planes)]:
+      found = []
+      for p in proxies:
+        group = [atoms[i] for i in p.i_seqs]
+        if len(set(a.parent().resname for a in group)) == 1: continue
+        found.append(" - ".join(sorted(
+          (a.name.strip() + " " + a.parent().altloc).strip() for a in group)))
+      assert sorted(found) == sorted(expected), (split, found)
+
 def cyclic_peptide_with_split_n():
   """
   The first N of a cyclic peptide in two conformers. Automatic linking does not
@@ -2784,6 +2824,7 @@ def run(cases=None):
     lys_plp_named_link()
     lys_plp_link_conformers()
     lys_plp_link_files()
+    nag_asn_link_conformers()
     cyclic_peptide_with_split_n()
   #
   cifs = ""
