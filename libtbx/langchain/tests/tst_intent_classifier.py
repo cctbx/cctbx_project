@@ -1472,6 +1472,259 @@ def test_phenix_program_name_under_the_package_name():
                  done.stderr[-600:])
 
 
+# The method words as they were searched for until 2026-12-27: one
+# search of each pattern over the whole text.  The reference for
+# test_method_words_are_found_as_before.
+_METHOD_WORDS_BEFORE = (
+    ("mr_sad", (
+        r"(?:solve|determine).*(?:with|using|by|via)\s+MR[- ]?SAD",
+        r"(?:use|try)\s+MR[- ]?SAD")),
+    ("predict_and_build", (
+        r"(?:solve|determine).*(?:with|using|by|via)"
+        r"\s+predict.?and.?build",
+        r"(?:use|try)\s+predict.?and.?build")),
+    ("molecular_replacement", (
+        r"(?:solve|determine).*(?:with|using|by|via)"
+        r"\s+(?:molecular\s+replacement|phaser)",
+        r"(?:use|try)\s+molecular\s+replacement",
+        r"(?:solve|determine).*(?:with|using|by|via)"
+        r"\s+MR(?![- ]?SAD)\b(?!\S*\.\w)",
+        r"(?:use|try)\s+MR(?![- ]?SAD)\b(?!\S*\.\w)")),
+    ("sad_phasing", (
+        r"(?:solve|determine).*(?:with|using|by|via)"
+        r"\s+(?:SAD|Se-?SAD|S-?SAD)",
+        r"(?:use|try)\s+SAD\s+phasing",
+        r"(?:solve|determine).*(?:with|using|by)\s+anomalous")),
+    ("mad_phasing", (
+        r"(?:solve|determine).*(?:with|using|by|via)\s+MAD",
+        r"(?:use|try)\s+MAD\s+phasing")),
+)
+
+
+def _method_before(text):
+    for method, patterns in _METHOD_WORDS_BEFORE:
+        for pattern in patterns:
+            if re.search(pattern, text, re.IGNORECASE):
+                return method
+    return None
+
+
+def _method_texts():
+    """Texts with the method words in every arrangement that the
+    search goes by: the word for solving first or not on its line,
+    several of them, the method on the same line, on the next
+    (after a blank or a line break), or on a line of its own."""
+    import itertools
+    import random
+    texts = [
+        "solve the structure with molecular replacement",
+        "solve with\nphaser", "solve\nwith phaser",
+        "solve this.\nrefine with phaser",
+        "determine determine the symmetry by MR",
+        "do not determine the symmetry, determine it via MAD",
+        "resolve it using SAD", "solve using Se-SAD\n",
+        "solve by MR-SAD", "solve by MR.pdb", "solve by MR model.pdb",
+        "solve with anomalous data", "solve via anomalous data",
+        "refine using phaser\nsolve the structure",
+        "solve with  \n  predict and build", "solve by\tMAD",
+        "solve\r\nwith phaser", "solve with\r\nphaser",
+        "use MR", "try MR-SAD", "use SAD phasing", "try MAD phasing",
+        "use molecular replacement to solve", "", "\n\n", "with phaser",
+        "solve", "solve with", "solve with ", "determine using s-sad",
+        "SOLVE with Phaser", "Determine the structure BY MAD"]
+    words = ["solve", "determine", "with", "using", "by", "via", "use",
+             "try", "mr", "mr-sad", "sad", "se-sad", "mad", "phaser",
+             "molecular", "replacement", "predict", "and", "build",
+             "anomalous", "phasing", "the", "structure", "refine",
+             "do", "not", "model.pdb", "mr.pdb", ".", ","]
+    blanks = [" ", " ", " ", "\n", "  ", "\t", ".\n", " \n ", "\r\n"]
+    for first, second, third in itertools.product(
+            ("solve", "determine", "use", "refine"),
+            ("with", "using", "by", "via", "the"),
+            ("mr", "mr-sad", "sad", "mad", "phaser", "anomalous",
+             "predict and build", "molecular replacement", "sad phasing")):
+        for blank, other in itertools.product(blanks[2:6], repeat=2):
+            texts.append(first + blank + second + other + third)
+    random_ = random.Random(20261227)
+    for i in range(4000):
+        text = ""
+        for k in range(random_.randint(2, 14)):
+            text += random_.choice(words) + random_.choice(blanks)
+        texts.append(text)
+    return texts
+
+
+def test_method_words_are_found_as_before():
+    """The method that a text names (solve with molecular
+    replacement, determine by SAD) is the one that a search of each
+    pattern over the whole text gave, for every text."""
+    from agent.intent_classifier import _detect_method_constraint
+    found = {}
+    for text in _method_texts():
+        method = _detect_method_constraint(text)[0]
+        assert_equal(method, _method_before(text), repr(text))
+        found[method] = found.get(method, 0) + 1
+    # (the texts are of every kind)
+    for method, patterns in _METHOD_WORDS_BEFORE:
+        assert_true(found.get(method, 0) > 20, (method, found))
+    assert_true(found.get(None, 0) > 20, found)
+    print("  PASS: test_method_words_are_found_as_before")
+
+
+def test_method_words_take_time_in_proportion_to_the_text():
+    """A long text on one line with the word for solving many times
+    and no method ("do not determine the symmetry" over and over) is
+    read in a time that grows with its length, not with the square
+    of it (34 s for 90 kB until 2026-12-27)."""
+    import time
+    from agent.intent_classifier import _detect_method_constraint
+
+    def seconds(times):
+        text = "do not determine the symmetry " * times
+        best = None
+        for attempt in range(3):
+            start = time.process_time()
+            assert_equal(_detect_method_constraint(text), (None, None))
+            spent = time.process_time() - start
+            best = spent if best is None else min(best, spent)
+        return best
+    once, twice = seconds(6000), seconds(12000)
+    # (twice the text in under three times the time of this process,
+    # which a busy machine does not lengthen; the texts are long
+    # enough (180 and 360 kB) that the 0.02 s for a coarse clock is
+    # under the time of the shorter one, so a milder growth is
+    # caught too)
+    assert_true(twice < 3 * once + 0.02,
+                "6000 times: %.3f s, 12000 times: %.3f s" % (once, twice))
+    print("  PASS: test_method_words_take_time_in_proportion_to_the_text")
+
+
+# The stop patterns of extract_directives_simple that have ".*" in
+# them, as they were searched for until 2026-12-28: one search of
+# each over the whole text.  The reference for
+# test_patterns_with_gaps_are_found_as_before.
+_GAP_PATTERNS_BEFORE = (
+    r'(?:run|check|analyze).*(?:xtriage|twinning)',
+    r'analyze.*(?:data\s+quality|reflection)',
+    r'(?:run|try|test).*(?:phaser|molecular\s+replacement'
+    r'|\bMR\b(?!\S*\.\w))',
+    r'(?:test|check).*\bMR\s+solution',
+    r'(?:run|check).*mtriage',
+    r'analyze.*map\s+quality',
+    r'(?:run|check|find|determine|detect).*(?:map\s*symmetry|symmetry)',
+    r'(?:symmetry|ncs).*(?:map|cryo)',
+    r'(?:use|run|try).*map\s*to\s*model',
+    r'(?:automated?\s+)?model\s+building.*(?:into|in)\s*(?:the\s*)?'
+    r'(?:cryo[- ]?em\s+)?(?:density\s+)?map',
+    r'build.*model.*(?:into|in)\s*(?:the\s*)?(?:density\s+)?map',
+    r'sharpen.*(?:the\s+)?map',
+    r'(?:run|use|try).*map\s*sharpening',
+    r'(?:evaluate|check|verify).*ligand.*(?:placement|density)',
+    r'(?:evaluate|check|verify).*(?:placement|density).*ligand',
+    r'dock.*(?:in|into)\s+map',
+    r'(?:rigid\s+body\s+)?fit.*model.*(?:to|into)\s+map',
+    r'(?:run|try).*ligand\s*fit',
+    r'(?:fit|place|add).*ligand',
+    r'(?:improve).*(?:map|phases)',
+    r'one\s+cycle.*(?:density|denmod|map\s+improv)',
+    # (no gap: searched as it is)
+    r'ligand\s*fitting',
+)
+
+
+def _gap_texts():
+    """Texts with the words of the patterns in every arrangement:
+    on one line, on the next, the last word before the first, a word
+    that runs over a line break ("molecular\nreplacement")."""
+    import random
+    texts = [
+        "", "\n", "run xtriage", "run\nxtriage", "xtriage run",
+        "try molecular\nreplacement", "try\nmolecular replacement",
+        "build a model into the map", "build a model\ninto the map",
+        "build a\nmodel into the map", "model build into map",
+        "rigid body fit the model into map", "fit model\nto map",
+        "check the ligand placement", "check the density of the ligand",
+        "check the ligand\nplacement", "verify placement\nligand",
+        "automated model building into the cryo-EM density map",
+        "model building in\nmap", "model  building into the map",
+        "sharpen the map", "sharpen\nthe map", "sharpen the\nmap",
+        "test MR solution", "test MR.pdb", "run MR", "run MR model.pdb",
+        "one cycle of density modification", "improve the phases",
+        "RUN Phaser", "Dock In Map", "dock into  map", "ncs in cryo",
+        "fit fit model model to into map map", "ligand fitting",
+        "run run run", "phaser run", "do not run autosol " * 5]
+    words = ["run", "check", "analyze", "try", "test", "use", "find",
+             "determine", "detect", "evaluate", "verify", "build", "fit",
+             "place", "add", "dock", "sharpen", "improve", "one", "cycle",
+             "rigid", "body", "automated", "model", "building", "xtriage",
+             "twinning", "phaser", "molecular", "replacement", "mr",
+             "solution", "mtriage", "map", "quality", "symmetry", "ncs",
+             "cryo", "to", "into", "in", "the", "density", "ligand",
+             "placement", "sharpening", "phases", "denmod", "data",
+             "reflection", "mr.pdb", "do", "not", ".", ",",
+             "mr solution", "map quality", "data quality", "ligand fit",
+             "map to model", "map sharpening", "model building"]
+    blanks = [" ", " ", " ", " ", "\n", "  ", "\t", ".\n", "\r\n"]
+    random_ = random.Random(20261228)
+    for i in range(6000):
+        text = ""
+        for k in range(random_.randint(2, 12)):
+            text += random_.choice(words) + random_.choice(blanks)
+        texts.append(text)
+    return texts
+
+
+def test_patterns_with_gaps_are_found_as_before():
+    """A stop pattern with ".*" in it (a word, anything after it on
+    its line, a second word and for some a third) is found in a text
+    exactly where one search of the pattern found it, for every
+    pattern and every text."""
+    from agent.intent_classifier import found_with_gaps
+    texts = _gap_texts()
+    for pattern in _GAP_PATTERNS_BEFORE:
+        found = 0
+        for text in texts:
+            before = bool(re.search(pattern, text, re.IGNORECASE))
+            assert_equal(found_with_gaps(pattern, text), before,
+                         (pattern, text))
+            found += before
+        # (the texts have the pattern, and texts without it)
+        assert_true(0 < found < len(texts), (pattern, found))
+    print("  PASS: test_patterns_with_gaps_are_found_as_before")
+
+
+def test_directives_from_rules_take_time_in_proportion_to_the_text():
+    """The rules read a long text on one line, with the first word of
+    a stop pattern many times and the second never ("don't run
+    autosol" over and over: 12 s for 72 kB until 2026-12-28; the
+    same for a pattern of three words), in a time that grows with
+    its length, not with the square of it.  What they read from it
+    is unchanged."""
+    import time
+    from agent.directive_extractor import extract_directives_simple
+
+    def seconds(phrase, times):
+        text = phrase * times
+        best = None
+        for attempt in range(2):
+            start = time.process_time()
+            directives = extract_directives_simple(text)
+            spent = time.process_time() - start
+            best = spent if best is None else min(best, spent)
+        assert_true("after_program" not in (
+            directives.get("stop_conditions") or {}), directives)
+        return best
+    for phrase in ("don't run autosol ",
+                   "no phaser, autobuild or ligandfit; ",
+                   "build a model "):
+        once, twice = seconds(phrase, 4000), seconds(phrase, 8000)
+        assert_true(twice < 3 * once + 0.05,
+                    "%r 4000 times: %.3f s, 8000 times: %.3f s"
+                    % (phrase, once, twice))
+    print("  PASS: "
+          "test_directives_from_rules_take_time_in_proportion_to_the_text")
+
+
 def run_all_tests():
     run_tests_with_fail_fast()
 
