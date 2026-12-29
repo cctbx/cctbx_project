@@ -2842,7 +2842,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_session_directives.py` | 12 | Session-level directive handling |
 | `tst_state_serialization.py` | 12 | State packaging/unpackaging |
 | `tst_summary_display.py` | 12 | Summary formatting |
-| `tst_advice_preprocessing.py` | 11 | README discovery, advice processing |
+| `tst_advice_preprocessing.py` | 13 | README discovery, advice processing; the prompt asks for no setting that the user did not ask for; `generate_rfree_flags` from the language model's directives is kept only where the user's own text asks for new R-free flags with that value (`_drop_unasked_rfree_flags`, `_asks_for_new_rfree_flags`; the advice and the model's reply of a live run of 2026-12-27) |
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
 | `tst_history_analysis.py` | 10 | History analysis, anomalous workflow support |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
