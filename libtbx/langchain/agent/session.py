@@ -2569,6 +2569,8 @@ class AgentSession:
         Two-tier check:
           1. Exact match against ALL previous commands — both successful AND failed.
              An exact repeated failure is always a loop; stop it immediately.
+             A failed command is also matched when only its output
+             prefix differs (the builder gives a retry a new one).
           2. 80%-token-overlap heuristic against SUCCESSFUL commands only.
              This catches semantically equivalent successful runs (same program,
              same core params, minor path differences) without generating false
@@ -2598,6 +2600,16 @@ class AgentSession:
                 continue
             if norm_cmd == norm_new:
                 return True, cycle_num, (cycle_num in failed_nums)
+
+        # (a failed command that is built again unchanged has a new
+        # output prefix, and is the same failure again)
+        try:
+            from libtbx.langchain.agent.command_builder import failed_before
+        except ImportError:
+            from agent.command_builder import failed_before
+        record = failed_before(norm_new, self.data["cycles"])
+        if record is not None:
+            return True, record.get("cycle_number", 0), True
 
         # ── Tier 2: 80%-overlap heuristic against SUCCESSFUL commands only ───
         # Extract program name from new command

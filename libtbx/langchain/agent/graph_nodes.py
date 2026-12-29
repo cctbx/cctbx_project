@@ -4972,11 +4972,20 @@ def validate(state):
     recent = [h for h in state.get("history", [])
               if isinstance(h, dict)][-5:]
 
+    try:
+        from libtbx.langchain.agent.command_builder import failed_before
+    except ImportError:
+        from agent.command_builder import failed_before
+
     # Find ALL cycles that match this command
     matching = []
     for hist in recent:
         prev_command = hist.get("command", "")
-        if prev_command and prev_command == command:
+        # (a failed refinement that is built again has a new output
+        # prefix, and is the same failure again: failed_before)
+        if prev_command and (
+                prev_command == command
+                or failed_before(command, [hist]) is not None):
             prev_cycle = hist.get("cycle_number")
             if prev_cycle is None:
                 all_hist = state.get("history", [])
@@ -5072,6 +5081,13 @@ def _fallback_with_new_builder(state):
     for hist in state.get("history", []):
         if isinstance(hist, dict) and hist.get("command"):
             previous_commands.add(hist["command"])
+    # (a failed command that is built again unchanged has a new output
+    # prefix: it is still a repeat)
+    try:
+        from libtbx.langchain.agent.command_builder import (
+            repeats_a_failed_command)
+    except ImportError:
+        from agent.command_builder import repeats_a_failed_command
 
     # Use workflow state to get valid programs
     workflow_state = state.get("workflow_state", {})
@@ -5187,7 +5203,9 @@ def _fallback_with_new_builder(state):
             except Exception:
                 pass  # Non-fatal during shadow mode
 
-        if cmd and cmd not in previous_commands:
+        if (cmd and cmd not in previous_commands
+                and not repeats_a_failed_command(
+                    cmd, state.get("history", []))):
             state = _log(state, "FALLBACK: Built command for %s" % program)
             state = _builder_notes_to_warnings(state, builder)
 
@@ -5255,7 +5273,10 @@ def _fallback_with_new_builder(state):
                     # Try building the prerequisite with fresh builder
                     prereq_builder = CommandBuilder()
                     prereq_cmd = prereq_builder.build(prereq_program, available_files, context)
-                    if prereq_cmd and prereq_cmd not in previous_commands:
+                    if (prereq_cmd
+                            and prereq_cmd not in previous_commands
+                            and not repeats_a_failed_command(
+                                prereq_cmd, state.get("history", []))):
                         state = _log(state, "FALLBACK: Running prerequisite %s for %s" % (
                             prereq_program, program))
                         return {

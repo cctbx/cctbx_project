@@ -3341,19 +3341,23 @@ class CommandBuilder:
     return strategy
 
   def _generate_output_prefix(self, program: str, context: CommandContext) -> str:
-    """Generate unique output prefix based on history."""
+    """Generate unique output prefix based on history.
+
+    The number is one more than the number of successful runs of the
+    program, and it is raised until no earlier command of the program,
+    successful or not, has that prefix: a failed run has left its log
+    file under its prefix, and the program does not start when a file
+    of its output exists already.
+    """
     if program == "phenix.refine":
       prefix_base = "refine"
-      matching_runs = [h for h in context.history
-             if isinstance(h, dict) and
-             h.get("program") == "phenix.refine" and
-             str(h.get("result", "")).startswith("SUCCESS")]
     else:  # phenix.real_space_refine
       prefix_base = "rsr"
-      matching_runs = [h for h in context.history
-             if isinstance(h, dict) and
-             h.get("program") == "phenix.real_space_refine" and
-             str(h.get("result", "")).startswith("SUCCESS")]
+    earlier_runs = [h for h in context.history
+           if isinstance(h, dict) and
+           h.get("program") == program]
+    matching_runs = [h for h in earlier_runs
+           if str(h.get("result", "")).startswith("SUCCESS")]
 
     run_count = len(matching_runs)
     next_number = run_count + 1
@@ -3362,6 +3366,12 @@ class CommandBuilder:
       cycle_nums = [str(h.get("cycle_number", "?")) for h in matching_runs]
       self._log(context, "BUILD: Found %d previous %s runs in cycles: %s" % (
         run_count, program, ", ".join(cycle_nums)))
+
+    used_prefixes = set()
+    for h in earlier_runs:
+      used_prefixes.update(output_prefixes(h.get("command") or ""))
+    while "%s_%03d" % (prefix_base, next_number) in used_prefixes:
+      next_number += 1
 
     prefix = "%s_%03d" % (prefix_base, next_number)
     self._log(context, "BUILD: output_prefix=%s" % prefix)
@@ -4577,6 +4587,116 @@ class CommandBuilder:
 # =============================================================================
 
 _builder_instance = None
+
+# The output prefix setting of a command, under any of its names
+# (prefix=, output.prefix=, output_prefix=), with its value
+_OUTPUT_PREFIX_SETTING = re.compile(
+    r"""(?:^|\s)[\w.]*prefix=(?:"([^"]*)"|'([^']*)'|(\S*))""")
+
+
+def output_prefixes(command):
+    """
+    Return the output prefixes that a command sets.
+
+    Parameters
+    ----------
+    command : str
+        A command line.
+
+    Returns
+    -------
+    set of str
+    """
+    return set(value for values in
+               _OUTPUT_PREFIX_SETTING.findall(str(command))
+               for value in values if value)
+
+
+def without_output_prefix(command):
+    """
+    Return a command without its output prefix setting, with single
+    spaces between its words.
+
+    The builder gives a refinement after a failed one a new output
+    prefix (_generate_output_prefix), so a command that is built again
+    unchanged differs from the failed one in that setting alone.
+
+    Parameters
+    ----------
+    command : str
+        A command line.
+
+    Returns
+    -------
+    str
+    """
+    return " ".join(_OUTPUT_PREFIX_SETTING.sub(" ", str(command)).split())
+
+
+def failed_before(command, history):
+    """
+    Return the record of the failed cycle that a command repeats, if
+    there is one.  The one test of the guards against repeating a
+    failed command (session.is_duplicate_command, the validation step
+    and the fallback of graph_nodes).
+
+    A command repeats a failed one when the two are the same, or the
+    same apart from the output prefix.  Where the message of the
+    failure names the prefix of the failed command (an output file
+    that exists already), the prefix was the fault, and only the same
+    command with the same prefix is a repeat.
+
+    Parameters
+    ----------
+    command : str or None
+        The new command.
+    history : list
+        The records of the earlier cycles (dict, with "program",
+        "command" and "result" or "status").  No failed command: a
+        record whose result starts with SUCCESS, one without a command
+        or a result, and one whose program is empty or CRASH.
+
+    Returns
+    -------
+    dict or None
+    """
+    if not command:
+        return None
+    exact = " ".join(str(command).split())
+    apart_from_prefix = without_output_prefix(command)
+    for record in history or []:
+        if not isinstance(record, dict) or not record.get("command") \
+                or record.get("program", "") in ("CRASH", ""):
+            continue
+        result = str(record.get("result") or record.get("status") or "")
+        if not result or result.startswith("SUCCESS"):
+            continue
+        earlier = str(record["command"])
+        if " ".join(earlier.split()) == exact:
+            return record
+        if without_output_prefix(earlier) == apart_from_prefix and not any(
+                prefix in result for prefix in output_prefixes(earlier)):
+            return record
+    return None
+
+
+def repeats_a_failed_command(command, history):
+    """
+    Say whether a command is one that failed before (failed_before).
+
+    Parameters
+    ----------
+    command : str or None
+        The new command.
+    history : list
+        The records of the earlier cycles.
+
+    Returns
+    -------
+    bool
+    """
+    return failed_before(command, history) is not None
+
 
 def get_command_builder() -> CommandBuilder:
   """Get singleton CommandBuilder instance."""
