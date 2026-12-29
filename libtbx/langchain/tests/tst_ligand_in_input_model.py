@@ -980,6 +980,14 @@ def test_a_cif_hint_and_a_parameter_value_leave_the_pdb_ligand():
   found, log = _slot(INPUTS + [ligand], history=[_entry(
     "phenix.refine model=%s %s" % (ligand, data))])
   assert_true(found != ligand, found)
+  # a ligand under a name that gives it the category of a model,
+  # beside the CIF file of another compound: the rule does not hand
+  # the slot to the CIF file, the choice is the one made before it
+  for named_as_model in ("/w/predicted_ATP.pdb", "/w/placed_ATP.pdb",
+                         "/w/rsr_ATP.pdb"):
+    command, error, log = _built(
+      "Fit the ligand.", [named_as_model, "/w/ADP.cif"])
+    assert_in("ligand=" + named_as_model, command.split())
   print("  PASSED")
 
 

@@ -2598,7 +2598,9 @@ class CommandBuilder:
     that nothing is known about (a ligand under a neutral name, or a
     file whose name the session writes in more than one way) stays
     where no candidate is known to be a ligand; of several such files
-    the later steps choose as they did before this rule.
+    the later steps choose as they did before this rule.  Where that
+    leaves no PDB file but another file (a CIF file, which may be
+    another compound), a PDB file that only its name put out stays too.
 
     Parameters
     ----------
@@ -2644,6 +2646,20 @@ class CommandBuilder:
         self._log(context, "BUILD: Kept for the ligand slot (nothing "
             "says that it is something else): %s" % os.path.basename(f))
         kept.append(f)
+    # Every PDB file left out, none known to be a ligand, and another
+    # file still there (a CIF file): the rule would hand the slot to
+    # that file, which may be another compound.  A PDB file that only
+    # its name put out (the session does not show it as something
+    # else) then stays, and the choice is the one made before the rule.
+    if kept and not ligands and not [f for f in kept
+                                     if f.lower().endswith('.pdb')]:
+      by_name_only = set(f for f in candidates
+                         if f not in kept and f not in no_ligands)
+      if by_name_only:
+        self._log(context, "BUILD: Kept for the ligand slot (left out "
+            "by the name alone, beside a file that is no PDB file): %s"
+            % ", ".join(sorted(os.path.basename(f) for f in by_name_only)))
+        return [f for f in candidates if f in kept or f in by_name_only]
     return kept
 
   def _find_file_for_slot(self, program: str, input_name: str, input_def: dict,

@@ -400,8 +400,14 @@ def ligand_hints_of(best_files):
     server cannot read.  Used for the categories (_categorize_files)
     and for the ligand slot of a command (command_builder.py).
 
-    Args:
-        best_files: dict (category -> path, or list of paths) or None
+    Parameters
+    ----------
+    best_files : dict or None
+        Category -> path, or list of paths.
+
+    Returns
+    -------
+    set of str or None
     """
     if not best_files:
         return None

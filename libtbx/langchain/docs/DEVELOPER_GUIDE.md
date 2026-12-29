@@ -2829,7 +2829,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_directive_extractor.py` | 89 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
-| `tst_ligand_in_input_model.py` | 9 | A ligand in an input model is not a fitted ligand: no combine step, analysis first, a requested fit still offered and holding the automatic stop, polder offered; on the server the ligand slot takes a PDB file known to be a ligand (by its category or the client's hint) and otherwise the one PDB file that nothing says is something else (by its category, another slot, the history, the best files), so not an input model |
+| `tst_ligand_in_input_model.py` | 10 | A ligand in an input model is not a fitted ligand: no combine step, analysis first, a requested fit still offered and holding the automatic stop, polder offered; on the server the ligand slot takes a PDB file known to be a ligand (by its category or the client's hint) and otherwise the one PDB file that nothing says is something else (by its category, another slot, the history, the best files), so not an input model; beside a file that is no PDB file, a PDB file that only its name put out stays |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
 | `tst_directive_validator.py` | 48 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
