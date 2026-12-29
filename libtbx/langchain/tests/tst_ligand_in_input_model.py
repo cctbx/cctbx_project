@@ -969,7 +969,10 @@ def test_a_cif_hint_and_a_parameter_value_leave_the_pdb_ligand():
   assert_equal(error, None)
   model, data = INPUTS
   for value in ("output.prefix=", "output.file_name=", "prefix=",
-                "output_prefix="):
+                "output_prefix=", "pdb_out=", "xyzout=", "outfile=",
+                "file_name_out=", "model_out=", "title=", "job_title=",
+                "project=", "real_space_refine.output.file_name=",
+                "--output.prefix="):
     found, log = _slot(INPUTS + [ligand], history=[_entry(
       "phenix.refine %s %s %s%s" % (model, data, value, ligand))])
     assert_equal(found, ligand, value)

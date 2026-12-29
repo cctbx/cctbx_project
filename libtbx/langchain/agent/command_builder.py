@@ -2412,13 +2412,36 @@ class CommandBuilder:
     r"""(?:'(?P<single>(?:[^']|'"'"')*)'|"(?P<double>[^"]*)")(?= |\Z)"""
     % _KEYWORD)
 
-  @staticmethod
-  def _keyword_of_an_output(keyword):
-    """True if the value after a keyword names what a run writes and
-    not a file it reads: a keyword that begins with "output" or ends
-    with "prefix" (output.prefix=, output_prefix=, prefix=)."""
-    name = keyword.lstrip("-").rstrip("=").lower()
-    return name.startswith("output") or name.endswith("prefix")
+  # The last part of a keyword whose value is a text and no file
+  # (_keyword_of_an_output).
+  _TEXT_KEYWORDS = ("title", "project")
+
+  @classmethod
+  def _keyword_of_an_output(cls, keyword):
+    """True if the value after a keyword names what a run writes, or
+    is a text, and so is no file that the run reads.
+
+    The keyword is read by its parts between dots: one of them begins
+    with "output" (output.prefix=, real_space_refine.output.file_name=,
+    output_prefix=), or the last one begins or ends with "out"
+    (outfile=, pdb_out=, xyzout=), ends with "prefix", or ends with a
+    word of _TEXT_KEYWORDS (title=, job_title=, project=).
+
+    Parameters
+    ----------
+    keyword : str
+        A keyword as it stands in a command, with its "=".
+
+    Returns
+    -------
+    bool
+    """
+    parts = keyword.lstrip("-").rstrip("=").lower().split(".")
+    last = parts[-1]
+    if any(part.startswith("output") for part in parts):
+      return True
+    return (last.startswith("out") or last.endswith("out")
+            or last.endswith("prefix") or last.endswith(cls._TEXT_KEYWORDS))
 
   @classmethod
   def _words_of(cls, command):
