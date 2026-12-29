@@ -2604,14 +2604,12 @@ class AgentSession:
         # (a failed command that is built again unchanged has a new
         # output prefix, and is the same failure again)
         try:
-            from libtbx.langchain.agent.command_builder import (
-                without_output_prefix)
+            from libtbx.langchain.agent.command_builder import failed_before
         except ImportError:
-            from agent.command_builder import without_output_prefix
-        for cycle_num, norm_cmd in all_failed:
-            if norm_cmd and (without_output_prefix(norm_cmd)
-                             == without_output_prefix(norm_new)):
-                return True, cycle_num, True
+            from agent.command_builder import failed_before
+        record = failed_before(norm_new, self.data["cycles"])
+        if record is not None:
+            return True, record.get("cycle_number", 0), True
 
         # ── Tier 2: 80%-overlap heuristic against SUCCESSFUL commands only ───
         # Extract program name from new command

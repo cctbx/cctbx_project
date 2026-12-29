@@ -1789,11 +1789,15 @@ def test_retry_after_a_failed_refine_gets_a_new_prefix():
 def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
     """A refinement that failed and is built again unchanged gets a new
     output prefix; the guards against repeating a failed command (the
-    session's and the fallback's) still see it as a repeat."""
+    session's, the validation step's and the fallback's) still see it
+    as a repeat.  Where the failure names the prefix (an output file
+    that exists already), a new prefix is the remedy and no repeat."""
     print("Test: same_refinement_with_a_new_prefix_is_still_a_repeat")
     from agent.command_builder import (
-        without_output_prefix, repeats_a_failed_command)
+        without_output_prefix, output_prefixes, failed_before,
+        repeats_a_failed_command)
     from agent.session import AgentSession
+    from agent import graph_nodes
     failed = ("phenix.refine model.pdb  data.mtz "
               "output.prefix=refine_001 nproc=4")
     again = "phenix.refine model.pdb data.mtz output.prefix=refine_002 nproc=4"
@@ -1803,9 +1807,14 @@ def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
     for form in ('output.prefix="refine 1"', "prefix='r 2'", "prefix=x"):
         assert without_output_prefix("phenix.refine a.pdb %s" % form) \
             == "phenix.refine a.pdb", form
-    # (another setting whose name ends the same way stays)
-    assert without_output_prefix("p a.pdb job_prefixes=3") \
-        == "p a.pdb job_prefixes=3"
+    # (one pattern finds the setting and takes it out; a name that
+    # only contains the word stays)
+    for form, values in (("output_prefix=refine_001", ["refine_001"]),
+                         ("output.prefix='r 2'", ["r 2"]),
+                         ("job_prefixes=3", []), ("myprefix=3", ["3"])):
+        assert sorted(output_prefixes("p a.pdb %s" % form)) == values, form
+        assert (without_output_prefix("p a.pdb %s" % form) == "p a.pdb") \
+            == bool(values), form
     history = [
         {"cycle_number": 1, "program": "phenix.xtriage",
          "result": "SUCCESS: ok", "command": "phenix.xtriage data.mtz"},
@@ -1827,6 +1836,37 @@ def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
     assert session.is_duplicate_command(changed)[0] is False
     session.data = {"cycles": done}
     assert session.is_duplicate_command(again)[0] is False
+    # the failure was the prefix itself: the same command with a new
+    # prefix is the remedy; with the old one it is the failure again
+    exists = [dict(history[1], result="FAILED: Sorry: File exists "
+                   "already: refine_001_001.log")]
+    assert failed_before(again, exists) is None
+    assert failed_before(failed, exists) is exists[0]
+    session.data = {"cycles": exists}
+    assert session.is_duplicate_command(again)[0] is False
+    assert session.is_duplicate_command(failed) == (True, 2, True)
+    # records the session does not count are not counted here either
+    for program in ("CRASH", ""):
+        assert failed_before(again, [dict(history[1], program=program)]) \
+            is None
+    # the validation step of the graph
+    def validated(command, records, strategy=None):
+        return graph_nodes.validate({
+            "command": command, "history": records,
+            "available_files": ["model.pdb", "data.mtz"],
+            "intent": {"program": "phenix.refine",
+                       "strategy": strategy or {}}}).get("validation_error")
+    third = again.replace("refine_002", "refine_003")
+    twice = [history[1], dict(history[1], cycle_number=3, command=again)]
+    assert "failed in cycles 2, 3" in str(validated(third, twice))
+    assert "failed cycle 2" in str(
+        validated(again, history[1:2], {"nproc": 4}))
+    assert validated(again, history[1:2], {"wxc_scale": 0.5}) is None
+    assert validated(changed, twice) is None
+    assert validated(again, exists, {"nproc": 4}) is None
+    # (a run that completed and has another prefix is no duplicate)
+    assert validated(again, done) is None
+    assert "successful cycle" in str(validated(failed, done))
     print("  PASSED")
 
 

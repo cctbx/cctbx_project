@@ -3369,10 +3369,7 @@ class CommandBuilder:
 
     used_prefixes = set()
     for h in earlier_runs:
-      for values in re.findall(
-          r"""prefix=(?:"([^"]*)"|'([^']*)'|(\S+))""",
-          str(h.get("command") or "")):
-        used_prefixes.update(v for v in values if v)
+      used_prefixes.update(output_prefixes(h.get("command") or ""))
     while "%s_%03d" % (prefix_base, next_number) in used_prefixes:
       next_number += 1
 
@@ -4591,8 +4588,28 @@ class CommandBuilder:
 
 _builder_instance = None
 
+# The output prefix setting of a command, under any of its names
+# (prefix=, output.prefix=, output_prefix=), with its value
 _OUTPUT_PREFIX_SETTING = re.compile(
-    r"""(?:^|\s)(?:[\w.]*\.)?prefix=(?:"[^"]*"|'[^']*'|\S*)""")
+    r"""(?:^|\s)[\w.]*prefix=(?:"([^"]*)"|'([^']*)'|(\S*))""")
+
+
+def output_prefixes(command):
+    """
+    Return the output prefixes that a command sets.
+
+    Parameters
+    ----------
+    command : str
+        A command line.
+
+    Returns
+    -------
+    set of str
+    """
+    return set(value for values in
+               _OUTPUT_PREFIX_SETTING.findall(str(command))
+               for value in values if value)
 
 
 def without_output_prefix(command):
@@ -4616,35 +4633,69 @@ def without_output_prefix(command):
     return " ".join(_OUTPUT_PREFIX_SETTING.sub(" ", str(command)).split())
 
 
-def repeats_a_failed_command(command, history):
+def failed_before(command, history):
     """
-    Say whether a command is one that failed before, whatever its
-    output prefix.
+    Return the record of the failed cycle that a command repeats, if
+    there is one.  The one test of the guards against repeating a
+    failed command (session.is_duplicate_command, the validation step
+    and the fallback of graph_nodes).
+
+    A command repeats a failed one when the two are the same, or the
+    same apart from the output prefix.  Where the message of the
+    failure names the prefix of the failed command (an output file
+    that exists already), the prefix was the fault, and only the same
+    command with the same prefix is a repeat.
 
     Parameters
     ----------
     command : str or None
         The new command.
     history : list
-        The records of the earlier cycles (dict, with "command" and
-        "result"); a record whose result starts with SUCCESS, or that
-        has no command or no result, is no failed command.
+        The records of the earlier cycles (dict, with "program",
+        "command" and "result" or "status").  No failed command: a
+        record whose result starts with SUCCESS, one without a command
+        or a result, and one whose program is empty or CRASH.
+
+    Returns
+    -------
+    dict or None
+    """
+    if not command:
+        return None
+    exact = " ".join(str(command).split())
+    apart_from_prefix = without_output_prefix(command)
+    for record in history or []:
+        if not isinstance(record, dict) or not record.get("command") \
+                or record.get("program", "") in ("CRASH", ""):
+            continue
+        result = str(record.get("result") or record.get("status") or "")
+        if not result or result.startswith("SUCCESS"):
+            continue
+        earlier = str(record["command"])
+        if " ".join(earlier.split()) == exact:
+            return record
+        if without_output_prefix(earlier) == apart_from_prefix and not any(
+                prefix in result for prefix in output_prefixes(earlier)):
+            return record
+    return None
+
+
+def repeats_a_failed_command(command, history):
+    """
+    Say whether a command is one that failed before (failed_before).
+
+    Parameters
+    ----------
+    command : str or None
+        The new command.
+    history : list
+        The records of the earlier cycles.
 
     Returns
     -------
     bool
     """
-    if not command:
-        return False
-    new = without_output_prefix(command)
-    for record in history or []:
-        if not isinstance(record, dict) or not record.get("command"):
-            continue
-        result = str(record.get("result") or "")
-        if result and not result.startswith("SUCCESS") \
-                and without_output_prefix(record["command"]) == new:
-            return True
-    return False
+    return failed_before(command, history) is not None
 
 
 def get_command_builder() -> CommandBuilder:

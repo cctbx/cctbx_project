@@ -4972,11 +4972,20 @@ def validate(state):
     recent = [h for h in state.get("history", [])
               if isinstance(h, dict)][-5:]
 
+    try:
+        from libtbx.langchain.agent.command_builder import failed_before
+    except ImportError:
+        from agent.command_builder import failed_before
+
     # Find ALL cycles that match this command
     matching = []
     for hist in recent:
         prev_command = hist.get("command", "")
-        if prev_command and prev_command == command:
+        # (a failed refinement that is built again has a new output
+        # prefix, and is the same failure again: failed_before)
+        if prev_command and (
+                prev_command == command
+                or failed_before(command, [hist]) is not None):
             prev_cycle = hist.get("cycle_number")
             if prev_cycle is None:
                 all_hist = state.get("history", [])
