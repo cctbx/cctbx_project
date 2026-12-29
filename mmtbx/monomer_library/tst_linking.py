@@ -2855,7 +2855,9 @@ def glyco_link_conformers():
 def glyco_link_conformers_h():
   """
   reduce2 places H1 of a sugar linked to another one in both conformers when C1
-  or its neighbour C2 is split, and the link has the angle to each H1.
+  or its neighbour C2 is split, and the link has the angle to each H1. With H in
+  the model both conformers of the other sugar are linked: the atoms of A are
+  not neighbours of O6 in B.
   """
   from mmtbx.regression.tst_reduce2_schiff_base_h import (
     geostd_is_there, model_of, place)
@@ -2863,11 +2865,14 @@ def glyco_link_conformers_h():
   if not geostd_is_there():
     print("no geostd dictionaries, skipping glyco_link_conformers_h")
     return
+  from mmtbx.monomer_library import linking_utils
   for split, expected in [
       ("C1", [["FUC C1A", "FUC H1A", "NAG O6"],
               ["FUC C1B", "FUC H1B", "NAG O6"]]),
       ("C2", [["FUC C1", "FUC H1A", "NAG O6"],
-              ["FUC C1", "FUC H1B", "NAG O6"]])]:
+              ["FUC C1", "FUC H1B", "NAG O6"]]),
+      ("NAG", [["FUC C1", "FUC H1", "NAG O6A"],
+               ["FUC C1", "FUC H1", "NAG O6B"]])]:
     placed = place(in_conformers(
       pdbs["linking_test_3gmq_NAG-FUC.pdb"], (split,))).get_model()
     model = model_of(placed.model_as_pdb())
@@ -2883,6 +2888,22 @@ def glyco_link_conformers_h():
       found.append(sorted(a.parent().resname + " " + a.name.strip() +
                           a.parent().altloc.strip() for a in group))
     assert sorted(found) == expected, (split, found)
+  # other letters in the FUC: its H1 is used in its first conformer, as C2 is
+  rows = place(in_conformers(pdbs["linking_test_3gmq_NAG-FUC.pdb"],
+    ("O6", "C2"))).get_model().model_as_pdb().splitlines()
+  for i, row in enumerate(rows):
+    if row[17:20] == "FUC" and row[16] in "AB":
+      rows[i] = row[:16] + "CD"["AB".index(row[16])] + row[17:]
+  model = model_of("\n".join(rows))
+  model.process(make_restraints=True)
+  atoms = model.get_hierarchy().atoms()
+  found = []
+  for p in model.get_restraints_manager().geometry.angle_proxies:
+    names = sorted(atoms[i].name.strip() + atoms[i].parent().altloc.strip()
+                   for i in p.i_seqs)
+    if p.origin_id != 0 and "C1" in names and "H1C" in names:
+      found.append(names)
+  assert sorted(found) == [["C1", "H1C", "O6A"], ["C1", "H1C", "O6B"]], found
   # H1 in A and D1 in B on a C1 in no conformer
   rows = []
   for row in place(pdbs["linking_test_3gmq_NAG-FUC.pdb"]
@@ -2901,6 +2922,24 @@ def glyco_link_conformers_h():
     if p.origin_id != 0 and ("H1A" in names or "D1B" in names):
       found.append(names)
   assert sorted(found) == [["C1", "D1B", "O6"], ["C1", "H1A", "O6"]], found
+  # neighbours of O6 in B: C6 in no conformer, or C6 in B
+  for split, expected in [(("O6",), ["C6"]), (("O6", "C6"), ["C6B"])]:
+    hierarchy = model_of(in_conformers(
+      pdbs["linking_test_3gmq_NAG-FUC.pdb"], split)).get_hierarchy()
+    o6 = [a for a in hierarchy.atoms()
+          if a.name.strip() == "O6" and a.parent().altloc == "B"][0]
+    found = [a.name.strip() + a.parent().altloc.strip()
+             for a in linking_utils.get_bonded(o6, bond_cutoff=1.8)]
+    assert found == expected, (split, found)
+  # a residue with an insertion code after one of the same name and number
+  nag = [row for row in pdbs["linking_test_3gmq_NAG-FUC.pdb"].splitlines()
+         if row[17:20] == "NAG"]
+  moved = [row[:26] + "A" + row[27:30] + "%8.3f" % (float(row[30:38]) + 20) +
+           row[38:] for row in nag]
+  hierarchy = model_of("\n".join(nag + moved)).get_hierarchy()
+  o6 = [a for a in hierarchy.atoms() if a.name.strip() == "O6"][1]
+  found = linking_utils.get_bonded(o6, bond_cutoff=1.8)
+  assert [a.name.strip() for a in found] == ["C6"], found
 
 def cyclic_peptide_with_split_n():
   """
