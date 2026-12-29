@@ -901,6 +901,11 @@ def exercise_nonbonded():
   assert dict(loaded.radius_table.items()) == {"C": 1.7}
   assert dict(loaded.ionic_radius_table.items()) == {"ZN": 0.7}
   assert dict(loaded.donor_acceptor_table.items()) == {"N": 1}
+  # a version without __setstate__ puts the state in the __dict__ of the object;
+  # it must be able to pickle the object again
+  older = geometry_restraints.nonbonded_params()
+  older.__dict__.update(params.__getstate__())
+  pickle.dumps(older)
   #
   p = geometry_restraints.nonbonded_simple_proxy(
     i_seqs=[0,1],

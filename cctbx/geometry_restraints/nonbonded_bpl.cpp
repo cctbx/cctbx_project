@@ -45,6 +45,8 @@ namespace {
       result["radius_table"] = map_as_dict(self.radius_table);
       result["ionic_radius_table"] = map_as_dict(self.ionic_radius_table);
       result["donor_acceptor_table"] = map_as_dict(self.donor_acceptor_table);
+      // versions without setstate need this to pickle or copy what they loaded
+      result["__getstate_manages_dict__"] = true;
       return result;
     }
 
