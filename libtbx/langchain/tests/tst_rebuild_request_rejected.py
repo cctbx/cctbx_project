@@ -716,6 +716,35 @@ def test_the_directive_for_mr_is_a_request_for_mr():
     "use_molecular_replacement": True}
 
 
+# The user refuses MR; the language model's reply asks for it.
+MR_REFUSED = (
+  "Do not run MR.", "Do not run molecular replacement.",
+  "Do not run Phaser.", "No MR.", "Skip MR.",
+  "Skip molecular replacement.", "Don't do molecular replacement.",
+  "The model is already placed; do not run phaser.",
+)
+
+
+def test_a_directive_for_mr_does_not_stand_against_a_refusal():
+  """Where the user's words refuse MR and ask for none, the
+  directive use_molecular_replacement: True is no request: the plan
+  is the one without the directive.  Where the words both refuse
+  and ask ("Do not run Phaser twice.  Solve by MR."), the request
+  stands."""
+  asked = {"workflow_preferences": {"use_molecular_replacement": True}}
+  for refusal in MR_REFUSED:
+    advice = refusal + " Refine the model."
+    without = _plan(advice, MODEL, {})
+    found = _plan(advice, MODEL, asked)
+    assert found == without, (advice, found, without)
+  # (with "molecular replacement" or "phaser" in the text the plan
+  # has an MR stage with or without the directive, as before)
+  assert _plan("Do not run MR. Refine the model.", MODEL, asked) == (
+    "refine_placed", False, False)
+  found = _plan("Do not run Phaser twice. Solve by MR.", MODEL, asked)
+  assert found[1] is True, found
+
+
 def test_without_a_request_for_mr_the_plan_is_as_before():
   """No MR word, one that is rejected, or one that is only named
   (no request verb before it): the words that say the model is
@@ -927,6 +956,19 @@ def test_mr_that_was_done_is_no_request():
     ("The model is already placed. Refine it. Use the same settings "
      "as used for MR.",
      MODEL, refine, ("refine_placed", False, False)),
+    # (an outside review, 2026-12-29: MR that was run, with an adverb
+    # between; and phaser on the skip list of the directives stands
+    # against the words of the text)
+    ("I have successfully run Phaser. Refine and validate the "
+     "resulting model.",
+     MODEL, refine, ("refine_placed", False, False)),
+    ("We had previously run phaser on these data. Refine the model.",
+     MODEL, refine, ("refine_placed", False, False)),
+    ("Use Phaser's best solution. Do not run Phaser again. Refine "
+     "without rebuilding.",
+     MODEL, {"stop_conditions": {"start_with_program": "phenix.phaser"},
+             "workflow_preferences": {"skip_programs": ["phenix.phaser"]}},
+     ("refine_placed", False, False)),
     # "already placed" said plainly stands against a request beside it
     ("The model is already placed. Run phaser only to check, then "
      "refine.",
@@ -1143,6 +1185,28 @@ def test_a_rejected_rebuild_takes_the_rebuild_stage_out():
      None, ("predict_refine", False, True)),
     ("Solve the structure. Do not rebuild chain B.",
      ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    # (an outside review, 2026-12-29: whatever is named as what is
+    # not rebuilt, other than the model as a whole, is a part)
+    ("Predict a model from sequence, then build the missing loops. Do "
+     "not rebuild the well ordered core.", ["seq.fa", "data.mtz"],
+     None, ("predict_refine", False, True)),
+    ("Solve the structure. Do not rebuild the ligand site.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    ("Solve the structure. Do not rebuild the N-terminal domain.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, True)),
+    # the model as a whole, or nothing named: taken out
+    ("Solve the structure. Do not rebuild it at all.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, False)),
+    ("Solve the structure. Never rebuild anything.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, False)),
+    ("Solve the structure without rebuilding and stop.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, False)),
+    ("Solve the structure, no rebuilding, then validate.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, False)),
+    ("Solve the structure. No model building please.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, False)),
+    ("Solve the structure. Do not rebuild the whole model.",
+     ["seq.fa", "data.mtz"], None, ("predict_refine", False, False)),
     # the rejection is itself denied: the rebuild is wanted
     ("Solve the structure from seq.fa and data.mtz. No rebuilding "
      "during initial refinement; fill missing loops afterwards.",
@@ -1173,6 +1237,27 @@ def test_a_rejected_rebuild_takes_the_rebuild_stage_out():
     available_files = SEARCH, directives = None, cycle_number = 0)
   assert [s.id for s in without.stages] == [
     s.id for s in with_stage.stages if s.id != "model_rebuilding"]
+
+
+def test_a_rejected_rebuild_leaves_no_gate_that_rebuilds():
+  """With the rebuild stage taken out, no stage keeps a gate
+  condition whose action is to rebuild: the gate evaluator would make
+  a hint to rebuild of it (an outside review, 2026-12-29: "Solve by
+  MR. Do not rebuild." at R-free 0.39 after three cycles).  A plan
+  that keeps its rebuild stage keeps the conditions."""
+  def rebuild_gates(advice):
+    plan = plan_generator.generate_plan(
+      user_advice = advice, available_files = MODEL,
+      directives = None, cycle_number = 0)
+    return ("model_rebuilding" in [s.id for s in plan.stages],
+            [gate for stage in plan.stages
+             for gate in stage.gate_conditions
+             if gate.get("action") == "try_rebuilding"])
+  has_stage, gates = rebuild_gates("Solve by MR. Do not rebuild.")
+  assert not has_stage and gates == [], (has_stage, gates)
+  has_stage, gates = rebuild_gates("Solve by MR.")
+  assert has_stage and gates, (has_stage, gates)
+  print("  PASS: test_a_rejected_rebuild_leaves_no_gate_that_rebuilds")
 
 
 def test_mr_words_take_time_in_proportion_to_the_text():
@@ -1210,9 +1295,11 @@ _TESTS = [
   test_plan_of_the_live_runs_read_without_a_model,
   test_a_request_for_mr_keeps_mr,
   test_the_directive_for_mr_is_a_request_for_mr,
+  test_a_directive_for_mr_does_not_stand_against_a_refusal,
   test_without_a_request_for_mr_the_plan_is_as_before,
   test_mr_that_was_done_is_no_request,
   test_a_rejected_rebuild_takes_the_rebuild_stage_out,
+  test_a_rejected_rebuild_leaves_no_gate_that_rebuilds,
   test_mr_words_take_time_in_proportion_to_the_text,
 ]
 

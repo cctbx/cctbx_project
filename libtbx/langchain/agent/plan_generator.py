@@ -489,8 +489,18 @@ def _build_context(data_characteristics=None,
   # language model's own reading of the request, whatever words it
   # put in the text ("... by: - running molecular replacement").
   advice_read = without_file_names(_as_read(user_advice)).lower()
-  _asks_mr = (_asks_for_mr(advice_read)
-              or _directives_ask_for_mr(directives))
+  # phenix.phaser on the skip list of the directives stands against
+  # both ("Use Phaser's best solution.  Do not run Phaser again.").
+  # The directive does not stand against the user's own words: where
+  # they refuse MR ("Do not run MR.") and ask for none, it asks for
+  # none either.
+  _mr_read = _mr_words_read(advice_read)
+  _refuses_mr = (MR_REJECTED in _mr_read
+                 and MR_PLAIN_REQUEST not in _mr_read)
+  _asks_mr = (not _program_is_skipped(directives, MR_PROGRAM)
+              and (_asks_for_mr(advice_read, _mr_read)
+                   or (_directives_ask_for_mr(directives)
+                       and not _refuses_mr)))
   if _mentions_placed and not _mentions_mr and not _asks_mr:
     ctx["model_is_placed"] = True
 
@@ -696,6 +706,9 @@ _REBUILD_KEYWORDS = (
 # The stage of a plan that rebuilds the model
 REBUILD_STAGE = "model_rebuilding"
 MR_PROGRAM = "phenix.phaser"
+# The action of a gate condition (knowledge/plan_templates.yaml) that
+# sends the plan to the rebuild stage
+REBUILD_GATE_ACTION = "try_rebuilding"
 
 # The words for molecular replacement.  Each place where the advice
 # has one is read by the words of its own clause (_mr_words_read):
@@ -741,7 +754,7 @@ _STILL_TO_COME = re.compile(
   r"|assum\w+|check|ensure|verify|confirm|make\s+sure)\b")
 _ALREADY_DONE_BEFORE = re.compile(
   r"\b(?:have|has|had|already|previously)\s+"
-  r"(?:(?:already|just|now|recently)\s+)?"
+  r"(?:(?:already|just|now|recently|\w+ly)\s+)?"
   r"(?:run|done|used|performed|tried)\s+(?:the\s+)?$"
   r"|\bdid\s+(?:(?:already|just)\s+)?"
   r"(?:run|do|use|perform|try)\s+(?:the\s+)?$")
@@ -966,6 +979,31 @@ _REBUILD_ALLOWED_AFTER = re.compile(
   r"|^\w*\s+(?:was|were|(?:has|had|have)\s+(?:\w+\s+)?been)\b")
 
 
+# What stands after a rejected rebuild word where the rebuild of the
+# model as a whole is rejected: nothing ("do not rebuild."), the
+# model itself ("do not rebuild the model", "... it at all",
+# "... anything"), or words that name nothing that is rebuilt
+# ("without rebuilding and stop", "no model building please", "no
+# rebuilding step").  Anything else names a part of the model ("do
+# not rebuild the well ordered core"): the rebuild stage stays, as
+# without this rule.
+REBUILD_WHOLE_MODEL_WORDS = (
+  "model", "models", "structure", "protein", "molecule", "it",
+  "anything", "everything")
+REBUILD_NO_OBJECT_WORDS = (
+  "and", "then", "but", "or", "nor", "with", "using", "by", "in", "at",
+  "because", "since", "so", "as", "please", "again", "further",
+  "anymore", "any", "either", "here", "altogether", "step", "steps",
+  "stage", "stages", "is", "are")
+_REBUILD_OF_THE_WHOLE_AFTER = re.compile(
+  r"\w*\s*(?:(?:of|for)\s+)?"
+  r"(?:(?:the|this|that|my|our|your|any|a|an)\s+)?"
+  r"(?:(?:whole|entire|complete|full|current|input|placed|refined"
+  r"|starting)\s+)*"
+  r"(?:(?:" + "|".join(REBUILD_WHOLE_MODEL_WORDS) + r")\b\s*)?"
+  r"(?:$|[^\w\s]|(?:" + "|".join(REBUILD_NO_OBJECT_WORDS) + r")\b)")
+
+
 # A condition before it in the clause: "if R-free is below 0.25, do
 # not rebuild"; or the rejection is itself denied: "do not stop
 # without rebuilding the model" asks for the rebuild
@@ -1010,6 +1048,8 @@ def _rejects_rebuild(text_lower):
   return any(
     rejected_at(text_lower, start)
     and not _REBUILD_ALLOWED_AFTER.search(
+      _clause_after(text_lower, end, reach=_MR_LOOK_BACK))
+    and _REBUILD_OF_THE_WHOLE_AFTER.match(
       _clause_after(text_lower, end, reach=_MR_LOOK_BACK))
     and not _REBUILD_ALLOWED_BEFORE.search(
       _clause_before(text_lower, start, ends))
@@ -1205,6 +1245,13 @@ def _customize_plan(plan, context, user_advice):
   if context.get("no_rebuild"):
     plan.stages = [
       s for s in plan.stages if s.id != REBUILD_STAGE]
+    # ... and with it the gate conditions of the other stages whose
+    # action is to rebuild: with no rebuild stage the gate evaluator
+    # would turn them into a hint to rebuild, which the user rejected
+    for stage in plan.stages:
+      stage.gate_conditions = [
+        gate for gate in stage.gate_conditions
+        if gate.get("action") != REBUILD_GATE_ACTION]
 
   resolution = context.get("resolution")
   if resolution is None:
