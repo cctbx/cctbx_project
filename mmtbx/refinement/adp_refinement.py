@@ -132,10 +132,13 @@ class manager(object):
             log                    = None,
             h_params               = None,
             nproc                  = None,
-            adp_weight_scale_start = None):
+            adp_weight_scale_start = None,
+            adp_weight_scale_confirmed = False):
     global time_adp_refinement_py
-    # Scale found by the search for ADP weight (see refine_adp), if any
+    # Scale found by the search for ADP weight (see refine_adp), if any, and
+    # whether the search need not be repeated
     self.adp_weight_scale = None
+    self.adp_weight_scale_confirmed = False
     if(group_adp_params is None):
       group_adp_params = group_adp_master_params.extract()
     scatterers = fmodels.fmodel_xray().xray_structure.scatterers()
@@ -223,7 +226,7 @@ class manager(object):
        model.set_xray_structure(fmodels.fmodel_xray().xray_structure)
 
     if(refine_adp_individual):
-       self.adp_weight_scale = refine_adp(
+       individual = refine_adp(
          model                 = model,
          fmodels               = fmodels,
          target_weights        = target_weights,
@@ -233,7 +236,10 @@ class manager(object):
          log                   = log,
          all_params            = all_params,
          nproc                 = nproc,
-         weight_scale_start    = adp_weight_scale_start).weight_scale
+         weight_scale_start    = adp_weight_scale_start,
+         weight_scale_confirmed = adp_weight_scale_confirmed)
+       self.adp_weight_scale = individual.weight_scale
+       self.adp_weight_scale_confirmed = individual.weight_scale_confirmed
 
     if(refine_adp_group):
       print_statistics.make_sub_header(
@@ -270,6 +276,11 @@ class refine_adp(object):
   # define ADP well and the
   # best scale is typically 16 to 64, so the search starts from
   # weight_search_scale_start_high_resolution, otherwise from 1.
+  # A search that returns the scale it started from confirms that scale
+  # (weight_scale_confirmed). If the search is on by Auto, it is not repeated
+  # for a confirmed scale (weight_scale_start with
+  # weight_scale_confirmed=True): the scale is used as it is, in one
+  # refinement. With optimize_adp_weight=True the search is always done.
   # optimize_adp_weight=Auto: the search is done at that resolution and
   # better, unless the weight is set by the user (fix_wxu, or wxu_scale or
   # wu other than 1), see mmtbx.refinement.weights.weight_search_requested.
@@ -290,11 +301,14 @@ class refine_adp(object):
             log,
             all_params,
             nproc=None,
-            weight_scale_start=None):
+            weight_scale_start=None,
+            weight_scale_confirmed=False):
     adopt_init_args(self, locals())
     d_min = fmodels.fmodel_xray().f_obs().d_min()
-    # Scale found by the weight search (None if there was no search)
+    # Scale found by the weight search (None if there was no search), and
+    # whether it is confirmed: see the comment at the top of the class
     self.weight_scale = None
+    self.weight_scale_confirmed = False
     optimize_adp_weight = self.weight_search_requested(
       twp = self.target_weights.twp, d_min = d_min)
     # initialize with defaults...
@@ -361,7 +375,18 @@ class refine_adp(object):
       nproc =  all_params.main.nproc
     accepted_result = None
     w_best = None
-    if(optimize_adp_weight):
+    if(optimize_adp_weight and weight_scale_confirmed and
+       weight_scale_start is not None and
+       self.target_weights.twp.optimize_adp_weight is not True):
+      print("ADP weight search is not repeated: scale %g was confirmed by"
+        " the previous search"%weight_scale_start, file=self.log)
+      weight = wx*weight_scale_start
+      trial_results = self.try_weights(weights=[weight], nproc=nproc,
+        parallel=False)
+      if(trial_results[0] is not None):
+        w_best = weight
+        self.weight_scale_confirmed = True
+    elif(optimize_adp_weight):
       delta_b_target = max(min_diff_b_iso_bonded, flex.mean(self.fmodels.
         fmodel_xray().xray_structure.extract_u_iso_or_u_equiv()*
           adptbx.u_as_b(1))*mean_diff_b_iso_bonded_fraction)
@@ -374,6 +399,13 @@ class refine_adp(object):
         delta_b_target     = delta_b_target,
         nproc              = nproc,
         parallel           = (nproc is Auto) or (nproc > 1))
+      if(w_best is not None):
+        scale_first = self.first_trial_scales(
+          scale_start = weight_scale_start, d_min = d_min)[0]
+        # (the first search of a run does not confirm: it starts from a
+        # default scale, and may be made before the model is refined)
+        self.weight_scale_confirmed = weight_scale_start is not None and \
+          abs(w_best/wx-scale_first) <= 1.e-6*scale_first
     else:
       trial_results = self.try_weights(weights=[wx], nproc=nproc,
         parallel=False)

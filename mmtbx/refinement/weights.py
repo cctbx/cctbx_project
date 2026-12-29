@@ -25,7 +25,9 @@ core_params_str = """
     .type = bool
     .short_caption = Optimize X-ray/ADP weight
     .help = Search for the best weight of data relative to ADP restraints. \
-            Auto: done if resolution is 1.2 A or better.
+            Auto: done if resolution is 1.2 A or better, and not repeated \
+            in the following macro-cycles once a search returns the weight \
+            it started from. True: done in every macro-cycle.
     .style = bold noauto tribool
   r_free_only = False
     .type = bool
