@@ -112,14 +112,25 @@ def _perceived_orders(resname, elements, charges, bonds, n_h, metal_bound):
   fewest charged atoms if it has their total (a nitro group drawn without
   charges), whose charges replace them in charges. An uncharged atom not
   bonded to a metal, short of its valence even with its bonds at their most,
-  takes H for the rest (the C and N of an in-chain residue).
+  takes H for the rest (the C and N of an in-chain residue). A double or
+  triple bond the file states between atoms of these bonds is held as it is:
+  it joins no atoms into a set and counts at its two atoms as a bond to an
+  atom outside, so a set can split at it; each set is solved at the total of
+  its own charges. A bond the file states single can take a higher order
+  (double for a ring bond given as single among aromatic ones).
   """
+  held = set()
+  for n in bonds:
+    for other, order in bonds[n].items():
+      if order in (2, 3):
+        held.add((n, other))
   bonds = _kekulized(elements, charges, bonds, n_h)
   unknown = set(n for n in bonds if None in bonds[n].values() or
                 "aromatic" in bonds[n].values())
   joined = {}
   for n in unknown:
-    joined[n] = [other for other in bonds[n] if other in unknown]
+    joined[n] = [other for other in bonds[n]
+                 if other in unknown and (n, other) not in held]
   result = dict((n, dict(bonds[n])) for n in bonds)
   while unknown:
     names = sorted(formal_charges.connected(min(unknown), joined))
@@ -133,7 +144,7 @@ def _perceived_orders(resname, elements, charges, bonds, n_h, metal_bound):
       # or aromatic
       most = 0
       for other, order in sorted(bonds[n].items()):
-        if other not in position:
+        if other not in position or (n, other) in held:
           cap += order
         elif n < other:
           pairs.append((position[n], position[other]))
@@ -157,8 +168,9 @@ def _perceived_orders(resname, elements, charges, bonds, n_h, metal_bound):
         if shells:
           found = shells.get(sum(given))
     if found is None:
-      raise template_error(f"{resname}: its formal charges fit no bond orders "
-        f"for its deloc, coval or aromatic bonds")
+      raise template_error(f"{resname}: its formal charges and stated double "
+        f"and triple bonds fit no bond orders for its deloc, coval or "
+        f"aromatic bonds")
     score, shell, pi_bonds = found
     charges.update(zip(names, shell))
     for (k, l), pi in pi_bonds.items():
@@ -220,7 +232,9 @@ def make_template(key, atoms, bond_list, leaving=(), polymer=None):
     When the template is not a valid molecule, or a restraint file lacks
     the charge of a heavy atom and its bond orders do not give it
     (_charges_from_orders), or has one that fits no valence (a CCD entry's
-    takes the charge of its valence).
+    takes the charge of its valence), or has deloc, coval or aromatic bonds
+    for which no orders fit its charges and its stated double and triple
+    bonds (_perceived_orders).
   """
   from cctbx.eltbx import chemical_elements
   from mmtbx.monomer_library.cif_types import formal_charge_and_problem

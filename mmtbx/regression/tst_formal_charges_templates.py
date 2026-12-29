@@ -1159,6 +1159,20 @@ def file_template(atoms, bonds):
   return sum(template.charges.values()), template
 
 
+def four_carbons(n_h, order):
+  """(atoms, bonds) of four C in a row, C1 to C4 with n_h[0] to n_h[3] H and
+  charges of 0, the outer bonds unknown and the middle one of the given
+  order."""
+  chain = ["C1", "C2", "C3", "C4"]
+  atoms = [(n, "C", "0") for n in chain]
+  bonds = [("C1", "C2", None), ("C2", "C3", order), ("C3", "C4", None)]
+  for n, count in zip(chain, n_h):
+    for k in range(count):
+      atoms.append((f"H{n[1]}{k}", "H", "0"))
+      bonds.append((n, f"H{n[1]}{k}", 1))
+  return atoms, bonds
+
+
 def assert_no_template(atoms, bonds, text):
   """Assert that file_template stops with text in its message."""
   assert_raises(formal_charges_templates.template_error,
@@ -1167,10 +1181,13 @@ def assert_no_template(atoms, bonds, text):
 
 def test_template_perception():
   """Bond orders perceived at the charges of a restraint file:
-  cyclopentadienide keeps C1-, SO4 and NO3 of unknown bond orders are -2
-  and -1, a nitrobenzenesulfonate -1 (nitro N+), heme of unknown or
-  aromatic bonds -4 (two N-), in-chain ASP -1 and ALA 0 with C and N
-  open. The C1- of a cyclopentadienide stays with each C on an Fe."""
+  cyclopentadienide keeps C1-, SO4 and NO3 of unknown bond orders are -2 and
+  -1, a nitrobenzenesulfonate -1 (nitro N+), heme of unknown or aromatic
+  bonds -4 (two N-), in-chain ASP -1 and ALA 0 with C and N open. The C1- of
+  a cyclopentadienide stays with each C on an Fe. A bond the file states
+  single can become double (the middle bond of four C with 3, 1, 1 and 3 H,
+  the others unknown); a stated double is held (benzene with C2-C3 double
+  and the other ring bonds unknown)."""
   ring = ["C1", "C2", "C3", "C4", "C5"]
   atoms = [(n, "C", "-1" if n == "C1" else "0") for n in ring]
   atoms += [("H" + n[1], "H", "0") for n in ring]
@@ -1213,6 +1230,16 @@ def test_template_perception():
     assert q == expected, (code, template.charges)
     assert [n for n, v in sorted(template.open_valences.items()) if v] == \
       ["C", "N"], (code, template.open_valences)
+  q, template = file_template(*four_carbons((3, 1, 1, 3), 1))
+  assert (q, template.bonds["C2"]["C3"]) == (0, 2), template.bonds["C2"]
+  ring = [f"C{k}" for k in range(1, 7)]
+  atoms = [(n, "C", "0") for n in ring] + [("H" + n[1], "H", "0") for n in ring]
+  bonds = [(ring[k], ring[(k + 1) % 6], 2 if k == 1 else None)
+           for k in range(6)]
+  bonds += [(n, "H" + n[1], 1) for n in ring]
+  q, template = file_template(atoms, bonds)
+  orders = [template.bonds[ring[k]][ring[(k + 1) % 6]] for k in range(6)]
+  assert (q, orders) == (0, [1, 2, 1, 2, 1, 2]), orders
 
 
 def test_nitro_group_without_charges():
@@ -1233,8 +1260,11 @@ def test_nitro_group_without_charges():
 def test_template_perception_that_stops():
   """No template where a bond order is unknown or aromatic and the file has
   no charges (SO4, NO3, heme), nor where its charges fit no bond orders (a
-  sulfate of charges 0, acetate with CH3 +1) or no valence. The C- of a
-  cyclopentadienide stays on the C the file gives it to."""
+  sulfate of charges 0, acetate with CH3 +1) or no valence; nor where no
+  orders fit with a double or triple bond the file states (four C with 2, 1,
+  1 and 2 H and the middle bond double, or with 2, 0, 0 and 2 H and the
+  middle bond triple, the others unknown). The C- of a cyclopentadienide
+  stays on the C the file gives it to."""
   for code, unknown in (("SO4", ("S",)), ("NO3", ("N",))):
     atoms, bonds = ccd_entries(code, unknown=unknown, charges=None)
     assert_no_template(atoms, bonds, "no formal charges")
@@ -1251,6 +1281,9 @@ def test_template_perception_that_stops():
   assert_no_template(atoms, bonds, "fit no bond orders")
   bonds[1:3] = [("C", "O", 2), ("C", "OXT", 1)]
   assert_no_template(atoms, bonds, "fits no valence")
+  for n_h, order in (((2, 1, 1, 2), 2), ((2, 0, 0, 2), 3)):
+    atoms, bonds = four_carbons(n_h, order)
+    assert_no_template(atoms, bonds, "fit no bond orders")
   ring = [f"C{k}" for k in range(1, 6)]
   atoms = [(n, "C", "-1" if n == "C1" else "0") for n in ring]
   atoms += [("H" + n, "H", "0") for n in ring]
