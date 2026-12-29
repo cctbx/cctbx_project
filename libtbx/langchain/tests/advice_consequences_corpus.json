@@ -1,0 +1,1579 @@
+{
+ "about": "Cases for tst_advice_consequences.py: the user's words and the result that is intended. The docstring of that file gives the rules.",
+ "cases": [
+  {
+   "id": "r-free-flags/set-to-false-in-words",
+   "words": "Refine with generate_rfree_flags set to False.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": false
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=False"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "the user sets the parameter to False; the file has no flags",
+   "mtz_has_rfree": false
+  },
+  {
+   "id": "r-free-flags/two-negated-verbs",
+   "words": "Do not replace or regenerate the R-free flags.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "the user refuses new flags; the model's reply asks for them"
+  },
+  {
+   "id": "r-free-flags/readme-history",
+   "words": "Refine, keep the existing R-free flags.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "a README that tells what an earlier run used is no request",
+   "readme": "Initial refinement used generate_rfree_flags=True."
+  },
+  {
+   "id": "r-free-flags/no-request-flagged-file",
+   "words": "Refine the model.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "nobody asked; the file has flags"
+  },
+  {
+   "id": "r-free-flags/plain-request",
+   "words": "Generate new R-free flags.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "a plain request"
+  },
+  {
+   "id": "r-free-flags/equals-false-no-flags",
+   "words": "Refine with generate_rfree_flags=False.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": false
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=False"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "the user sets the parameter to False; the file has no flags",
+   "mtz_has_rfree": false
+  },
+  {
+   "id": "r-free-flags/turn-on",
+   "words": "Turn on generate_rfree_flags.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "a plain request"
+  },
+  {
+   "id": "r-free-flags/turn-on-and-off-another",
+   "words": "Turn on generate_rfree_flags and turn off NCS.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the 'off' belongs to NCS"
+  },
+  {
+   "id": "r-free-flags/refused-flags-unknown/reply-false",
+   "words": "Refine with generate_rfree_flags=False.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": false
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the user refuses; whether the file has flags is not known",
+   "mtz_has_rfree": null
+  },
+  {
+   "id": "r-free-flags/refused-flags-unknown/reply-none",
+   "words": "Refine with generate_rfree_flags=False.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {},
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the user refuses; whether the file has flags is not known",
+   "mtz_has_rfree": null
+  },
+  {
+   "id": "r-free-flags/refused-flags-unknown/reply-true",
+   "words": "Refine with generate_rfree_flags=False.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the user refuses; whether the file has flags is not known",
+   "mtz_has_rfree": null
+  },
+  {
+   "id": "r-free-flags/rewrite-adds-a-condition",
+   "words": "Refine the model.",
+   "reader": "model",
+   "rewrite": "Refine the model. If flags are missing, use refinement.input.xray_data.r_free_flags.generate=True.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the user asked only to refine; the rewrite added a conditional parameter; the file has flags"
+  },
+  {
+   "id": "space-group/short-c2",
+   "words": "Refine in C2.",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "C2"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "group": "C2"
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "a short symbol with no label"
+  },
+  {
+   "id": "space-group/shorter-rejected",
+   "words": "Use space group P 21 21 21, not P21.",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P21"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "group": "P 21 21 21",
+    "or_none": true
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "the reply names the group the user rejects"
+  },
+  {
+   "id": "space-group/not-in-the-text",
+   "words": "Refine the model against the data.",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P21"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "empty": true
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "the user names no group: the model's is not used"
+  },
+  {
+   "id": "space-group/in-refine-command/reply-compact-asked",
+   "words": "Run phenix.refine. Use space group P21, not P 21 21 21.",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P21"
+     }
+    }
+   },
+   "check": "command_space_groups",
+   "want": {
+    "equals": [
+     4
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the refinement runs in the group the user asks for"
+  },
+  {
+   "id": "space-group/in-refine-command/reply-compact-rejected",
+   "words": "Run phenix.refine. Use space group P21, not P 21 21 21.",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P212121"
+     }
+    }
+   },
+   "check": "command_space_groups",
+   "want": {
+    "equals": [
+     4
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the refinement runs in the group the user asks for"
+  },
+  {
+   "id": "space-group/in-refine-command/reply-spaced-rejected",
+   "words": "Run phenix.refine. Use space group P21, not P 21 21 21.",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P 21 21 21"
+     }
+    }
+   },
+   "check": "command_space_groups",
+   "want": {
+    "equals": [
+     4
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the refinement runs in the group the user asks for"
+  },
+  {
+   "id": "stop/after-real-space-refine",
+   "words": "Stop after real space refine.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.real_space_refine"
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "the program named is real-space refinement"
+  },
+  {
+   "id": "stop/denied-after-real-space-refine",
+   "words": "Do not stop after real space refine.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions",
+   "want": {
+    "none_set": [
+     "after_program",
+     "stop_after_requested",
+     "skip_validation"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "a denied stop is no stop"
+  },
+  {
+   "id": "stop/denied-after-xtriage",
+   "words": "Do not stop after xtriage.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions",
+   "want": {
+    "none_set": [
+     "after_program"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "a denied stop is no stop"
+  },
+  {
+   "id": "stop/never-skip-validation-alone",
+   "words": "Never skip validation.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions",
+   "want": {
+    "none_set": [
+     "skip_validation"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "the user keeps the validation"
+  },
+  {
+   "id": "stop/never-skip-validation-directive",
+   "words": "Refine the model. Never skip validation.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions",
+   "want": {
+    "none_set": [
+     "skip_validation"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "the user keeps the validation"
+  },
+  {
+   "id": "stop/validation-offered/no-directives",
+   "words": "Refine the model. Never skip validation.",
+   "directives": {},
+   "check": "offered_after_refinement",
+   "want": {
+    "has_one_of": [
+     "phenix.molprobity",
+     "phenix.model_vs_data",
+     "phenix.map_correlations"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "control: with no directives a validation is offered after refinement"
+  },
+  {
+   "id": "stop/validation-offered/rules",
+   "words": "Refine the model. Never skip validation.",
+   "reader": "rules",
+   "check": "offered_after_refinement",
+   "want": {
+    "has_one_of": [
+     "phenix.molprobity",
+     "phenix.model_vs_data",
+     "phenix.map_correlations"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the user keeps the validation: one must be offered after the refinement"
+  },
+  {
+   "id": "stop/validation-offered/model-empty-reply",
+   "words": "Refine the model. Never skip validation.",
+   "reader": "model",
+   "reply": {},
+   "check": "offered_after_refinement",
+   "want": {
+    "has_one_of": [
+     "phenix.molprobity",
+     "phenix.model_vs_data",
+     "phenix.map_correlations"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the user keeps the validation: one must be offered after the refinement"
+  },
+  {
+   "id": "stop/after-refine/plain",
+   "words": "Stop after phenix.refine.",
+   "reader": "model",
+   "reply": {
+    "stop_conditions": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    }
+   },
+   "files": [
+    "model.pdb",
+    "data.mtz"
+   ],
+   "check": "offered_after_refinement",
+   "want": {
+    "equals": [
+     "STOP"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the run stops after phenix.refine"
+  },
+  {
+   "id": "stop/after-refine/rejected-alternative",
+   "words": "Stop after phenix.refine, not real-space refinement.",
+   "reader": "model",
+   "reply": {
+    "stop_conditions": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    }
+   },
+   "files": [
+    "model.pdb",
+    "data.mtz"
+   ],
+   "check": "offered_after_refinement",
+   "want": {
+    "equals": [
+     "STOP"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the run stops after phenix.refine"
+  },
+  {
+   "id": "plan/solution-kept-phaser-refused",
+   "words": "Use Phaser's best solution. Do not run Phaser again. Refine without rebuilding.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "the user refuses another Phaser run",
+   "reader": "rules"
+  },
+  {
+   "id": "plan/phaser-already-run",
+   "words": "I have successfully run Phaser. Refine and validate the resulting model.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "a run that was made is no request",
+   "directives": {
+    "constraints": [
+     "Refine and validate the model"
+    ]
+   }
+  },
+  {
+   "id": "plan/plain-mr-request",
+   "words": "Solve the structure by MR with the search model, then refine.",
+   "check": "stages",
+   "want": {
+    "has": [
+     "molecular_replacement"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "a plain request",
+   "directives": {
+    "constraints": [
+     "Refine and validate the model"
+    ]
+   }
+  },
+  {
+   "id": "plan/rebuild-refused-for-the-core-only",
+   "words": "Predict a model from sequence, then build the missing loops. Do not rebuild the well ordered core.",
+   "check": "stages",
+   "want": {
+    "has": [
+     "model_rebuilding"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "only the core is not to be rebuilt",
+   "reader": "rules",
+   "files": [
+    "seq.fa",
+    "data.mtz"
+   ]
+  },
+  {
+   "id": "plan/mr-without-rebuilding",
+   "words": "Solve by MR. Do not rebuild.",
+   "check": "stages",
+   "want": {
+    "has": [
+     "molecular_replacement"
+    ],
+    "lacks": [
+     "model_rebuilding"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "MR is asked for and rebuilding refused",
+   "reader": "rules"
+  },
+  {
+   "id": "plan/no-rebuild-advice-from-the-gate",
+   "words": "Solve by MR. Do not rebuild.",
+   "reader": "rules",
+   "check": "gate_advice",
+   "stage": "initial_refinement",
+   "want": {
+    "lacks": [
+     "rebuild"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "rebuilding is refused: the gate of the refinement does not advise it"
+  },
+  {
+   "id": "plan/mr-refused/empty-reply",
+   "words": "The model is already placed. Do not run MR. Refine the model.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the user refuses MR",
+   "reader": "model",
+   "reply": {}
+  },
+  {
+   "id": "plan/mr-refused/reply-asks-for-mr",
+   "words": "The model is already placed. Do not run MR. Refine the model.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "from": "outside review 2, 2026-12-29",
+   "why": "the user refuses MR; the model's reply asks for it",
+   "reader": "model",
+   "reply": {
+    "workflow_preferences": {
+     "use_molecular_replacement": true
+    }
+   }
+  },
+  {
+   "id": "program-list/list-inside-skip-programs",
+   "check": "validated",
+   "directives": {
+    "workflow_preferences": {
+     "skip_programs": [
+      [
+       "phenix.refine",
+       "phenix.autobuild"
+      ]
+     ]
+    }
+   },
+   "path": "workflow_preferences.skip_programs",
+   "want": {
+    "equals": [
+     "phenix.refine",
+     "phenix.autobuild"
+    ]
+   },
+   "from": "outside review 1, 2026-12-29",
+   "why": "a list inside the list is flattened"
+  },
+  {
+   "id": "review-round/mr/re-run",
+   "words": "Refine and rebuild model.pdb. Do not re-run Phaser.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "reader": "rules",
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/mr/able-to",
+   "words": "We were able to solve the structure by MR. Refine and rebuild the model.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "reader": "rules",
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/mr/used-phaser",
+   "words": "I used Phaser to solve the structure by molecular replacement. Rebuild and refine the model.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "reader": "rules",
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/mr/cannot",
+   "words": "We cannot run Phaser here. Refine and rebuild the model.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "reader": "rules",
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/mr/best-solution",
+   "words": "Use Phaser's best solution. Refine and rebuild it.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "reader": "rules",
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/mr/rather-than",
+   "words": "Rebuild the model rather than run Phaser.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "reader": "rules",
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/mr/placed-with-directive",
+   "words": "The model is already placed. Refine it.",
+   "check": "stages",
+   "want": {
+    "lacks": [
+     "molecular_replacement"
+    ]
+   },
+   "reader": "model",
+   "reply": {
+    "workflow_preferences": {
+     "use_molecular_replacement": true
+    }
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/mr/rebuild-in-place",
+   "words": "Solve the structure. Do not rebuild in place.",
+   "check": "stages",
+   "want": {
+    "has": [
+     "model_rebuilding"
+    ]
+   },
+   "reader": "rules",
+   "files": [
+    "seq.fa",
+    "data.mtz"
+   ],
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/mr/rebuild-with-ncs",
+   "words": "Solve the structure using a predicted model and refine. Do not autobuild with NCS.",
+   "check": "stages",
+   "want": {
+    "has": [
+     "model_rebuilding"
+    ]
+   },
+   "reader": "rules",
+   "files": [
+    "seq.fa",
+    "data.mtz"
+   ],
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/rsr-origin",
+   "words": "The model comes from real-space refinement. Refine it against the X-ray data and stop.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.refine"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/rsr-came-from",
+   "words": "Stop after phenix.refine; the model came from real_space_refine.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.refine"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/rsr-instead-of",
+   "words": "Stop after refinement instead of real space refinement.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.refine"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/rsr-no-need",
+   "words": "Use phenix.refine, no need for real space refinement, and stop.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.refine"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/subscripts",
+   "words": "Refine in space group P2\u20812\u20812\u2081.",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P212121"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "group": "P212121"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/subscript-p21",
+   "words": "The space group is P2\u2081.",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P21"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "group": "P21"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/sub-tags",
+   "words": "Space group P2<sub>1</sub>. Refine the model",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P21"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "group": "P21"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/number-no",
+   "words": "space group no 19, refine the model",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P212121"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "group": "P212121"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/sg-19",
+   "words": "SG 19, refine the model",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P212121"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "group": "P212121"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/underscores",
+   "words": "The crystals are P2_12_12_1",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P212121"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "group": "P212121"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/then-cycles",
+   "words": "Refine in P21 3 cycles",
+   "reader": "model",
+   "reply": {
+    "program_settings": {
+     "default": {
+      "space_group": "P21"
+     }
+    }
+   },
+   "check": "space_group",
+   "want": {
+    "group": "P21"
+   },
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/even-if",
+   "words": "Generate new R-free flags even if the file already has them.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/two-sentences",
+   "words": "The R-free flags in data.mtz are wrong. Generate new ones.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/semicolon",
+   "words": "Do not use the existing R-free flags; make a new set.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/other-if",
+   "words": "Generate new R-free flags and add waters if needed.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/reset",
+   "words": "Reset the R-free flags.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/leave-alone",
+   "words": "Leave the R-free flags alone.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": false
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": null,
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/do-not-make",
+   "words": "Do not make new flags.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": false
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": null,
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/leave-alone-no-flags-known",
+   "words": "Leave the R-free flags as they are.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": false
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": false,
+   "from": "review round, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/freer-flag-column",
+   "words": "Refine the model. Make a new FreeR_flag column.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 2, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/free-set",
+   "words": "Refine the model. Create a new free set.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 2, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/validation-set",
+   "words": "Refine the model. Use a different validation set.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 2, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/set-aside",
+   "words": "Set aside 5% of the reflections and refine the model.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 2, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/path-in-rewrite",
+   "words": "Refine the model.",
+   "reader": "model",
+   "rewrite": "Refine the model. data_manager.r_free_flags.generate=True",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "lacks": [
+     "data_manager.r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 2, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/dash-is-no-name",
+   "words": "The model has no ligand - fit the ligand and refine",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.start_with_program",
+   "want": {
+    "equals": "phenix.ligandfit"
+   },
+   "from": "review round 2, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/no-validation-in-markdown",
+   "words": "_No validation_, just run phenix.refine",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.skip_validation",
+   "want": {
+    "equals": true
+   },
+   "from": "review round 2, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rej/ensemble-refinement",
+   "words": "Perform ensemble refinement.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.stop_after_requested",
+   "want": {
+    "equals": true
+   },
+   "from": "review round 2, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/test-and-working-sets",
+   "words": "Refine the model with new test and working sets.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/random-five-percent",
+   "words": "Refine the model. Pick a new random 5% of the reflections for validation.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/free-column",
+   "words": "Refine the model. Ignore the FREE column in data.mtz and assign a new one.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/withhold",
+   "words": "Refine the model. Withhold a new part of the reflections.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/denied/sharpen-then-refine",
+   "words": "Do not stop after sharpening the map, refine the model.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.refine"
+   },
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/denied/ligand-then-refine",
+   "words": "Do not stop after fitting the ligand, refine the model.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.refine"
+   },
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/denied/refine-not-early",
+   "words": "Refine only. Do not stop refinement early.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.refine"
+   },
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/denied/refine-not-early-2",
+   "words": "Refine the model, do not stop the refinement early.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.refine"
+   },
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/denied/autobuild-not-early",
+   "words": "Stop after autobuild. Do not stop autobuild early.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.autobuild"
+   },
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/denied/phaser-first-solution",
+   "words": "Stop after phaser, do not stop phaser at the first solution.",
+   "reader": "rules",
+   "check": "directive",
+   "path": "stop_conditions.after_program",
+   "want": {
+    "equals": "phenix.phaser"
+   },
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/held-out",
+   "words": "Refine the model. Use a new held-out set of reflections.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/hold-part-out",
+   "words": "Refine the model. Hold a new part of the reflections out.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/reserve",
+   "words": "Refine the model. Reserve 1000 new reflections for validation.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/five-percent-words",
+   "words": "Refine the model. Leave out a new random five percent of the reflections.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  },
+  {
+   "id": "review-round/rfree/subset",
+   "words": "Refine the model. Choose a new random subset of reflections for validation.",
+   "reader": "model",
+   "rewrite": "Refine the model.",
+   "reply": {
+    "program_settings": {
+     "phenix.refine": {
+      "generate_rfree_flags": true
+     }
+    }
+   },
+   "check": "command",
+   "want": {
+    "has": [
+     "r_free_flags.generate=True"
+    ]
+   },
+   "mtz_has_rfree": true,
+   "from": "review round 3, 2026-12-29",
+   "why": "right on master; a reviewer's wording that a change made wrong"
+  }
+ ]
+}
