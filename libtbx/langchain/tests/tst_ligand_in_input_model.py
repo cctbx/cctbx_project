@@ -144,8 +144,9 @@ def test_a_ligand_in_the_input_is_not_combined():
 
 def test_a_ligand_in_the_input_changes_only_polder():
   """With the report the workflow is where it is without it, and
-  phenix.polder can be offered too.  (It used to pass over the analysis
-  and the request for a ligand fit.)"""
+  phenix.polder can be offered too; a ligand fit is offered only
+  where it was asked for.  (It used to pass over the analysis and the
+  request for a ligand fit.)"""
   print("Test: a_ligand_in_the_input_changes_only_polder")
   polder_offered = 0
   for inputs in (INPUTS, INPUTS + [LIGAND]):
@@ -169,7 +170,10 @@ def test_a_ligand_in_the_input_changes_only_polder():
           assert_equal(state["reason"], plain["reason"], tag)
         assert_not_in("phenix.polder", plain["valid_programs"], tag)
         rest = [p for p in state["valid_programs"] if p != "phenix.polder"]
-        assert_equal(rest, plain["valid_programs"], tag)
+        # (a fit that was not asked for is not offered with the report)
+        expected = [p for p in plain["valid_programs"]
+                    if directives or p != "phenix.ligandfit"]
+        assert_equal(rest, expected, tag)
         polder_offered += "phenix.polder" in state["valid_programs"]
   assert_true(polder_offered > 0, "phenix.polder is never offered")
   # the analysis comes first, as for any model
@@ -188,6 +192,16 @@ def test_a_ligand_in_the_input_changes_only_polder():
   state = _state([XTRIAGE, PLACEMENT_CHECK], INPUTS, True, WANTS_LIGANDFIT)
   assert_in("phenix.refine", state["valid_programs"], "before a fit")
   assert_not_in("STOP", state["valid_programs"], "before a fit")
+  # a fit that nobody asked for is not offered for a model that holds
+  # its ligand (the ligand file is then often its restraints: the fit
+  # would place a second copy); without the report it is, as before
+  for cif in (LIGAND, "/w/LIG.cif"):
+    for history in ([XTRIAGE, REFINE], [XTRIAGE, REFINE, MOLPROBITY]):
+      files = INPUTS + [cif] + REFINED
+      state = _state(history, files, True)
+      assert_not_in("phenix.ligandfit", state["valid_programs"], cif)
+      state = _state(history, files, False)
+      assert_in("phenix.ligandfit", state["valid_programs"], cif)
   # phenix.polder for the ligand that came with the model
   state = _state([XTRIAGE, REFINE], INPUTS + REFINED, True)
   assert_in("phenix.polder", state["valid_programs"], "after a refinement")
@@ -251,7 +265,8 @@ def test_the_two_context_keys():
     (True, True), "both")
 
   # phenix.polder asks for a ligand in the model, in both of its steps,
-  # and no program asks for has_ligand_fit by its old meaning
+  # the automatic ligand fit for a model without one, and no program
+  # asks for has_ligand_fit by its old meaning
   from knowledge.yaml_loader import get_workflow_steps
   steps = get_workflow_steps("xray")
   asked = []
@@ -264,6 +279,7 @@ def test_the_two_context_keys():
           if cond.get(key) in ("ligand_fit", "ligand_in_model"):
             asked.append((name, entry.get("program"), key, cond[key]))
   assert_equal(sorted(asked), [
+    ("refine", "phenix.ligandfit", "not_has", "ligand_in_model"),
     ("refine", "phenix.polder", "has", "ligand_in_model"),
     ("validate", "phenix.polder", "has", "ligand_in_model")], "conditions")
   print("  PASSED")
@@ -507,6 +523,8 @@ def test_the_rule_is_for_the_ligand_slot_on_the_server():
       (True, "ligand", upper, "/w/M.PDB"),
       (False, "model", INPUTS, model),
       (False, "pdb_file", INPUTS, model),
+      # (a refined model, which the rule would leave out by its name)
+      (False, "model", [REFINED[0], INPUTS[1]], REFINED[0]),
       # the files can be read (these are on no disk, which lets a
       # file through): as before
       (True, "ligand", INPUTS, model),
@@ -952,10 +970,6 @@ def test_what_makes_a_pdb_file_something_else_on_the_server():
                      chosen={"model": "/w/x.pdb"})[0], "/w/ATP.cif")
 
 
-# =============================================================================
-# RUN ALL TESTS
-# =============================================================================
-
 def test_a_cif_hint_and_a_parameter_value_leave_the_pdb_ligand():
   """Two things that do not take an unknown PDB file out of the
   ligand slot on the server: the client's hint for a CIF file (the
@@ -988,8 +1002,19 @@ def test_a_cif_hint_and_a_parameter_value_leave_the_pdb_ligand():
     command, error, log = _built(
       "Fit the ligand.", [named_as_model, "/w/ADP.cif"])
     assert_in("ligand=" + named_as_model, command.split())
+  # ... and with no other file for the slot: it is fitted, as before
+  # the rule (with no such file at all there is still no command)
+  for named_as_model in ("/w/predicted_ATP.pdb", "/w/placed_ATP.pdb"):
+    command, error, log = _built("Fit the ligand.", [named_as_model])
+    assert_in("ligand=" + named_as_model, command.split())
+  command, error, log = _built("Fit the ligand.", [])
+  assert_equal(command, "")
   print("  PASSED")
 
+
+# =============================================================================
+# RUN ALL TESTS
+# =============================================================================
 
 def run_all_tests():
   """Run all tests with fail-fast behavior (cctbx style)."""

@@ -2599,8 +2599,9 @@ class CommandBuilder:
     file whose name the session writes in more than one way) stays
     where no candidate is known to be a ligand; of several such files
     the later steps choose as they did before this rule.  Where that
-    leaves no PDB file but another file (a CIF file, which may be
-    another compound), a PDB file that only its name put out stays too.
+    leaves no PDB file (the slot empty, or with a CIF file, which may
+    be another compound), a PDB file that only its name put out stays
+    too.
 
     Parameters
     ----------
@@ -2646,13 +2647,14 @@ class CommandBuilder:
         self._log(context, "BUILD: Kept for the ligand slot (nothing "
             "says that it is something else): %s" % os.path.basename(f))
         kept.append(f)
-    # Every PDB file left out, none known to be a ligand, and another
-    # file still there (a CIF file): the rule would hand the slot to
-    # that file, which may be another compound.  A PDB file that only
-    # its name put out (the session does not show it as something
-    # else) then stays, and the choice is the one made before the rule.
-    if kept and not ligands and not [f for f in kept
-                                     if f.lower().endswith('.pdb')]:
+    # Every PDB file left out and none known to be a ligand: the rule
+    # would leave the slot empty, or hand it to a file that is still
+    # there (a CIF file, which may be another compound).  A PDB file
+    # that only its name put out (the session does not show it as
+    # something else) then stays, and the choice is the one made
+    # before the rule.  (Not where the only candidate is left out.)
+    if (kept or len(candidates) > 1) and not ligands and not [
+        f for f in kept if f.lower().endswith('.pdb')]:
       by_name_only = set(f for f in candidates
                          if f not in kept and f not in no_ligands)
       if by_name_only:
@@ -3273,7 +3275,8 @@ class CommandBuilder:
     # On the server the client's files cannot be read, so the guard
     # above cannot run.  There the slot takes a PDB file known to be a
     # ligand, and otherwise the one PDB file that nothing says is
-    # something else (_server_ligand_candidates).
+    # something else; where that leaves no PDB file, one that only
+    # its name put out (_server_ligand_candidates).
     if (input_name == "ligand" and '.pdb' in extensions
         and not context.files_local):
       candidates = self._server_ligand_candidates(candidates, context)

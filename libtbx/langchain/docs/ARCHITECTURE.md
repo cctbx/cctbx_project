@@ -5594,9 +5594,14 @@ step is reached when the context key `has_ligand_fit` is set and
 `ligand_fit_output` file or a successful `phenix.ligandfit` in the
 history, and by nothing else. A ligand that came with an input model
 (the client reports a HETATM residue as `input_has_ligand`) sets the
-separate key `has_ligand_in_model`, which only `phenix.polder` asks
+separate key `has_ligand_in_model`, which `phenix.polder` asks
 for: there is no fitted ligand for `phenix.pdbtools` to add, so the
-combine step would have no command to build.
+combine step would have no command to build. The automatic offer of
+`phenix.ligandfit` asks that the key is not set (`not_has:
+ligand_in_model` in both of its rules): a ligand file beside a model
+that holds its ligand is often the restraints of that ligand, and a
+fit that nobody asked for would place a second copy. A fit that the
+user asks for is offered all the same.
 
 **On the server, the builder by itself keeps a PDB file that is known
 to be something else out of the ligand slot.** Where the files are the
@@ -5645,6 +5650,10 @@ is known about (a ligand written under a neutral name, in a request
 without hints) stays a candidate where no candidate is known to be a
 ligand; of several such files one is chosen as before this rule. A CIF
 file and a ligand code from the advice are taken as before.
+Where this leaves no PDB file, and no file is known to be a ligand,
+the PDB files that were left out and that the session does not show as
+something else are candidates again (`predicted_ATP.pdb`, alone or
+beside `ADP.cif`, is the ligand).
 With a fit asked for and no such file or code, no command is built and
 the build step reports `missing: ligand`.
 
