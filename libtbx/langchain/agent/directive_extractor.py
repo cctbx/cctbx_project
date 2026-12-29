@@ -953,6 +953,9 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
                     "method_constraint"] = _method
         # tutorial: keep whatever the LLM set
 
+        _keep_the_validation_the_text_keeps(
+            directives, (rules_raw, user_advice), log)
+
         # Strip a SPURIOUS stop_after_requested (any intent).  The LLM
         # occasionally sets stop_conditions.stop_after_requested=True from an
         # open-ended instruction like "do everything you can ... whatever is
@@ -3054,30 +3057,64 @@ def _group_of(symbol):
         return None
 
 
+_LATTICE_LETTERS = "PIFCRHAB"
+
+
+def _symbols_in(typed):
+    """The space-group symbols in a typed run of parts, each as (the
+    group, start, end in typed).  The run may begin with a word that
+    is none ("in C2", where "in" could begin a symbol) and may go on
+    with words after a symbol ("P21 and"), so each part that begins
+    with a lattice letter or a digit is tried as the start of a
+    symbol; from it the longest run of parts that cctbx reads is the
+    symbol ("P 21 21 21" is that group, not "P 21"), and the search
+    goes on after it."""
+    parts = [(part.start(), part.end())
+             for part in re.finditer(r"[^ \t]+", typed)]
+    symbols = []
+    first = 0
+    while first < len(parts):
+        start = parts[first][0]
+        found = None
+        # (a lattice letter, or the number of a space group)
+        if (typed[start].upper() in _LATTICE_LETTERS
+                or typed[start].isdigit()):
+            for last in range(len(parts) - 1, first - 1, -1):
+                end = parts[last][1]
+                group = _group_of(re.sub(r"[()]", "", typed[start:end]))
+                if group is not None:
+                    found = (group, start, end)
+                    break
+        if found:
+            symbols.append(found)
+            first = last + 1
+        else:
+            first += 1
+    return symbols
+
+
 def _places_of_space_group(value, text):
     """Where the text names the space group of value: a list of (start,
     end) in the text, the end being that of the symbol without the
     words taken in after it."""
     wanted = [group for group in map(_group_of, _readings_of(value))
               if group is not None]
-    typed = [(found.start(), found.end(), found.group())
+    typed = [(found.start(), found.group())
              for found in _SYMBOL_IN_TEXT_RE.finditer(text)]
     # what stands after the words "space group" where that is of no
     # such form, and a space group given by its number
-    starts = set(start for start, _, _ in typed)
+    starts = set(start for start, _ in typed)
     typed.extend(
-        (found.start(1), found.end(1), found.group(1))
+        (found.start(1), found.group(1))
         for pattern in (_SPACE_GROUP_TEXT_RE, _SPACE_GROUP_NUMBER_RE)
         for found in pattern.finditer(text)
         if found.start(1) not in starts)
     places = []
-    for start, _, symbol in typed:
-        for reading, cut in _cut_readings_of(symbol):
-            group = _group_of(reading)
-            if group is not None and any(group == one for one in wanted):
-                if (start, start + cut) not in places:
-                    places.append((start, start + cut))
-                break
+    for at, symbol in typed:
+        for group, start, end in _symbols_in(symbol.rstrip()):
+            if (any(group == one for one in wanted)
+                    and (at + start, at + end) not in places):
+                places.append((at + start, at + end))
     return places
 
 
@@ -4931,9 +4968,8 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
         if _has_stop:
             # "do A, B and stop" → after_program = B (last)
             last_action = actions[-1][0]
-            last_prog = _ACTION_TABLE[last_action].get(
-                _exp) or _ACTION_TABLE[last_action].get(
-                "xray")
+            last_prog = _program_of_action(
+                last_action, _exp, advice_lower)
             if last_prog:
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
@@ -4965,9 +5001,8 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
         # start_with=phaser (preprocessed=False).
         if not _is_preprocessed:
             first_action = actions[0][0]
-            first_prog = _ACTION_TABLE[first_action].get(
-                _exp) or _ACTION_TABLE[first_action].get(
-                "xray")
+            first_prog = _program_of_action(
+                first_action, _exp, advice_lower)
             if first_prog:
                 if "stop_conditions" not in directives:
                     directives["stop_conditions"] = {}
@@ -4979,9 +5014,7 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
         # sets the wrong program (e.g., real_space_refine instead
         # of resolve_cryo_em for "density modify and stop").
         action_name = actions[0][0]
-        prog = _ACTION_TABLE[action_name].get(
-            _exp) or _ACTION_TABLE[action_name].get(
-            "xray")
+        prog = _program_of_action(action_name, _exp, advice_lower)
         if prog:
             if "stop_conditions" not in directives:
                 directives["stop_conditions"] = {}
@@ -5013,6 +5046,25 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
             "stop_after_predict"] = True
 
 
+def _keep_the_validation_the_text_keeps(directives, texts, log=None):
+    """The last word on skip_validation: where a text speaks of
+    skipping the validation only to deny it ("never skip
+    validation"), the directives do not skip it, whichever rule or
+    reply set that (the stop after the one task of a text sets it).
+    texts: the user's own text and the advice, lower case or not."""
+    stop = directives.get("stop_conditions")
+    if not isinstance(stop, dict) or not stop.get("skip_validation"):
+        return
+    for text in texts:
+        if isinstance(text, str) and _denies_skipping_validation(
+                without_file_names(text).lower()):
+            del stop["skip_validation"]
+            if log:
+                log("DIRECTIVES: skip_validation taken out (the text"
+                    " says not to skip the validation)")
+            return
+
+
 def _program_is_rejected(advice_lower, program, found_by=()):
     """The intent classifier's program_is_not_the_task (rejected:
     "do not run phaser"; or asked for with more: "do not just run
@@ -5042,6 +5094,38 @@ def _asks_to_skip_validation(advice_lower):
     return any(
         rejected_at(advice_lower, found.end() - len(_VALIDATION_WORD))
         for found in _ASKS_TO_SKIP_VALIDATION.finditer(advice_lower))
+
+
+def _denies_skipping_validation(advice_lower):
+    """Say whether the lower-case text speaks of skipping the
+    validation only to deny it ("never skip validation"): the stop
+    after the one task of a text then does not skip it."""
+    return (bool(_ASKS_TO_SKIP_VALIDATION.search(advice_lower))
+            and not _asks_to_skip_validation(advice_lower))
+
+
+# The words that name phenix.real_space_refine as the refinement of
+# a text ("stop after real space refine"), whatever the kind of data
+# the text seems to be about
+_REAL_SPACE_REFINE_NAMED = re.compile(r"real[\s_-]*space[\s_-]*refin")
+# ("..., not real-space refinement": named as what is not meant)
+_NOT_RIGHT_BEFORE = re.compile(r"\bnot\s+(?:the\s+|a\s+)?\Z")
+
+
+def _program_of_action(action, experiment, advice_lower):
+    """The program of an action of _ACTION_TABLE for the kind of
+    experiment (that of X-ray data where the kind has none).  The
+    refinement of a text that names real-space refinement is
+    phenix.real_space_refine, unless the text names it only to
+    reject it ("stop after phenix.refine, not real-space
+    refinement")."""
+    if action == "refine" and any(
+            not rejected_at(advice_lower, named.start())
+            and not _NOT_RIGHT_BEFORE.search(advice_lower, 0, named.start())
+            for named in _REAL_SPACE_REFINE_NAMED.finditer(advice_lower)):
+        return "phenix.real_space_refine"
+    return (_ACTION_TABLE[action].get(experiment)
+            or _ACTION_TABLE[action].get("xray"))
 
 
 def _stop_is_denied(advice_lower, at):
@@ -5897,6 +5981,9 @@ def extract_directives_simple(
 
     # Extract unit_cell and space_group if mentioned
     _extract_crystal_symmetry_simple(user_advice, directives)
+
+    _keep_the_validation_the_text_keeps(
+        directives, (raw_advice, user_advice))
 
     # Strip internal flags before returning
     sc = directives.get("stop_conditions", {})

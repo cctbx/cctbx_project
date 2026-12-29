@@ -961,15 +961,20 @@ def _first_program_named(advice_lower):
         for alias in aliases:
             for found in re.finditer(
                     alias, advice_lower, re.IGNORECASE):
-                if not _after_a_denied_stop(
-                        advice_lower, found.start()):
-                    mentions.append((program, found.start(),
-                                     found.end(), _ALIAS_GAP in alias))
-    for program, start, _, _ in mentions:
+                mentions.append((
+                    program, found.start(), found.end(),
+                    _ALIAS_GAP in alias,
+                    _after_a_denied_stop(advice_lower, found.start())))
+    # (a name inside a longer name is none, also where the longer
+    # one is where the text says not to stop: "do not stop after
+    # real space refine" does not name phenix.refine)
+    for program, start, _, _, denied in mentions:
+        if denied:
+            continue
         if not any(
                 other != program and not gap
                 and first < start < last
-                for other, first, last, gap in mentions):
+                for other, first, last, gap, _ in mentions):
             return program
     return None
 

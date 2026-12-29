@@ -1400,10 +1400,17 @@ def test_a_denied_skip_of_the_validation_skips_nothing():
             "We cannot skip validation.",
             "There is no need to skip validation.",
             "Do not skip the validation.",
+            # (an outside review, 2026-12-29: the stop after the one
+            # task of a text set the skip again)
+            "Refine the model. Never skip validation.",
+            "Run xtriage. Do not skip validation.",
             ):
         skips, stop = _skips_and_stop(advice)
         assert_true(not stop.get("skip_validation"), advice)
         assert_equal(skips, [], advice)
+    # (the stop after the one task stays)
+    skips, stop = _skips_and_stop("Refine the model. Never skip validation.")
+    assert_equal(stop.get("after_program"), "phenix.refine")
     for advice in (
             "Skip validation.",
             "Refine the model, no validation.",
@@ -1422,6 +1429,10 @@ def test_a_denied_stop_sets_no_stop():
             "Don't stop after refinement.",
             "Never stop after the first refinement.",
             "Do not stop after the first refinement, go on.",
+            # (an outside review, 2026-12-29: the "refine" inside the
+            # longer name was still taken as the task)
+            "Do not stop after real space refine.",
+            "Don't stop after real-space refinement.",
             ):
         skips, stop = _skips_and_stop(advice)
         for key in ("after_program", "stop_after_requested",
@@ -1431,6 +1442,18 @@ def test_a_denied_stop_sets_no_stop():
             ("Stop after xtriage.", "phenix.xtriage"),
             ("Stop after refinement.", "phenix.refine"),
             ("Please stop after the first refinement.",
+             "phenix.refine"),
+            # (an outside review, 2026-12-29: the directives gave
+            # phenix.refine where the classifier gave the longer name)
+            ("Stop after real space refine.", "phenix.real_space_refine"),
+            ("Stop after real-space refinement.",
+             "phenix.real_space_refine"),
+            ("Run real_space_refine and stop.",
+             "phenix.real_space_refine"),
+            # (real-space refinement named only to reject it)
+            ("Stop after phenix.refine, not real-space refinement.",
+             "phenix.refine"),
+            ("Stop after refinement. Do not run real space refine.",
              "phenix.refine"),
             ):
         skips, stop = _skips_and_stop(advice)
@@ -1529,6 +1552,40 @@ def test_a_space_group_the_text_does_not_hold_is_dropped():
     assert_true(time.time() - started < 5.0, time.time() - started)
 
 
+# The sentences every space group is put into
+# (test_every_space_group_the_text_names_is_kept)
+_SPACE_GROUP_FRAMES = (
+    "Refine in %s.",
+    "Refine in space group %s.",
+    "The crystal is %s; refine the model.",
+    "Use %s and stop after the refinement.",
+    "Refine the model in %s as before.",
+    "Refine the model (%s) against the data.",
+    )
+
+
+def test_every_space_group_the_text_names_is_kept():
+    """Each of the 230 space groups, written as cctbx writes it in a
+    sentence, with the same group as the language model's answer, is
+    kept.  (Until 2026-12-29 "Refine in C2." lost C2: "in C2" was
+    taken as one symbol that begins with I, and 20 groups were lost
+    in that sentence.)"""
+    try:
+        from cctbx import sgtbx
+    except ImportError:
+        print("  SKIP: test_every_space_group_the_text_names_is_kept")
+        return
+    for frame in _SPACE_GROUP_FRAMES:
+        lost = []
+        for number in range(1, 231):
+            symbol = str(sgtbx.space_group_info(number=number))
+            settings = _settings_after_model(frame % symbol, symbol)
+            got = settings.get("default", {}).get("space_group")
+            if got != symbol:
+                lost.append((symbol, got))
+        assert_equal(lost, [], frame)
+
+
 def test_a_space_group_the_text_rejects_is_dropped():
     """A space group the text names only to reject it ("do not use
     space group P21", "P21 is wrong", "not P21", "instead of P21")
@@ -1549,6 +1606,11 @@ def test_a_space_group_the_text_rejects_is_dropped():
             ("use space group C2 instead of P21", "P21",
              "C2 instead of P21"),
             ("use space group C2 instead of P21", "C2", "C2"),
+            # (an outside review, 2026-12-29: the first part of a
+            # longer symbol is not the shorter group)
+            ("Use space group P 21 21 21, not P21.", "P21", "P 21 21 21"),
+            ("Use space group P 21 21 21, not P21.", "P212121",
+             "P212121"),
             # named once to reject it and once to ask for it
             ("not P21 at first; in the end use space group P21",
              "P21", "P21"),
