@@ -97,12 +97,16 @@ HETATM 6416  D   D8U A 401     -12.236 -13.695 -42.992  1.00 15.23           D
 
 
 def test_altlocs():
-  """A model with atoms of two altlocs stops, naming them. The models
-  mmtbx.model.conformers makes of its conformers have a charge each:
-  ASP-GLY with HD2 in altloc A only is 0 in A and -1 in B. A model with
-  atoms of one altloc is taken as it is (that of A without the altloc B)."""
+  """A model with atoms of two altlocs stops, naming them, and so does one
+  of two MODELs (acetate twice). The models mmtbx.model.conformers makes of
+  its conformers have a charge each: ASP-GLY with HD2 in altloc A only is 0
+  in A and -1 in B. A model with atoms of one altloc is taken as it is (that
+  of A without the altloc B)."""
   model = get_model(pdb_asp_altlocs)
   assert_stops(model, "altlocs A, B", "mmtbx.model.conformers")
+  header, atoms = ccd_residue("ACT").split("\n", 1)
+  assert_stops(get_model(header + "\nMODEL        1\n" + atoms + "ENDMDL\n"
+    "MODEL        2\n" + atoms + "ENDMDL\n"), "the model has 2 MODELs")
   totals = dict((c.altloc, charges(c.model).total)
                 for c in conformers.conformer_models(model))
   assert totals == {"A": 0, "B": -1}, totals
@@ -705,17 +709,15 @@ def test_text_of_stops():
 
 
 def test_names_in_stops():
-  """A stop names the residue of each atom of a unit (ALA-ALA-ALA without the
-  HA of residue 3), the model of a residue among several (the second ACT),
-  and why there is no template (no entry, an atom not in it)."""
+  """A stop names the residue of each atom of a unit (ALA-ALA-ALA without
+  the HA of residue 3), the MODEL of a residue where it has a number (ACT in
+  MODEL 2), and why there is no template (no entry, an atom not in it)."""
   model = get_model("".join(l + "\n" for l in pdb_ala_ala_ala.splitlines()
                             if l[12:16] != " HA " or l[22:26] != "   3"))
   assert_stops(model, "ALA A 2 C O / ALA A 3 N CA C O OXT: ",
     method="template_free")
-  header, whole = ccd_residue("ACT").split("\n", 1)
-  atoms = ccd_residue("ACT", ("H1",)).split("\n", 1)[1]
-  model = get_model(header + "\nMODEL        1\n" + whole + "ENDMDL\n"
-    "MODEL        2\n" + atoms + "ENDMDL\n")
+  header, atoms = ccd_residue("ACT", ("H1",)).split("\n", 1)
+  model = get_model(header + "\nMODEL        2\n" + atoms + "ENDMDL\n")
   assert_stops(model, "Formal charges of model 2 ACT A 1: CH3")
   model = get_model(ccd_residue("ACT").replace("ACT", "9QX"),
                     stop_for_unknowns=False)

@@ -83,9 +83,10 @@ specific_atom_charges.
 rdkit_utils.residue_molecule also gives the charge of a residue, but at the
 protonation of its restraint file and one residue at a time.
 
-The charge is that of one conformer: a model with atoms of more than one
-altloc stops, and mmtbx.model.conformers.conformer_models makes a model of
-each (with rebuild=True where a conformer needs bonds the model lacks).
+The charge is that of one conformer of one MODEL: a model of several MODELs
+stops, and so does one with atoms of more than one altloc;
+mmtbx.model.conformers.conformer_models makes a model of each conformer
+(with rebuild=True where a conformer needs bonds the model lacks).
 """
 import copy
 from libtbx.utils import Sorry
@@ -451,7 +452,7 @@ def _hydrogen_parents(context):
 def _metal_bound_atoms(context):
   """{i_seq} of the atoms bonded to a metal: by a bond restraint (a metal in
   a ligand's restraint file), or an atom other than C or H at a bonding
-  distance in the same model (reduce_hydrogen.metal_contact_pairs)."""
+  distance (reduce_hydrogen.metal_contact_pairs)."""
   from mmtbx.hydrogens import capping, reduce_hydrogen
   result = set()
   metals, ligands = [], []
@@ -462,9 +463,8 @@ def _metal_bound_atoms(context):
     elif (not context.is_h[i] and context.elements[i] != "C" and
           context.elements[i] in context.known_elements):
       ligands.append(i)
-  model_of = [context.residues[k][0][0] for k in context.residue_of]
   for j, m, rt in reduce_hydrogen.metal_contact_pairs(context.sites,
-      context.elements, ligands, metals, None, model_index=model_of,
+      context.elements, ligands, metals, None,
       window=(-float("inf"), capping.GUESS_BOND_TOLERANCE)):
     result.add(j)
   return result
@@ -1073,8 +1073,8 @@ def run(model, extra_sigma_bonds=None, specific_atom_charges=None,
   Parameters
   ----------
   model : mmtbx.model.manager
-    Model with a restraints manager, of one conformer: atoms of at most
-    one altloc. The charge of several MODELs is their sum.
+    Model with a restraints manager, of one MODEL and one conformer: atoms
+    of at most one altloc.
   extra_sigma_bonds : dict or None
     {i_seq: n}: n single bonds the model lacks (caps to place, bonds found
     by distance); an H with an entry is left out, its partner's entry
@@ -1107,20 +1107,24 @@ def run(model, extra_sigma_bonds=None, specific_atom_charges=None,
   Raises
   ------
   Sorry
-    For a model with atoms of more than one altloc, a metal without a
-    charge (attribute metals_without_charge), a specific_atom_charges entry
-    without a selection or a charge, with a charge that is not an integer
-    or on an H (that of a residue of H only may have +1 or -1), a
-    multiplicity of 2 on H only or on several atoms all of a given charge
-    or none of them charged, two such multiplicities that share an atom,
-    an extra_sigma_bonds i_seq not in the model or with a negative number,
-    an H without a bonded heavy atom, and where the method stops (module
-    docstring).
+    For a model of several MODELs or with atoms of more than one altloc, a
+    metal without a charge (attribute metals_without_charge), a
+    specific_atom_charges entry without a selection or a charge, with a
+    charge that is not an integer or on an H (that of a residue of H only
+    may have +1 or -1), a multiplicity of 2 on H only or on several atoms
+    all of a given charge or none of them charged, two such multiplicities
+    that share an atom, an extra_sigma_bonds i_seq not in the model or with
+    a negative number, an H without a bonded heavy atom, and where the
+    method stops (module docstring).
   ValueError
     For an unknown method.
   """
   if method not in methods:
     raise ValueError(f"formal_charges.run: unknown method {method!r}")
+  n_models = model.get_number_of_models()
+  if n_models > 1:
+    raise Sorry(f"Formal charges: the model has {n_models} MODELs. A charge "
+      f"is that of one MODEL: give a model of one.")
   hierarchy = model.get_hierarchy()
   altlocs = sorted(a for a in hierarchy.altloc_indices().keys() if a.strip())
   if len(altlocs) > 1:

@@ -1738,9 +1738,9 @@ def run(pdb_filename=None,
     (formal_charges.run), which takes the model as it is. Among its stops
     (formal_charges module docstring): a C short of a bond (a C-terminus
     without OXT; give the bond in extra_sigma_bonds), a model with two or
-    more altlocs, a residue without H whose template has H on a C. It
-    charges an N, O or S for an H it lacks (a water without H is O2-: leave
-    such waters out).
+    more altlocs or MODELs, a residue without H whose template has H on a
+    C. It charges an N, O or S for an H it lacks (a water without H is O2-:
+    leave such waters out).
   log : file object
     Where engine="formal_charges" prints: with verbose, show (the charges
     and the two lists below), else, when it returns the total,

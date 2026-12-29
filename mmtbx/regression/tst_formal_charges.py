@@ -423,8 +423,7 @@ def test_metals():
 
 def test_atoms_on_zn():
   """CYS, SER and HIS on Zn2+ (the default charge) are anions, HIS also
-  between two, as is NH2 (DAZ); an O in another MODEL is not bonded to the
-  metal."""
+  between two, as is NH2 (DAZ); a water O beside a Zn is bonded to it."""
   assert_charges(model_with_h(pdb_cys_zn), 1,
     [("N", 1), ("OXT", -1), ("SG", -1), ("ZN", 2)])
   text = ccd_residue("SER", ("HG",)) + (
@@ -446,11 +445,8 @@ def test_atoms_on_zn():
     "          ZN\n",
     "HETATM    2  O   HOH A   2       7.100   5.000   5.000  1.00 20.00"
     "           O\n")
-  for text, bound in ((zn + o, {1}),
-      ("MODEL        1\n" + zn + "ENDMDL\nMODEL        2\n" + o + "ENDMDL\n",
-       set())):
-    context = formal_charges._model_context(get_model(text), None, None, None)
-    assert context.metal_bound == bound, (text, context.metal_bound)
+  context = formal_charges._model_context(get_model(zn + o), None, None, None)
+  assert context.metal_bound == {1}, context.metal_bound
 
 
 def test_metal_charges():
