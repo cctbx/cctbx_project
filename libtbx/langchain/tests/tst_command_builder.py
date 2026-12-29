@@ -1786,6 +1786,50 @@ def test_retry_after_a_failed_refine_gets_a_new_prefix():
     print("  PASSED")
 
 
+def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
+    """A refinement that failed and is built again unchanged gets a new
+    output prefix; the guards against repeating a failed command (the
+    session's and the fallback's) still see it as a repeat."""
+    print("Test: same_refinement_with_a_new_prefix_is_still_a_repeat")
+    from agent.command_builder import (
+        without_output_prefix, repeats_a_failed_command)
+    from agent.session import AgentSession
+    failed = ("phenix.refine model.pdb  data.mtz "
+              "output.prefix=refine_001 nproc=4")
+    again = "phenix.refine model.pdb data.mtz output.prefix=refine_002 nproc=4"
+    changed = again + " miller_array.labels.name=IMEAN"
+    assert without_output_prefix(failed) == \
+        "phenix.refine model.pdb data.mtz nproc=4"
+    for form in ('output.prefix="refine 1"', "prefix='r 2'", "prefix=x"):
+        assert without_output_prefix("phenix.refine a.pdb %s" % form) \
+            == "phenix.refine a.pdb", form
+    # (another setting whose name ends the same way stays)
+    assert without_output_prefix("p a.pdb job_prefixes=3") \
+        == "p a.pdb job_prefixes=3"
+    history = [
+        {"cycle_number": 1, "program": "phenix.xtriage",
+         "result": "SUCCESS: ok", "command": "phenix.xtriage data.mtz"},
+        {"cycle_number": 2, "program": "phenix.refine",
+         "result": "FAILED: Sorry: x", "command": failed},
+        {"cycle_number": 3, "program": "phenix.refine", "result": "FAILED"},
+        "not a record"]
+    assert repeats_a_failed_command(again, history)
+    assert repeats_a_failed_command(failed, history)
+    assert not repeats_a_failed_command(changed, history)
+    assert not repeats_a_failed_command(None, history)
+    # a run that completed is no failed command: a later refinement
+    # with the same settings and the next prefix is not a repeat here
+    done = [dict(history[1], result="SUCCESS: R-free 0.25")]
+    assert not repeats_a_failed_command(again, done)
+    session = AgentSession.__new__(AgentSession)
+    session.data = {"cycles": history[:3]}
+    assert session.is_duplicate_command(again) == (True, 2, True)
+    assert session.is_duplicate_command(changed)[0] is False
+    session.data = {"cycles": done}
+    assert session.is_duplicate_command(again)[0] is False
+    print("  PASSED")
+
+
 def test_xtriage_choice_is_not_passed_on_to_refine():
     """
     phenix.xtriage is retried with the anomalous array of the file,

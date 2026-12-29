@@ -4591,6 +4591,62 @@ class CommandBuilder:
 
 _builder_instance = None
 
+_OUTPUT_PREFIX_SETTING = re.compile(
+    r"""(?:^|\s)(?:[\w.]*\.)?prefix=(?:"[^"]*"|'[^']*'|\S*)""")
+
+
+def without_output_prefix(command):
+    """
+    Return a command without its output prefix setting, with single
+    spaces between its words.
+
+    The builder gives a refinement after a failed one a new output
+    prefix (_generate_output_prefix), so a command that is built again
+    unchanged differs from the failed one in that setting alone.
+
+    Parameters
+    ----------
+    command : str
+        A command line.
+
+    Returns
+    -------
+    str
+    """
+    return " ".join(_OUTPUT_PREFIX_SETTING.sub(" ", str(command)).split())
+
+
+def repeats_a_failed_command(command, history):
+    """
+    Say whether a command is one that failed before, whatever its
+    output prefix.
+
+    Parameters
+    ----------
+    command : str or None
+        The new command.
+    history : list
+        The records of the earlier cycles (dict, with "command" and
+        "result"); a record whose result starts with SUCCESS, or that
+        has no command or no result, is no failed command.
+
+    Returns
+    -------
+    bool
+    """
+    if not command:
+        return False
+    new = without_output_prefix(command)
+    for record in history or []:
+        if not isinstance(record, dict) or not record.get("command"):
+            continue
+        result = str(record.get("result") or "")
+        if result and not result.startswith("SUCCESS") \
+                and without_output_prefix(record["command"]) == new:
+            return True
+    return False
+
+
 def get_command_builder() -> CommandBuilder:
   """Get singleton CommandBuilder instance."""
   global _builder_instance
