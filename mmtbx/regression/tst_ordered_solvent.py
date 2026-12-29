@@ -380,6 +380,245 @@ def exercise_remove_weak():
   assert approx_equal(fmodel.xray_structure.scatterers().extract_occupancies(),
     model.get_xray_structure().scatterers().extract_occupancies())
 
+def exercise_score_atom():
+  """
+  Map test of one water: water that fails it stays a candidate (weak) for
+  the check against the difference map computed without it, whichever of
+  map correlation and map value it fails, unless the difference map at it
+  is strongly negative.
+  """
+  from cctbx import crystal
+  flex.set_random_seed(0)
+  cs = crystal.symmetry((10, 10, 10, 90, 90, 90), "P1")
+  n_real = (20, 20, 20)
+  def get_map(value = None):
+    if(value is None): m = flex.random_double(20*20*20) + 2
+    else:              m = flex.double(20*20*20, value)
+    m.reshape(flex.grid(n_real))
+    return m
+  o = ordered_solvent.maps.__new__(ordered_solvent.maps)
+  o.crystal_symmetry, o.radius = cs, 2.0
+  o.difference_map_sigma, o.data_map_sigma = 1., 1.
+  o.model_map = get_map()
+  atom = group_args(xyz = (5, 5, 5), occ = 1.)
+  # good water
+  o.data_map, o.difference_map = o.model_map, get_map(0.)
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert r.result and not r.weak
+  # low map value only
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 4.0)
+  assert not r.result and r.weak
+  # low map correlation only
+  o.data_map = get_map()
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert r.cc < 0.5 and r.value_2 > 1.0
+  assert not r.result and r.weak
+  # negative difference map: not a candidate
+  o.difference_map = get_map(-5.)
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert not r.result and not r.weak
+  o.data_map = o.model_map
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert not r.result and not r.weak
+  # negative difference map that is nothing compared to the density (nearly
+  # exact model: the rms of the difference map is tiny): good water
+  o.difference_map_sigma = 1.e-3
+  r = o.score_atom(atom = atom, min_cc = 0.7, min_value = 1.0)
+  assert r.result and not r.weak
+
+def exercise_maps_grid():
+  """
+  Maps for water update: grid step is a third of the resolution (0.6 A at
+  most), map value at water is by tricubic interpolation. At 1 A it is the
+  value on a much finer grid within 5%. On 0.6 A grid with linear
+  interpolation (as it was) it is lower by more than 10% for water between
+  grid points.
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  P = peptide_h_str
+  oe1, cd = get_xyz(P,"GLN","OE1"), get_xyz(P,"GLN","CD")
+  model = get_model_h([hoh_line(1, oe1 + (oe1-cd).normalize()*2.8)],
+    cryst1 = cryst1)
+  uc = model.crystal_symmetry().unit_cell()
+  water = model.get_hierarchy().atoms()[model.size()-1]
+  def get_maps(fmodel, grid_step = None):
+    return ordered_solvent.maps(
+      fmodel               = fmodel,
+      model                = model,
+      mask_atoms_selection = None,
+      difference_map_type  = "mFobs-DFmodel",
+      model_map_type       = "Fmodel",
+      data_map_type        = "2mFobs-DFmodel",
+      grid_step            = grid_step)
+  assert approx_equal(ordered_solvent.map_grid_step(d_min = 0.9), 0.3)
+  assert approx_equal(ordered_solvent.map_grid_step(d_min = 3.0), 0.6)
+  fmodel = get_fmodel(model, model, d_min=1.0)
+  m = get_maps(fmodel)
+  # the resolution of the data set is 1 A within rounding
+  assert approx_equal(m.grid_step, fmodel.f_obs().d_min()/3)
+  assert abs(m.grid_step-1/3.) < 0.01, m.grid_step
+  value = m.score_atom(atom = water, min_cc = 0.7, min_value = 1.0).value_2
+  site_frac = uc.fractionalize(water.xyz)
+  reference = get_maps(fmodel, grid_step = 0.1).data_map.tricubic_interpolation(
+    site_frac)
+  assert reference > 3
+  assert abs(value/reference-1) < 0.05, value/reference
+  coarse = get_maps(fmodel, grid_step = 0.6).data_map.eight_point_interpolation(
+    site_frac)
+  assert coarse/reference < 0.9, coarse/reference
+  #
+  fmodel = get_fmodel(model, model, d_min=3.0)
+  assert approx_equal(get_maps(fmodel).grid_step, 0.6)
+
+def exercise_filter_map():
+  """
+  Map filter: water that fails the map correlation test stays only if the
+  difference map computed without it has a peak at it, one water per peak.
+  All water fails the test here (threshold above 1). Kept: water at its
+  density. Removed: half occupied water 0.8 and 1.6 A from true water (on the
+  slope of its peak; water is added at the peak instead), two water 0.3 A to
+  either side of one true water (one peak: one stays), water with no density.
+  The same with the final clean up (filter_only). The filter is on
+  whatever R-work is: water with no density is removed from otherwise
+  exact model, and nothing is removed from exact model (default thresholds).
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  P = peptide_h_str
+  oe1, cd = get_xyz(P,"GLN","OE1"), get_xyz(P,"GLN","CD")
+  oh, cz = get_xyz(P,"TYR","OH"), get_xyz(P,"TYR","CZ")
+  w1 = oe1 + (oe1-cd).normalize()*2.8
+  w2 = oh + (oh-cz).normalize()*2.7
+  w3, w4 = matrix.col((3, 16, 3)), matrix.col((15, 15, 15))
+  x = matrix.col((1, 0, 0))
+  perp = (w1-oe1).normalize().cross(matrix.col((0, 0, 1))).normalize()
+  model_true = get_model_h(
+    [hoh_line(i+1, w) for i, w in enumerate([w1, w2, w3])], cryst1 = cryst1)
+  for mode in ["every_macro_cycle", "filter_only"]:
+    model = get_model_h([
+      hoh_line(1, w1+perp*0.8, altloc="A", occ=0.5),
+      hoh_line(1, w1+perp*1.6, altloc="B", occ=0.5),
+      hoh_line(2, w2),
+      hoh_line(3, w3+x*0.3, altloc="A", occ=0.5),
+      hoh_line(3, w3-x*0.3, altloc="B", occ=0.5),
+      hoh_line(4, w4)], cryst1 = cryst1)
+    fmodel = get_fmodel(model_true, model, d_min=1.0)
+    params = ordered_solvent.master_params().extract()
+    params.mode = mode
+    params.secondary_map_and_map_cc_filter.poor_cc_threshold = 1.01
+    o = get_manager_stub(model, fmodel, params)
+    o._filter(filter_map = True)
+    kept = [(a.parent().parent().resseq_as_int(), a.parent().altloc)
+      for a in o.model.get_hierarchy().atoms()
+      if a.parent().resname == "HOH" and a.element.strip() == "O"]
+    assert len(kept) == 2, kept
+    assert kept[0] == (2, ""), kept
+    assert kept[1][0] == 3, kept
+  #
+  model = get_model_h([hoh_line(1, w1), hoh_line(2, w2), hoh_line(3, w3),
+    hoh_line(4, w4, occ=0.3)], cryst1 = cryst1)
+  fmodel = get_fmodel(model_true, model, d_min=1.0)
+  assert fmodel.r_work() < 0.05, fmodel.r_work()
+  o = get_manager_stub(model, fmodel, ordered_solvent.master_params().extract())
+  o._filter(filter_map = True)
+  assert kept_waters(o.model) == [1, 2, 3]
+  #
+  model = get_model_h([hoh_line(1, w1), hoh_line(2, w2), hoh_line(3, w3)],
+    cryst1 = cryst1)
+  fmodel = get_fmodel(model_true, model, d_min=1.0)
+  assert fmodel.r_work() < 0.01, fmodel.r_work()
+  o = get_manager_stub(model, fmodel, ordered_solvent.master_params().extract())
+  o._filter(filter_map = True)
+  assert kept_waters(o.model) == [1, 2, 3]
+
+def exercise_filter_map_default_thresholds():
+  """
+  Map filter with default thresholds: half occupied water 0.8 and 1.6 A from
+  true water has map correlation below the threshold. The nearer one has no
+  peak of its own in the difference map computed without it (the peak is at
+  the true site): both are removed. Water at true site stays.
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  P = peptide_h_str
+  oe1, cd = get_xyz(P,"GLN","OE1"), get_xyz(P,"GLN","CD")
+  oh, cz = get_xyz(P,"TYR","OH"), get_xyz(P,"TYR","CZ")
+  w1 = oe1 + (oe1-cd).normalize()*2.8
+  w2 = oh + (oh-cz).normalize()*2.7
+  perp = (w1-oe1).normalize().cross(matrix.col((0, 0, 1))).normalize()
+  # true water that is not in the model: the model is not exact, as real
+  # ones are
+  extra = [hoh_line(50+i, matrix.col(xyz)) for i, xyz in enumerate([(3,3,3),
+    (3,16,3), (10,16,4), (4,10,16), (12,2,2), (8,14,18), (2,6,9), (15,15,15),
+    (9,18,10), (5,17,12)])]
+  model_true = get_model_h([hoh_line(1, w1), hoh_line(2, w2)] + extra,
+    cryst1 = cryst1)
+  for mode in ["every_macro_cycle", "filter_only"]:
+    model = get_model_h([
+      hoh_line(1, w1+perp*0.8, altloc="A", occ=0.5),
+      hoh_line(1, w1+perp*1.6, altloc="B", occ=0.5),
+      hoh_line(2, w2)], cryst1 = cryst1)
+    fmodel = get_fmodel(model_true, model, d_min=1.5)
+    params = ordered_solvent.master_params().extract()
+    params.mode = mode
+    o = get_manager_stub(model, fmodel, params)
+    mfp = params.secondary_map_and_map_cc_filter
+    weak = []
+    for a in model.get_hierarchy().atoms():
+      if(a.parent().resname != "HOH"): continue
+      r = o._get_maps().score_atom(atom = a, min_cc = mfp.poor_cc_threshold,
+        min_value = mfp.poor_map_value_threshold)
+      if(a.parent().altloc == ""): assert r.result
+      else:
+        assert r.cc < mfp.poor_cc_threshold and not r.result, r.cc
+        weak.append(r.weak)
+    # the nearer one goes to the check against the difference map
+    assert weak[0], weak
+    o._filter(filter_map = True)
+    assert kept_waters(o.model) == [2]
+
+def exercise_filter_map_low_resolution_and_neutron():
+  """
+  Map filter, exact model, all water sent to the check against the
+  difference map computed without it (map value threshold of 100), final
+  clean up mode. All water stays: at 2.79 A with X-ray data and H on water
+  (the peaks are further than 0.5 A from O, within a third of the
+  resolution), and with neutron data, D2O and H2O at 2.5 A (the peak is at
+  the scattering centre of the molecule: the map value at O is used).
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  P = peptide_h_str
+  oe1, cd = get_xyz(P,"GLN","OE1"), get_xyz(P,"GLN","CD")
+  oh, cz = get_xyz(P,"TYR","OH"), get_xyz(P,"TYR","CZ")
+  w1 = oe1 + (oe1-cd).normalize()*2.8
+  w2 = oh + (oh-cz).normalize()*2.7
+  w3 = matrix.col((3, 16, 3))
+  w4 = w3 + matrix.col((0, 0, 2.6))
+  def water_lines(deuterium):
+    result = []
+    for i, (w, away) in enumerate([(w1, oe1), (w2, oh),
+        (w3, matrix.col((3,16,0))), (w4, matrix.col((3,16,9)))]):
+      lines = water_with_h(i+1, w, away)
+      if(deuterium):
+        lines = [lines[0]] + [l.replace(" H1 ", " D1 ").replace(
+          " H2 ", " D2 ")[:76]+" D" for l in lines[1:]]
+      result.extend(lines)
+    return result
+  for table, deuterium, d_min in [("n_gaussian", False, 2.79),
+                                  ("neutron",    True,  2.5),
+                                  ("neutron",    False, 2.5)]:
+    model_true = get_model_h(water_lines(deuterium), cryst1 = cryst1)
+    model      = get_model_h(water_lines(deuterium), cryst1 = cryst1)
+    for m in [model_true, model]:
+      m.setup_scattering_dictionaries(scattering_table = table)
+    fmodel = get_fmodel(model_true, model, d_min = d_min)
+    params = ordered_solvent.master_params().extract()
+    params.mode = "filter_only"
+    params.secondary_map_and_map_cc_filter.poor_map_value_threshold = 100
+    o = get_manager_stub(model, fmodel, params)
+    o.is_neutron_scat_table = (table == "neutron")
+    o._filter(filter_map = True)
+    assert kept_waters(o.model) == [1, 2, 3, 4], (table, deuterium, d_min,
+      kept_waters(o.model))
+
 def exercise_no_duplicate_water_h_restraints():
   """ Adding water must not add restraints again for existing water with H """
   P = peptide_h_str
@@ -413,6 +652,7 @@ def get_manager_stub(model, fmodel, params, use_neutron_distances=None):
   o.new_solvent_selection = None
   o._labelled_selection = None
   o._saved_occ, o._saved_u_iso = None, None
+  o._released_sites = set()
   o.water_state = ordered_solvent.water_state()
   o.model_size_init = model.size()
   o.is_neutron_scat_table = False
@@ -758,6 +998,11 @@ def run():
   exercise_filter_by_distance_h()
   exercise_filter_by_distance_matches_adding()
   exercise_remove_weak()
+  exercise_score_atom()
+  exercise_maps_grid()
+  exercise_filter_map()
+  exercise_filter_map_default_thresholds()
+  exercise_filter_map_low_resolution_and_neutron()
   exercise_no_duplicate_water_h_restraints()
   exercise_build_h()
   exercise_ideal_water_h_sites()

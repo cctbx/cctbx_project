@@ -83,6 +83,7 @@ if "libtbx" not in sys.modules:
     ma.derive_metrics_from_history = lambda *a, **k: {}
     ma.analyze_metrics_trend = lambda *a, **k: {}
     ma.get_latest_resolution = lambda *a, **k: None
+    ma._entry_changes_model = lambda *a, **k: True
 
     ws = sys.modules["libtbx.langchain.agent.workflow_state"]
     ws.detect_workflow_state = lambda **k: {"state": "test", "step_info": {"step": ""}, "context": {}, "valid_programs": []}

@@ -99,7 +99,7 @@
         "false": "ordered_solvent=False"
       },
       "twin_law": {
-        "format": "refinement.twinning.twin_law={}"
+        "format": "xray_data.twin_law={}"
       },
       "anisotropic_adp": {
         "true": "refine.adp.individual.anisotropic=\"not (water or element H)\"",

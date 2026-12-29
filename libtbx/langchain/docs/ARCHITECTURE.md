@@ -446,6 +446,52 @@ done_tracking:           get_program_done_flag_map()  ← ALL programs
                  (_set_done_flags)   (context building)
 ```
 
+A history entry is a run of a program by the program it names, not by
+the files it was given.  Where the entry has a program name, the
+markers of a `history_detection` rule (`markers`, `exclude_markers`,
+`alt_markers`) are looked for in that name and not in the command;
+only `alt_requires` is read in the command, because it names an
+argument (`maps_only`).  So `phenix.molprobity refine_001.pdb` after
+one refinement leaves `refine_count` at 1, and the limit of three
+refinements is reached after three refinements, however many
+validations of a refined model were run between them.  The same
+reading decides `predict_done` and the placement probe.
+
+An entry that names no program says which program ran by the first
+word of its command (`_program_of_entry`).  It names none when it is
+one line of text, or when its program name is missing, blank, or a
+word for "not known" (`unknown`, `none`, `null`, `n/a`; the client
+writes `unknown`).  Where the first word of its command is a program
+of `programs.yaml` (`phenix.xtriage /d/data.mtz`), the entry is read
+as the entry that names that program, in all three passes of
+`_analyze_history`.  The word is read as for the steps that change
+the model (`_program_and_arguments`: with or without a folder and the
+`phenix.` prefix), and without what the dispatcher of a program is
+called after its name on Windows (`_DISPATCHER_SUFFIXES`:
+`phenix.refine.bat`).  The rest of the
+command is not read: it can hold a file or a folder named after a
+program (`phenix.xtriage refine/data.mtz` is no refinement).
+
+Where the first word is no program of `programs.yaml` (`sh run.sh
+phenix.refine ...`), the entry does not say which program ran.  It
+sets no done flag and no count, is no placement probe, and is no
+refinement or docking before one.  What the entry is known by
+(`programs_run`, `last_program`) and the metrics of its `analysis` are
+read as for any entry.  Two readings of the first word of its command
+are kept: PICARD's `program_markers` (`_program_identity`), and that a
+step which changes the model clears an earlier validation
+(`_changes_model`).
+
+`needs_post_ligandfit_refine` is the one reading that is still of the
+whole command of an entry that says which program ran: a later
+command that names a refined model ends the wait for a refinement
+after ligandfit, and one that names a ligandfit folder starts it
+again.  The command that combines the model and the ligand names a
+refined model as a rule (`phenix.pdbtools refine_001_001.pdb
+ligand_fit_1_1.pdb`), so the usual session goes on to the validation
+of the combined model; where its files have other names, a refinement
+of the complex comes first.
+
 **Key functions:**
 - `get_program_done_flag_map()`: All programs → done flag names (from YAML)
 - `get_trackable_programs()`: Programs with `strategy: "run_once"` (filtered from valid list after completion)
@@ -460,6 +506,112 @@ at the front of `valid_programs`, causing the LLM to re-run them.  Count-strateg
 programs (refine, rsr, phaser) are excluded since they intentionally repeat.
 Shared flags (e.g., `validation_done`) are excluded since the flag name doesn't
 contain the program short name.
+
+**A skipped program is done, but has not run.** `build_context` sets the
+done flag of a program on the skip list (`skip_programs`), so that the
+workflow moves on past its step, and lists each flag it set that way in
+`context["done_by_skip"]`. Where a done flag is read as evidence of what
+the program produced, `program_ran(context, flag)` is asked instead, and
+it is false for a flag set by a skip. Two things are read that way: the
+analysis is past only when xtriage (mtriage) has run or is itself
+skipped, or when a later program has really run; and phases exist only
+when autosol has really run, or when autosol is skipped and the user
+supplied a phased data file (`phases_exist(context)`, asked by the step
+`build_from_phases` and by the two checks that let autobuild be offered
+and chosen). "Skip autosol" with a phased file says that the phases are
+there already, so autobuild is offered as before; the file alone, with
+no skip, is not read as phases. Before this, "skip autobuild" also
+skipped xtriage, and "skip autosol" offered autobuild with no phases.
+Where the data files are not on the server's disk, a file with phases
+is known by its name only, and a skip of autosol gives no phases.
+
+**The older reading, as a last resort.** Three readings take away
+something that a session had before: a skipped program is no evidence
+that it ran, a run that the client ignored is a failed run (below),
+and a ligand that came with the input model is not a fitted ligand
+(`has_ligand_in_model`, in a tree that tells the two apart). Each can
+leave a session with nothing to run where it went on before. So
+`detect_workflow_state` asks `_or_read_as_before` once the state is
+made:
+
+- It looks only at a session where the readings can differ
+  (`_readings_can_differ`: a done flag set by a skip, an input ligand
+  with none fitted, an ignored run in the history). Every other
+  session is left as it is.
+- A session that has ended is left as it is (`_has_ended`: nothing
+  but `STOP`, at a step of `workflow_engine.END_STEPS`, where the
+  engine does not call a session stuck, or where the stop that the
+  user asked for holds: the state's `stop_asked_for_holds`, set by
+  `_apply_directives`). It is finished; in the older reading it could
+  be given a further step (a ligand that came with the model, to be
+  joined to it).
+- Where nothing of the session's own is left to run, the state is
+  made again with all three read as before
+  (`get_workflow_state(..., read_as_before=True)`, on a history read
+  with `ignored_as_before=True`; the flags cleared for missing files
+  and the experiment type are those of that history). What is left is
+  `_programs_left`: the valid programs without `STOP` and without a
+  program that is given up (`_given_up`, below). A program that only
+  the directive put on the list (the state's `added_by_directive`: the
+  program of a stop that the step does not offer) is not the session's
+  own; one that the step offers is.
+- Where AutoSol is skipped and the user names a program that is not
+  offered (`_programs_named`: `after_program`, `start_with_program`,
+  `prefer_programs`, the keys of `program_settings`), the state is
+  made again in the same way and is taken if it offers a program that
+  the user names ("skip autosol", "stop after autobuild": the phases
+  are in the data). This is not done for the skip of another program:
+  what is named may be offered a step later in the present reading.
+- The older state is taken only if it gives PLAN a program to offer
+  that the present one does not (`_offered_by_plan`: the valid
+  programs without `STOP` and without a program that PLAN's guard
+  leaves out now, `fails_in_a_row`). That is what a session ran next
+  before the present reading, so a program of the older reading that
+  failed before another program ran is tried again, as it was. A
+  program that failed as often as the session-wide block allows
+  (`session_block_threshold`) is not counted either, whether or not
+  PLAN classified its failures: a session whose programs all fail goes
+  from the program of one reading to that of the other, as two programs
+  of one step do, and this ends it. The state then carries
+  `read_as_before: True`.
+
+The failed runs of a program are counted in one place for these rules
+(`_own_failures`: at the program's own last runs, and in the whole
+history). The program of an entry is what the entry says ran, by its
+name or by the first word of its command (`_program_of_entry`), and a
+run failed by the one rule for that (`_run_failed`). What PLAN runs
+from a state stays PLAN's choice by PLAN's own guards, which read the
+program name of an entry alone: where they do not see a failed run (an
+entry with no program name), a program can be repeated up to the
+client's limit of cycles in either reading, as before.
+
+The bound is on what the older reading adds. The programs of the
+present reading are PLAN's alone: two of them that both fail take
+turns, each run of the one setting the other's failures at the end of
+the history back, as two programs of one step always did, until PLAN's
+session-wide block (for failures that it classified) or the client's
+limit of cycles ends the session. Such a session can run longer than
+it did when the older reading ended it after two failed runs.
+
+A program is given up by its own runs alone (`_given_up`: the last
+`error_classifier.CONSECUTIVE_FAILURES_EXCLUDE` runs of the program
+all failed, whatever other programs ran between them). PLAN's guard,
+which leaves a program out after that many failures at the end of the
+history (`fails_in_a_row`), is not changed. So a session that is read
+as before stays so while the program has no run that worked: it does
+not go back and forth between the two readings.
+
+A session that still has a program of its own to run is not changed,
+also where the older reading would have offered another (but for the
+one case above: AutoSol skipped and a program that the user names).
+And one skip
+is not read as before: autosol skipped where the data files are on
+the server's disk and could be read. There the file says whether it
+holds phases. A file of map coefficients in the session (of that
+category, or an MTZ file with `map_coeffs` in its name that is in no
+category) gives the phases for a skipped autosol in either reading.
+One rule is separate and unchanged: with a model file present, a skip
+of Phaser or autosol is taken as "the model is placed".
 
 #### Summary Display (knowledge/summary_display.py)
 Configures session summary display from metrics.yaml:
@@ -6131,6 +6283,60 @@ invariant is an example: it automatically fills the resolution
 parameter for programs that need it, using the value from previous
 program outputs.
 
+A name in a ``strategy_flags`` entry has to be one the program takes as
+it is written: a program that does not know a name stops before it
+does anything ("Some PHIL parameters are not recognized"), and the
+recovery then runs the command without the setting, so the request is
+dropped.  The twin law of phenix.refine was written this way until
+2026-12 (``refinement.twinning.twin_law``, the name of the phenix.refine
+before 2023-04); it is ``xray_data.twin_law``.  ``twin_law`` with no
+scope is ambiguous in phenix.refine.  A name can be checked without a
+run: ``phenix.refine model.pdb data.mtz <name>=<value> --dry-run``
+stops on a name it does not take and prints "Starting dry run" on one
+it does.  The other fourteen ``strategy_flags`` of phenix.refine were
+checked this way on 2026-12-24.  ``tst_yaml_config.py``
+(``test_twin_law_is_written_as_phenix_refine_takes_it``) pins the name
+in the command (for a strategy given directly, and for the strategy
+that the agent's own rule makes after xtriage has found twinning) and
+in ``agent/command_templates.json``.  It also reads the agent's
+``.py``, ``.yaml`` and ``.json`` files (tests and documents apart,
+and ``phenix_knowledge.py`` in a tree that still has that unused
+file) for another spelling: a name
+followed by ``=``, or any name with a scope (a word with a ``.`` that
+ends in ``twin_law``).  That is a search of the text, not of what a language
+model may write: a scoped name that a model puts into a strategy or a
+command is passed on as it is.
+
+**When the agent adds a twin law by itself.**  One function decides,
+``twin_assessment`` in ``agent/workflow_engine.py``: an analysis of the
+data finds twinning if its twin fraction is above
+``shared.twinning_threshold`` of ``workflows.yaml`` and it does not
+conclude "no twinning suspected"; an analysis with neither a fraction
+nor that conclusion says nothing, and an earlier assessment stands.
+``_analyze_history`` applies it to each successful entry of the history
+(a failed xtriage decides nothing), the latest assessment replacing an
+earlier one, so a later "no twinning" withdraws a law.
+``build_context`` applies it to the current analysis, which decides
+before the history, unless that analysis is of the log of a failed run
+(``log_is_of_a_failed_run``): the log a request carries is the previous
+cycle's, and when the client names its program (``log_program``, sent
+only where the history and the log file's name agree), that program is
+the one of the history's last entry and that run failed, its partial
+log neither adds a law nor withdraws one.  The log parser's label is
+not read for this: it says what kind of log it is, not which run's.
+The two names are compared as names of programs the agent knows
+(``workflow_engine.known_program``: a key of ``programs.yaml``, the
+name in any case as it stands or with "phenix." put before it), so
+"xtriage" in the one
+and "phenix.xtriage" in the other are one program.  A log that the
+client does not name, or of another program, is read as before, and
+so is one where either name is no known program ("unknown", "N/A").
+Until 2026-12 the current analysis gave its
+operator to the command whatever its fraction and conclusion were, and
+a law once found was never withdrawn.  A twin law that the user or the
+language model names for phenix.refine is not this decision's and is
+kept as given.  ``tests/tst_twin_law_automatic.py``.
+
 **.sca-only data detection** (`perceive`): When all data files are
 `.sca/.hkl` with no `.mtz`, no model, and no sequence, and no
 `unit_cell` is provided in directives, `perceive()` emits a helpful
@@ -6160,10 +6366,67 @@ each record's `result` field. Key invariants:
     signals — Phenix logs contain "Error model parameter", "Expected
     errors: 0", etc. and these must not suppress done flags.
 
-- **predict_and_build cascade**: `predict_full_done` additionally sets
-  `refine_done=True` and increments `refine_count` (Python-only; no
-  YAML `history_detection` entry) because a full `predict_and_build`
-  run includes refinement internally.
+  A result with the client's status `IGNORED` is a failure too.  The
+  client has three status words, `SUCCESS:`, `FAILED:` and `IGNORED:`
+  (a result can also have none: "Duplicate of cycle N ..."); it
+  writes `IGNORED: <message>` for a command that failed on its input
+  (an unknown parameter, a missing file) or that it did not start, and
+  handles the cycle as a failed one.  The server had counted such an
+  entry as a run that worked (a done flag, a refinement counted, a
+  stop after `phenix.refine` met).  The status is the first word of
+  the result, alone on its line or with a colon after it
+  (`_is_ignored_result`); a sentence that only begins with the word
+  ("Ignored 3 waters") is read as before.  No other word is read as a
+  status: a result that begins with `TIMEOUT`, `CANCELLED`, `KILLED`,
+  `ABORTED`, `SKIPPED` or `ERROR` is read as before.
+  An ignored entry is no placement check either: the check can be run
+  again with a corrected command, and the text, which names the wrong
+  input and may hold a file name, is not read for placement evidence
+  ("outside map", "unit cell mismatch") as the text of a program that
+  failed is.  Where the client's R-free facts are put aside after a
+  refinement that failed on its flags
+  (`graph_nodes._rfree_map_for_builder`), an ignored refinement is
+  passed over: the command did not run, so its text is no evidence of
+  a flag failure, whatever it holds.
+  A run that failed, in any of these forms, is also no refinement and
+  no validation where `_analyze_history` decides whether a validation
+  followed a refinement (before, a placement check run after a failed
+  refinement counted as the validation of a refined model).
+  One step is passed all the same: an analysis of the data
+  (`phenix.xtriage`, `phenix.mtriage`) that the client ignored sets no
+  done flag in the history (`analysis_not_completed` of
+  `_analyze_history` records it), and `build_context` then passes its
+  step as it does for a program the user skips: the done flag of the
+  context is set and is listed in `done_by_skip`, so that it is no
+  evidence that the analysis ran (`program_ran`), and in
+  `passed_not_completed`.  The analysis is not offered again, and
+  what asks for the analysis first (`phenix.autosol`, a program asked
+  for by name) goes on.  Such an entry counted as a run that worked
+  before; the same command, offered again, would be ignored again.
+  An analysis that failed in the older way (`FAILED:`, `Sorry:`) is
+  offered again, as before.  A stop asked for after the analysis
+  itself (`after_program`) is handled as after a run that worked
+  (`_passed_not_completed`): it holds, also where the user skips the
+  analysis as well; where the metrics of the session are poor the
+  session goes on, as before, without the analysis.  After an ignored
+  run of any other program the program is offered again, unless an
+  earlier run of it set its done flag.  Once the program is given up
+  (`_given_up`: its last two runs all failed, the count at which PLAN
+  leaves a program out) its ignored runs are read as before the
+  status was known, by their text alone, so that the session goes on
+  as it did then.  That depends on the runs of the program alone and
+  does not change back when another program has run.  Where a run
+  that was ignored once leaves nothing to run, the older reading
+  applies as a last resort (`_or_read_as_before`, under "A skipped
+  program is done, but has not run").
+  `tests/tst_run_outcome_words.py`.
+- **predict_and_build**: a full `predict_and_build` run sets
+  `predict_done` and `predict_full_done` (Python-only; no YAML
+  `history_detection` entry).  It does not set `refine_done` and does
+  not add to `refine_count`: the refinement inside the run is not a
+  `phenix.refine` run on the final model, which is still offered.  A
+  prediction alone (`stop_after_predict=true`) sets `predict_done`
+  only.
 
 ### _clear_zombie_done_flags: crash recovery
 
