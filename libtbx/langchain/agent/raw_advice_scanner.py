@@ -345,17 +345,14 @@ def map_file_names(text):
     names = []
     if not isinstance(text, str) or not text:
         return names
-    try:
-        for match in _FILE_NAME_WITH_FOLDERS.finditer(text):
-            # (the extension that says what the file is: "mrc" of
-            # "x.mrc.gz")
-            kind = _stand_in(match).split('.')[1]
-            if text[match.end():match.end() + 1] in ('/', '\\'):
-                continue
-            if kind.lower() in _MAP_EXTENSIONS:
-                names.append(re.split(r'[/\\]', match.group(0))[-1])
-    except Exception:
-        return []
+    for match in _FILE_NAME_WITH_FOLDERS.finditer(text):
+        # (the extension that says what the file is: "mrc" of
+        # "x.mrc.gz")
+        kind = _stand_in(match).split('.')[1]
+        if text[match.end():match.end() + 1] in ('/', '\\'):
+            continue
+        if kind.lower() in _MAP_EXTENSIONS:
+            names.append(re.split(r'[/\\]', match.group(0))[-1])
     return names
 
 

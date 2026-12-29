@@ -280,6 +280,27 @@ def test_a_name_still_tells_the_kind_of_experiment():
             "Refine the model into map.mrc and stop"):
         assert _stop(text) == ("phenix.real_space_refine", None), (
             text, _stop(text))
+    # ... and a density modification is that of a cryo-EM map
+    text = "denmod data.mtz half_map.ccp4"
+    assert _stop(text)[0] == "phenix.resolve_cryo_em", (
+        text, _stop(text))
+    # the same where a language model is asked, whatever it replies:
+    # the rules that are read after its reply see the names of the
+    # maps too
+    for text in (
+            "Refine the model into cryoem_map.ccp4 and stop",
+            "Refine model.pdb against the half_map_cryo.ccp4 and stop"):
+        for reply in (
+                {"stop_conditions": {
+                    "after_program": "phenix.real_space_refine",
+                    "stop_after_requested": True}},
+                {"stop_conditions": {"stop_after_requested": True}},
+                {}):
+            for raw in (None, text):
+                got = (_with_model(text, reply, raw_advice=raw).get(
+                    "stop_conditions") or {}).get("after_program")
+                assert got == "phenix.real_space_refine", (
+                    text, reply, raw, got)
     # without such a word it is an X-ray refinement, as before
     for text in ("Refine the model into sample.ccp4 and stop",
                  "Refine PHASER.1.pdb and stop"):

@@ -857,8 +857,15 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
                 # _resolve_after_program callsite (the other two
                 # were already H18-aware via _apply_workflow_intent_fallback).
                 # The AF_7mjs production failure path.
-                _resolve_after_program(directives, _v172_source.lower(),
-                                       original_files=original_files)
+                # (the cryo-EM words are read in the names of the
+                # map files too, as without a language model)
+                _resolve_after_program(
+                    directives, _v172_source.lower(),
+                    original_files=original_files,
+                    experiment_text=" ; ".join(
+                        [_v172_source] + map_file_names(
+                            raw_advice if raw_advice
+                            else user_advice)).lower())
                 _sc_v172_after = directives.get("stop_conditions") or {}
                 if _sc_v172_after.get("after_program"):
                     log("DIRECTIVES: Filled in after_program=%s from raw "
@@ -985,10 +992,15 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # preventing it from reverting H18's earlier correction.
         # (without the names of files, as the reading without a
         # language model)
+        # (... and with the names of the map files for the words
+        # that say cryo-EM)
         _advice_for_intent = advice_no_names.lower()
         _apply_workflow_intent_fallback(
             directives, _advice_for_intent,
-            original_files=original_files)
+            original_files=original_files,
+            experiment_text=" ; ".join(
+                [_advice_for_intent]
+                + map_file_names(user_advice)).lower())
         _strike_rejected_programs(
             directives, _advice_for_intent,
             rejected_too=_skip_a_declined_ligand_fit(
