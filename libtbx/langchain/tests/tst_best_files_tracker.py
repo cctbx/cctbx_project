@@ -12,7 +12,7 @@ import os
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from agent.best_files_tracker import BestFilesTracker
+from agent.best_files_tracker import BestFilesTracker, path_below_folder
 
 
 # =============================================================================
@@ -1562,6 +1562,207 @@ def test_phaser_model_not_promoted_by_refine_metrics():
     # verifies the right model won)
 
     print("  PASSED")
+
+
+# =============================================================================
+# THE WORKING FOLDER AND THE MARKERS OF INTERMEDIATE FILES
+# =============================================================================
+
+# Folders a user may work in.  Each has a word that marks an
+# intermediate file when it is in a folder that a program made, and
+# that hides a refined model there when the whole path is judged.
+USER_FOLDERS = (
+    "/tmp/project", "/data/reference_set/run1", "/home/user/EDITED_runs/a",
+    "/home/user/my_mr.project/run", "/Users/x/Desktop/temp/run",
+    "/home/user/TEMP/work", "/scratch/tnb/user",
+    "C:\\Users\\x\\EDITED_runs\\a")
+
+# Below the working folder: (file, is it an intermediate file)
+BELOW = (
+    ("refine_001/refine_001_001.pdb", False),
+    ("model.pdb", False),
+    ("LigandFit_run_1_/TEMP0/ligand_fit_1.pdb", True),
+    ("AutoBuild_run_1_/TEMP0/refine_3.pdb", True),
+    ("AutoBuild_run_1_/overall_best.pdb", False),
+    ("run_mr/placed.pdb", True),
+    ("temp/model.pdb", True),
+    ("EDITED_model.pdb", True),
+    ("reference_model.pdb", True),
+    ("predict_and_build_0/local_CarryOn/x.pdb", True),
+)
+
+
+def _below(folder, name):
+    separator = "\\" if "\\" in folder else "/"
+    return folder + separator + name.replace("/", separator)
+
+
+def test_markers_are_judged_below_the_working_folder():
+    """With the working folder known, the words that mark an
+    intermediate file are looked for only in the part of the path
+    below it: the name of the user's folder does not hide a refined
+    model, and the folders that programs make are still found."""
+    for folder in USER_FOLDERS:
+        for given in (folder, folder + "/", _below(folder, "")):
+            tracker = BestFilesTracker(working_dir=given)
+            for name, expected in BELOW:
+                path = _below(folder, name)
+                assert_equal(tracker._is_intermediate_file(path), expected,
+                             "%s in %s" % (name, given))
+        # the refined model becomes the best model
+        tracker = BestFilesTracker(working_dir=folder)
+        refined = _below(folder, "refine_001/refine_001_001.pdb")
+        assert_true(tracker.evaluate_file(
+            refined, cycle=2, metrics={"r_free": 0.25},
+            stage="refined"), folder)
+        assert_equal(tracker.get_best_path("model"), refined, folder)
+        # ... and the working folder can be given after the tracker
+        # was made (for example one made by from_dict)
+        tracker = BestFilesTracker.from_dict(BestFilesTracker().to_dict())
+        assert_true(tracker._is_intermediate_file(refined), folder)
+        tracker.working_dir = folder
+        assert_false(tracker._is_intermediate_file(refined), folder)
+
+
+def test_markers_without_a_working_folder_are_as_before():
+    """Controls: with no working folder, and for a file that is not
+    below it, the whole path is judged as before."""
+    refined = "/tmp/project/refine_001/refine_001_001.pdb"
+    for tracker in (BestFilesTracker(), BestFilesTracker(working_dir=None),
+                    BestFilesTracker(working_dir="")):
+        assert_true(tracker._is_intermediate_file(refined))
+        assert_false(tracker._is_intermediate_file(
+            "/home/user/project/refine_001/refine_001_001.pdb"))
+        assert_false(tracker.evaluate_file(
+            refined, cycle=2, metrics={"r_free": 0.25}, stage="refined"))
+    # a file elsewhere: its whole path
+    tracker = BestFilesTracker(working_dir="/home/user/project")
+    assert_true(tracker._is_intermediate_file(refined))
+    assert_false(tracker._is_intermediate_file("/data/shared/model.pdb"))
+    # a folder whose name only starts like the working folder's is
+    # not below it
+    tracker = BestFilesTracker(working_dir="/tmp/project")
+    assert_true(tracker._is_intermediate_file(
+        "/tmp/project2/refine_001/refine_001_001.pdb"))
+    assert_true(tracker._is_intermediate_file("/tmp/project_model.pdb"))
+    # the working folder itself is no file below it
+    assert_true(tracker._is_intermediate_file("/tmp/project"))
+    assert_true(tracker._is_intermediate_file("/tmp/project/"))
+    # a path that is not absolute is judged as it is
+    plain = BestFilesTracker()
+    for path in ("refine_001/refine_001_001.pdb", "TEMP0/x.pdb",
+                 "sub/TEMP0/x.pdb", "tmp/project/model.pdb"):
+        assert_equal(tracker._is_intermediate_file(path),
+                     plain._is_intermediate_file(path), path)
+    # the working folder is not kept in the saved state
+    assert_false("working_dir" in BestFilesTracker(
+        working_dir="/tmp/project").to_dict())
+
+
+def test_spellings_of_the_working_folder_and_the_path():
+    """The folder and the path are compared part by part: "." parts
+    and a separator written twice are ignored, a ".." part and another
+    root are not."""
+    plain = BestFilesTracker()
+    # "." parts in either are ignored
+    refined = "/tmp/project/refine_001/refine_001_001.pdb"
+    for folder, path in (
+            ("/tmp/project/.", refined), ("/tmp/./project", refined),
+            ("/tmp/project/./", refined),
+            ("/tmp/project", "/tmp/./project/refine_001/refine_001_001.pdb"),
+            ("/tmp/project", "/tmp/project/./refine_001/./refine_001_001.pdb"),
+            # a separator written twice, or "./" in front, is ignored
+            # too
+            ("/tmp/project", "/tmp//project/refine_001/refine_001_001.pdb"),
+            ("/tmp//project", refined),
+            ("tmp/project", "./tmp/project/refine_001/refine_001_001.pdb"),
+            ("./tmp/project", "tmp/project/refine_001/refine_001_001.pdb")):
+        tracker = BestFilesTracker(working_dir=folder)
+        assert_false(tracker._is_intermediate_file(path), folder + " " + path)
+        assert_true(tracker._is_intermediate_file(
+            path.replace("refine_001/", "TEMP0/", 1)), folder + " " + path)
+    tracker = BestFilesTracker(working_dir="/tmp/project")
+    assert_true(tracker._is_intermediate_file(
+        "/tmp/.project/refine_001/refine_001_001.pdb"))
+    # a folder from the root and the same folders from somewhere
+    # else are two folders
+    assert_equal(path_below_folder("tmp/project/TEMP0/x.pdb", "/tmp/project"),
+                 "tmp/project/TEMP0/x.pdb")
+    assert_true(BestFilesTracker(working_dir="tmp/project")
+                ._is_intermediate_file(refined))
+    # a path that leaves the working folder by ".." is not below it
+    assert_true(tracker._is_intermediate_file(
+        "/tmp/project/../elsewhere/refine_001/refine_001_001.pdb"))
+    assert_true(tracker._is_intermediate_file(
+        "/tmp/project/sub/../../x/refine_001_001.pdb"))
+    # the folder may be given as a path object
+    import pathlib
+    assert_false(BestFilesTracker(working_dir=pathlib.PurePosixPath(
+        "/tmp/project"))._is_intermediate_file(refined))
+    # the root names no working folder: the whole path is judged
+    for folder in ("/", "//"):
+        tracker = BestFilesTracker(working_dir=folder)
+        assert_true(tracker._is_intermediate_file(
+            "/tmp/project/refine_001/refine_001_001.pdb"))
+        assert_false(tracker._is_intermediate_file("/home/u/p/model.pdb"))
+    # "." as the working folder names no folder: paths as they are
+    for folder in (".", "./"):
+        for path in ("TEMP0/x.pdb", "tmp/project/model.pdb", "model.pdb"):
+            assert_equal(path_below_folder(path, folder), path, folder)
+            assert_equal(
+                BestFilesTracker(working_dir=folder)
+                ._is_intermediate_file(path),
+                plain._is_intermediate_file(path), folder)
+
+
+def test_a_windows_working_folder():
+    """A working folder that starts with a drive letter or with the
+    two backslashes of a network share is a Windows folder."""
+    # upper and lower case are the same folder ...
+    refined = "c:\\users\\X\\TEMP\\run\\refine_001\\refine_001_001.pdb"
+    for folder in ("C:\\Users\\x\\temp\\run", "C:/Users/x/temp/run",
+                   "\\\\server\\share\\temp\\run"):
+        tracker = BestFilesTracker(working_dir=folder)
+        path = refined if ":" in folder else (
+            "\\\\SERVER\\share\\temp\\run\\refine_001\\r_001.pdb")
+        assert_false(tracker._is_intermediate_file(path), folder)
+        assert_true(tracker._is_intermediate_file(
+            path.replace("refine_001\\", "TEMP0\\")), folder)
+    # ... but not for any other folder, where "\\" is also a
+    # character of a name like any other
+    tracker = BestFilesTracker(working_dir="/data/Project")
+    assert_true(tracker._is_intermediate_file("/data/project/tmp/x.pdb"))
+    assert_true(tracker._is_intermediate_file("/data/Project/tmp/x.pdb"))
+    assert_false(tracker._is_intermediate_file(
+        "/data/Project/sub\\temp\\refine_001_001.pdb"))
+    tracker = BestFilesTracker(working_dir="/tmp/Project")
+    assert_true(tracker._is_intermediate_file(
+        "/tmp/project/refine_001/refine_001_001.pdb"))
+    # ... also for a folder written with two "/" in front
+    tracker = BestFilesTracker(working_dir="//data/Project/run")
+    assert_false(tracker._is_intermediate_file(
+        "//data/Project/run/refine_001/r_001.pdb"))
+    assert_equal(path_below_folder("//data/project/run/x.pdb",
+                                   "//data/Project/run"),
+                 "//data/project/run/x.pdb")
+    # ... also for a folder that starts with "/" and has a backslash
+    # in a name
+    tracker = BestFilesTracker(working_dir="/tmp/a\\b")
+    assert_false(tracker._is_intermediate_file("/tmp/a\\b/model.pdb"))
+    assert_true(tracker._is_intermediate_file("/tmp/A\\b/model.pdb"))
+    # a drive or a network share alone names no folder
+    assert_equal(path_below_folder("\\\\srv\\share\\TEMP0\\x.pdb",
+                                   "\\\\srv\\share"),
+                 "\\\\srv\\share\\TEMP0\\x.pdb")
+    for folder in ("C:\\", "C:", "c:/"):
+        for path in ("C:\\TEMP0\\x.pdb", "C:\\work\\model.pdb"):
+            assert_equal(path_below_folder(path, folder), path, folder)
+    # below a Windows working folder the markers written with "/" are
+    # found, which they are not in a whole Windows path
+    path = "C:\\work\\AutoBuild_run_1_\\x.pdb"
+    assert_false(BestFilesTracker()._is_intermediate_file(path))
+    assert_true(BestFilesTracker(working_dir="C:\\work")
+                ._is_intermediate_file(path))
 
 
 # =============================================================================
