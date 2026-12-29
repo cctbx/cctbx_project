@@ -1097,6 +1097,18 @@ def test_a_directive_alone_is_no_request_for_new_flags():
                                (None, {})):
         kept, added, told = after_build(answer, directives)
         assert kept and added == [again] and told == [], (answer, told)
+    # (the short name of the setting is not added by that step: it
+    # is no PHIL parameter, and phenix.refine would stop on it)
+    from agent.command_postprocessor import postprocess_command
+    for advice in ("generate_rfree_flags=True",
+                   "Refine the model. Use generate_rfree_flags=True.",
+                   "phenix.refine: generate_rfree_flags=True"):
+        command, added = postprocess_command(
+            "phenix.refine /w/m.pdb /w/data.mtz",
+            program_name="phenix.refine", directives=LIVE_DIRECTIVES,
+            user_advice=advice, return_injected=True)
+        assert "generate_rfree_flags" not in command and added == [], (
+            advice, command)
     # a setting that is off stays, with a "no" or without an answer
     for answer in (False, None, True):
         builder = CommandBuilder()

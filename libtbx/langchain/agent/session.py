@@ -2516,13 +2516,9 @@ class AgentSession:
 
     def get_all_failed_commands(self):
         """
-        Get all commands that were attempted and FAILED (for exact-duplicate loop detection).
-
-        Only exact matches are meaningful here — we only want to catch the case where
-        the same command is retried verbatim after failing.  The 80%-overlap heuristic
-        is NOT applied to failed commands because partial similarity in failed attempts
-        is too noisy (e.g., two different recovery strategies that share the same data
-        file would incorrectly be flagged as duplicates).
+        Get all commands that were attempted and FAILED.  Used by tests only:
+        is_duplicate_command finds a repeated failure with
+        command_builder.failed_before, which counts the same records.
 
         Returns:
             list of tuples: [(cycle_number, normalized_command), ...]

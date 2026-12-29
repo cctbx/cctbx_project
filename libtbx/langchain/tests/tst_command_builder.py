@@ -1867,6 +1867,19 @@ def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
         assert session.is_duplicate_command(again) == (True, 2, True)
     other = [dict(exists[0], program="phenix.xtriage")]
     assert failed_before(again, other) is other[0]
+    # (nor is a file that exists already and is not of the prefix)
+    another = [dict(history[1], result="FAILED: Sorry: File exists "
+                    "already: other.mtz")]
+    assert failed_before(again, another) is another[0]
+    # the same rule for phenix.real_space_refine, in its own words
+    rsr = "phenix.real_space_refine m.pdb map.ccp4 output.prefix=rsr_%03d"
+    in_use = [{"cycle_number": 2, "program": "phenix.real_space_refine",
+               "command": rsr % 1, "result": "FAILED: Sorry: "
+               "rsr_001_real_space_refined.pdb already exists"}]
+    assert failed_before(rsr % 2, in_use) is None
+    assert failed_before(rsr % 1, in_use) is in_use[0]
+    assert failed_before(rsr % 2, [dict(
+        in_use[0], result="FAILED: Sorry: bad parameter")]) is not None
     # records the session does not count are not counted here either
     for program in ("CRASH", ""):
         assert failed_before(again, [dict(history[1], program=program)]) \
@@ -1950,6 +1963,7 @@ def test_the_fallback_does_not_repeat_a_failed_refinement():
         again = offered([first])
         # (the builder gives the refinement a new prefix, so the
         # fallback's comparison of whole commands does not see it)
+        assert again.startswith("phenix."), again
         assert again != first, again
         assert without_output_prefix(again) \
             != without_output_prefix(first), again

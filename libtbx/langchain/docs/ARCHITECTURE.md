@@ -7723,9 +7723,8 @@ refinement then replaced the flags of a data file that has them.
   when the user also gave advice that does not speak of the flags ("no"
   is sent); with no advice of the user's, no answer is sent and the
   directives decide.  A text that speaks of the flags gets the
-  directive's reading, which can be the unasked setting.  The builder
-  still follows a yes (True) if a client sends one; the present client
-  does not.
+  directive's reading, which can be the unasked setting.  A True is
+  read like no answer: a directive decides.
 - **Order of update.** The server first: a client that sends the fact to
   an older server changes nothing.
 

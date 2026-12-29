@@ -1336,10 +1336,7 @@ class CommandBuilder:
     def _data_file(_files):
       # the file the program reads its observations from: data_mtz, else
       # hkl_file, else data; the first of a list
-      _f = (_files.get("data_mtz") or _files.get("hkl_file")
-            or _files.get("data"))
-      if isinstance(_f, (list, tuple)):
-        _f = _f[0] if _f else None
+      _f = _file_of_the_data_slot(_files)
       return os.path.abspath(str(_f)) if _f else None
     # 1.4 Data a program wrote with the model stay with the model.
     # Observation labels in the strategy were made for the file first
