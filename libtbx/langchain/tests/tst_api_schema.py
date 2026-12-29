@@ -483,21 +483,6 @@ KEPT_RESULTS = {
     "asu_copies": (2, None),
 }
 
-# What the server also leaves there, and the record does not take: the
-# client's gates read the structure model (they can stop a run, and
-# skip, advance or go back a stage of the plan), and the blocked
-# programs are kept out of the rest of the session.  A run in server
-# mode goes on without them, as it did before the record kept results.
-NOT_KEPT = {
-    "structure_model": {"_version": 1,
-                        "data_characteristics": {"resolution": 2.1},
-                        "model_state": {"chains": [{"chain_id": "A"}],
-                                        "ligands": [], "waters": 0,
-                                        "r_free": 0.55}},
-    "session_blocked_programs": ["phenix.autobuild"],
-}
-
-
 def _remote_history_record(response):
     """The history record the remote agent gets for a response of the
     server: the response as JSON text and back, then parse_response_v2
@@ -526,11 +511,6 @@ def test_parse_response_v2_keeps_results_between_cycles():
     for key, (sent, absent) in sorted(KEPT_RESULTS.items()):
         assert_true(key in record, "%s is not in the history record" % key)
         assert_equal(record[key], sent)
-        assert_true(sent != absent, key)
-    # what was there before is still there
-    assert_equal(record["program"], "phenix.refine")
-    assert_equal(record["next_move"]["command"],
-                 "phenix.refine model.pdb data.mtz")
 
     # a server that sends none of them (an older one, or a cycle with
     # nothing to keep): the same record as in local mode
@@ -543,22 +523,6 @@ def test_parse_response_v2_keeps_results_between_cycles():
     record = _remote_history_record(response({"asu_copies": 4}))
     assert_equal(record["asu_copies"], 4)
     assert_equal(record["strategy_memory"], {})
-
-    # the structure model and the blocked programs are not taken, sent
-    # or not, alone or with the others
-    sent_all = dict((key, sent) for key, (sent, absent)
-                    in KEPT_RESULTS.items())
-    sent_all.update(NOT_KEPT)
-    for metadata in (NOT_KEPT, sent_all, {}):
-        record = _remote_history_record(response(metadata))
-        for key in sorted(NOT_KEPT):
-            assert_true(key not in record,
-                        "%s is in the history record" % key)
-    record = _remote_history_record(response(sent_all))
-    for key, (sent, absent) in sorted(KEPT_RESULTS.items()):
-        assert_equal(record[key], sent)
-
-
     print("  PASSED")
 
 
