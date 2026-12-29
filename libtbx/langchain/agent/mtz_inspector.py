@@ -204,19 +204,17 @@ def ambiguous_data_message(mtz_path, parameter):
     labels, arrays of zeros left out), so there is a text exactly
     where phenix.xtriage, run without labels, would stop with it.
     """
-    if not mtz_path or not parameter:
-        return None
     try:
         from iotbx import reflection_file_utils
         from libtbx.utils import Sorry
         from io import StringIO
     except ImportError:
         return None
+    if not mtz_path:
+        return None
     scope, _, name = str(parameter).rpartition(".")
     written = StringIO()
     try:
-        if not os.path.isfile(str(mtz_path)):
-            return None
         server = reflection_file_utils.reflection_file_server(
             crystal_symmetry=None, force_symmetry=True,
             reflection_files=[], err=written)
@@ -224,8 +222,10 @@ def ambiguous_data_message(mtz_path, parameter):
             file_name=str(mtz_path), labels=None, ignore_all_zeros=True,
             parameter_scope=scope, parameter_name=name)
     except Sorry as e:
+        # (iotbx has other stops, a file with no data among them: only
+        # the one with a list of choices is the tie)
         text = written.getvalue()
-        if "Possible choices:" in text and str(e) in text:
+        if "Possible choices:" in text:
             return text + "\nSorry: %s\n" % e
         return None
     except Exception:

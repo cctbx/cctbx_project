@@ -7308,20 +7308,29 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 
 **The choice before the first run.** For a data file with several equally
 suitable arrays the first program, `phenix.xtriage`, used to stop, and
-steps 1 to 5 then chose the array.  The client now makes that choice
-before the first cycle of a new session (`ai_agent.py`,
-`_choose_data_arrays_before_first_run`, under `auto_recovery`):
-`error_analyzer.choose_data_arrays_before_run` asks, for each MTZ file
-the user gave that has no stored recovery, what `phenix.xtriage` would
-write (`mtz_inspector.ambiguous_data_message`: iotbx's own selection, as
-`phenix.xtriage` calls it, so there is a text exactly where that
-program would stop), gives the text to `ErrorAnalyzer.analyze`
-(`choose_before_run`) and stores the recovery (step 4) without a forced
-retry.  The stored labels are therefore the ones of the recovery after
-a stop, and they reach the server with every request as before.  A file
-iotbx reads without help stores nothing; if the choice cannot be made
-(no cctbx, an older agent or client, any error) the run goes on as
-before and steps 1 to 5 still apply.
+steps 1 to 5 then chose the array.  For the plain case the client now
+makes that choice before the first cycle of a new session (`ai_agent.py`,
+`_choose_data_arrays_before_first_run`, under `auto_recovery`).
+`error_analyzer.choose_data_arrays_before_run` asks what `phenix.xtriage`
+would write for the file (`mtz_inspector.ambiguous_data_message`: iotbx's
+own selection, as `phenix.xtriage` calls it, so there is a text exactly
+where that program, run without labels, would stop), gives the text to
+`ErrorAnalyzer.analyze` (`choose_before_run`) and stores the recovery
+(step 4) under the file's full path, without a forced retry and without
+counting a recovery attempt.  The stored labels are the ones of the
+recovery after an `phenix.xtriage` stop, and they reach the server with
+every request as before.
+
+A stored recovery replaces a data label given for a program and makes the
+builder prefer its file.  The early choice is therefore made only where
+neither can matter: the user's files hold exactly one MTZ file, and the
+directives set no data label (a program setting whose name has `label` or
+`labin`).  In every other session (two data files, labels given, a resumed
+session, no cctbx, an older agent or client, any error) nothing is stored
+before the run and steps 1 to 5 apply as before.  One difference remains:
+a data label that only the language model puts in its plan for the first
+`phenix.xtriage` run is replaced by the stored one, as it is after any
+recovery.
 
 **Choices read from the command's log.** For `ambiguous_data_labels` and
 `ambiguous_experimental_phases` the choices are read from the error text.

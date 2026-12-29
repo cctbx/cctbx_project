@@ -12,8 +12,6 @@ the answer to the recovery's own code.
 Run with: python tests/tst_data_array_choice_before_run.py
 """
 
-from __future__ import absolute_import, division, print_function
-
 import os
 import shutil
 import sys
@@ -70,7 +68,7 @@ def _have_cctbx():
   return True
 
 
-def _array(anomalous, d_min, amplitudes=False, sigmas=True):
+def _array(anomalous, d_min, amplitudes=False, sigmas=True, value=100.0):
   from cctbx import crystal, miller
   from cctbx.array_family import flex
   symmetry = crystal.symmetry(unit_cell=(60, 70, 80, 90, 90, 90),
@@ -78,7 +76,7 @@ def _array(anomalous, d_min, amplitudes=False, sigmas=True):
   indices = miller.build_set(symmetry, anomalous_flag=anomalous,
                              d_min=d_min)
   n = indices.size()
-  array = miller.array(indices, flex.double(n, 100.0),
+  array = miller.array(indices, flex.double(n, value),
                        flex.double(n, 2.0) if sigmas else None)
   if amplitudes:
     return array.set_observation_type_xray_amplitude()
@@ -113,6 +111,9 @@ class _Files(object):
       (_array(False, 3.0, amplitudes=True, sigmas=False), "FC"),
       (_array(False, 3.0, amplitudes=True), "FP")])
     self.one = _write(name("one.mtz"), [(_array(False, 3.0), "IMEAN")])
+    # a second array of intensities that are all zero: no tie for iotbx
+    self.zeros = _write(name("zeros.mtz"), [
+      (_array(False, 3.0), "IMEAN"), (_array(False, 3.0, value=0.0), "IZERO")])
     self.no_mtz = name("text.mtz")
     with open(self.no_mtz, "w", encoding="utf-8") as f:
       f.write("not a reflection file\n")
@@ -125,12 +126,11 @@ class _Files(object):
 class _Session(object):
   """The parts of the client's session the choice uses."""
 
-  def __init__(self):
-    self.data = {}
-    self.saved = 0
+  def __init__(self, **data):
+    self.data = dict(data)
 
   def save(self):
-    self.saved += 1
+    pass
 
   def get_recovery_strategy(self, file_path):
     return self.data.get("recovery_strategies", {}).get(file_path)
@@ -146,7 +146,9 @@ class _Session(object):
 
 def _xtriage_stop(path):
   """What phenix.xtriage itself writes when it stops on path; None if
-  it reads the file, or if mmtbx is not there."""
+  it reads the file, or if mmtbx is not there.  The file is named by
+  its parameter: given alone, a file the test wrote was read as a
+  parameter file on one platform."""
   try:
     from mmtbx.scaling import xtriage
     from libtbx.utils import Sorry
@@ -162,7 +164,8 @@ def _xtriage_stop(path):
   os.chdir(work)
   sys.stderr = out
   try:
-    xtriage.run(args=[path], out=out)
+    xtriage.run(args=["scaling.input.xray_data.file_name=%s" % path],
+                out=out)
   except Sorry as e:
     return out.getvalue() + "\nSorry: %s\n" % e
   finally:
@@ -191,7 +194,7 @@ def test_a_message_only_where_iotbx_finds_a_tie():
         assert_true("%s:%s" % (path, labels) in message, message)
       assert_true("Please use %s\nto specify" % PARAMETER in message,
                   message)
-    for path in (files.calculated, files.one, files.no_mtz,
+    for path in (files.calculated, files.one, files.zeros, files.no_mtz,
                  files.missing, None, ""):
       assert_equal(mtz_inspector.ambiguous_data_message(path, PARAMETER),
                    None)
@@ -228,7 +231,7 @@ def test_the_message_names_the_choices_xtriage_names():
       assert_true(stop and TIE in stop and "Possible choices:" in stop)
       message = mtz_inspector.ambiguous_data_message(path, PARAMETER)
       assert_equal(choices(message), choices(stop))
-    for path in (files.calculated, files.one):
+    for path in (files.calculated, files.one, files.zeros):
       assert_equal(_xtriage_stop(path), None)
   finally:
     files.remove()
@@ -251,7 +254,7 @@ def test_the_choice_is_the_one_of_the_recovery():
     context = {"project_advice": "Solve the structure by molecular "
                "replacement.", "history": [], "experiment_type": "xray"}
     for path, for_xtriage in ((files.tie, "I(+)"), (files.lower, "IMEAN")):
-      early = analyzer.choose_before_run(path, XTRIAGE, context)
+      early = analyzer.choose_before_run(path, context)
       assert_true(early is not None, path)
       assert_equal(early.error_type, "ambiguous_data_labels")
       assert_equal(early.affected_file, path)
@@ -269,28 +272,27 @@ def test_the_choice_is_the_one_of_the_recovery():
                      "strip_flags"):
           assert_equal(getattr(early, name), getattr(late, name))
     for path in (files.calculated, files.one, files.no_mtz, files.missing):
-      assert_equal(analyzer.choose_before_run(path, XTRIAGE, context), None)
+      assert_equal(analyzer.choose_before_run(path, context), None)
   finally:
     files.remove()
   print("  PASSED")
 
 
-def test_the_choice_is_stored_once_for_each_file_with_a_tie():
-  """choose_data_arrays_before_run stores the recovery for each data
-  file with a tie, as the client stores it after a stop, and returns
-  what it stored.  A file that has a stored recovery is left as it is;
-  a file without a tie, one that is no MTZ file and a name that is no
-  reflection file store nothing."""
-  print("Test: the_choice_is_stored_once_for_each_file_with_a_tie")
+def test_the_choice_is_stored_for_the_one_data_file():
+  """choose_data_arrays_before_run stores the recovery for the data
+  file of a session that has one, as the client stores it after a
+  stop, under the file's full path, and returns it.  It is not counted
+  as a recovery attempt and no retry is forced."""
+  print("Test: the_choice_is_stored_for_the_one_data_file")
   if not _have_cctbx():
     print("  SKIPPED (cctbx unavailable)")
     return
   files = _Files()
+  here = os.getcwd()
   try:
     session = _Session()
-    given = [files.calculated, files.tie, files.one, files.no_mtz,
-             files.missing, os.path.join(files.folder, "model.pdb"),
-             None, files.tie]
+    given = [os.path.join(files.folder, "model.pdb"), None, files.tie,
+             os.path.join(files.folder, "seq.fa")]
     stored = error_analyzer.choose_data_arrays_before_run(
       session, given, context={"project_advice": "", "history": []})
     assert_equal([recovery.affected_file for recovery in stored],
@@ -302,22 +304,112 @@ def test_the_choice_is_stored_once_for_each_file_with_a_tie():
     assert_equal(kept["selected_label_pair"], MERGED)
     assert_equal(kept["program_scope"], [])
     assert_true("force_retry_program" not in session.data)
-    # a second call, and a file with a stored recovery: nothing new
+    assert_true("recovery_attempts" not in session.data, session.data)
+    # a second call: the stored recovery is left as it is
     kept["reason"] = "kept"
-    again = error_analyzer.choose_data_arrays_before_run(
-      session, [files.tie, files.lower])
-    assert_equal([recovery.affected_file for recovery in again],
-                 [files.lower])
+    assert_equal(error_analyzer.choose_data_arrays_before_run(
+      session, [files.tie]), [])
     assert_equal(session.data["recovery_strategies"][files.tie]["reason"],
                  "kept")
+    # a relative path, and the file named twice: one file, full path
+    os.chdir(files.folder)
+    session = _Session()
+    stored = error_analyzer.choose_data_arrays_before_run(
+      session, ["lower.mtz", os.path.join(".", "lower.mtz")])
+    full = os.path.abspath("lower.mtz")
+    assert_equal([recovery.affected_file for recovery in stored], [full])
+    assert_equal(list(session.data["recovery_strategies"]), [full])
     assert_equal(
-      session.data["recovery_strategies"][files.lower]["flags"][PARAMETER],
+      session.data["recovery_strategies"][full]["flags"][PARAMETER],
       "IMEAN")
-    # no files, and no session
-    assert_equal(error_analyzer.choose_data_arrays_before_run(
-      session, None), [])
-    assert_equal(error_analyzer.choose_data_arrays_before_run(
-      None, [files.tie]), [])
+  finally:
+    os.chdir(here)
+    files.remove()
+  print("  PASSED")
+
+
+def test_no_choice_where_the_session_is_not_the_plain_case():
+  """Nothing is stored for a session with two data files (a stored
+  choice would make the agent prefer one of them), with a data label
+  among the directives (the stored choice would replace it), without a
+  tie, without files or without a session."""
+  print("Test: no_choice_where_the_session_is_not_the_plain_case")
+  if not _have_cctbx():
+    print("  SKIPPED (cctbx unavailable)")
+    return
+  files = _Files()
+  try:
+    choose = error_analyzer.choose_data_arrays_before_run
+    for given in ([files.tie, files.one], [files.tie, files.lower],
+                  [files.tie, files.no_mtz], [files.one],
+                  [files.calculated], [files.no_mtz], [files.missing],
+                  [], None):
+      session = _Session()
+      assert_equal(choose(session, given), [])
+      assert_true("recovery_strategies" not in session.data, given)
+    for settings in ({"default": {"obs_labels": "IMEAN"}},
+                     {"phenix.xtriage": {
+                       "scaling.input.xray_data.obs_labels": "IMEAN"}},
+                     {"phenix.refine": {"xray_data.labels": "IMEAN"}},
+                     {"phenix.phaser": {"phaser.hklin.labin": "IMEAN"}}):
+      session = _Session(directives={"program_settings": settings})
+      assert_equal(choose(session, [files.tie]), [])
+      assert_true("recovery_strategies" not in session.data, settings)
+    # a directive that sets no data label does not prevent the choice
+    session = _Session(directives={
+      "program_settings": {"phenix.refine": {"resolution": 2.5}},
+      "stop_conditions": {"after_program": "phenix.refine"}})
+    assert_equal(len(choose(session, [files.tie])), 1)
+    assert_equal(choose(None, [files.tie]), [])
+  finally:
+    files.remove()
+  print("  PASSED")
+
+
+def test_the_users_request_reaches_the_choice():
+  """The label stored for the other programs is the anomalous one when
+  the user asks for experimental phasing, in the context or in the
+  session's own record of the request, as after a stop."""
+  print("Test: the_users_request_reaches_the_choice")
+  if not _have_cctbx():
+    print("  SKIPPED (cctbx unavailable)")
+    return
+  files = _Files()
+  try:
+    choose = error_analyzer.choose_data_arrays_before_run
+    sad = "Solve the structure by SAD phasing with the selenium sites."
+    mr = "Solve the structure by molecular replacement."
+    for session, context, label in (
+        (_Session(), {"project_advice": sad}, "I(+)"),
+        (_Session(raw_advice=sad), {"project_advice": mr}, "I(+)"),
+        (_Session(raw_advice=mr), {"project_advice": mr}, "IMEAN"),
+        (_Session(), None, "IMEAN")):
+      stored = choose(session, [files.tie], context=context)
+      assert_equal([recovery.selected_label for recovery in stored],
+                   [label])
+      assert_equal(
+        session.data["recovery_strategies"][files.tie]["selected_label"],
+        label)
+  finally:
+    files.remove()
+  print("  PASSED")
+
+
+def test_the_notice_names_the_label_of_every_program():
+  """The lines the client prints give the labels of the programs that
+  get their own and the label the other programs get."""
+  print("Test: the_notice_names_the_label_of_every_program")
+  if not _have_cctbx():
+    print("  SKIPPED (cctbx unavailable)")
+    return
+  files = _Files()
+  try:
+    stored = error_analyzer.choose_data_arrays_before_run(
+      _Session(), [files.tie])
+    text = "\n".join(error_analyzer.early_choice_notice(stored[0]))
+    assert_true("tie.mtz" in text, text)
+    assert_true('%s="I(+)"' % PARAMETER in text, text)
+    assert_true('Other programs: "%s"' % MERGED in text, text)
   finally:
     files.remove()
   print("  PASSED")

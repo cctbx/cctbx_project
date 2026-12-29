@@ -116,6 +116,10 @@ class ErrorRecovery:
 # that say experimental phasing is wanted, and so anomalous data.
 PHASING_PREFERENCES = ("use_experimental_phasing", "use_mr_sad")
 
+# The first program that reads the data of an X-ray session: the choice
+# of a data array before the first run is made for it.
+FIRST_DATA_PROGRAM = "phenix.xtriage"
+
 
 class ErrorAnalyzer:
     """
@@ -601,31 +605,27 @@ class ErrorAnalyzer:
                 message.append(found.group(0))
         return '\n'.join(message)
 
-    def choose_before_run(self, data_file: str, program: str,
-                          context: Optional[Dict[str, Any]] = None,
-                          session=None) -> Optional[ErrorRecovery]:
+    def choose_before_run(self, data_file: str,
+                          context: Optional[Dict[str, Any]] = None
+                          ) -> Optional[ErrorRecovery]:
         """
         The recovery for a data file with several equally suitable
-        arrays, made before a program has stopped on it.
+        arrays, made before phenix.xtriage has stopped on it.
 
         Parameters
         ----------
         data_file : str
             The reflection file.
-        program : str
-            The program that is to read it (e.g. "phenix.xtriage").
         context : dict, optional
-            As for analyze.
-        session : object, optional
             As for analyze.
 
         Returns
         -------
         ErrorRecovery or None
-            What analyze returns for the text the program would stop
-            with (mtz_inspector.ambiguous_data_message); None if the
-            program would read the file without labels, or if that
-            cannot be found out here.
+            What analyze returns for the text phenix.xtriage would
+            stop with (mtz_inspector.ambiguous_data_message); None if
+            it would read the file without labels, or if that cannot
+            be found out here.  No recovery attempt is counted.
         """
         try:
             from libtbx.langchain.agent.mtz_inspector import \
@@ -635,15 +635,13 @@ class ErrorAnalyzer:
                 from agent.mtz_inspector import ambiguous_data_message
             except ImportError:
                 return None
-        parameters = self._config.get("data_label_parameters") or {}
-        parameter = (parameters.get(program)
-                     or parameters.get("default") or {}).get("parameter")
+        parameter = self._config["data_label_parameters"][
+            FIRST_DATA_PROGRAM]["parameter"]
         message = ambiguous_data_message(data_file, parameter)
         if not message:
             return None
-        return self.analyze(log_text=message, program=program,
-                            context=context or {}, session=session,
-                            full_log=message)
+        return self.analyze(log_text=message, program=FIRST_DATA_PROGRAM,
+                            context=context or {}, session=None)
 
     def _extract_ambiguous_labels_info(self, log_text: str,
                                        error_def: dict,
@@ -1470,18 +1468,34 @@ def analyze_error(log_text: str, program: str,
     return get_analyzer().analyze(log_text, program, context, session)
 
 
+def _directives_set_a_data_label(session) -> bool:
+    """Whether the directives of the session set a data label for any
+    program: a program setting whose name has "label" or "labin"."""
+    directives = session.data.get("directives") or {}
+    for settings in (directives.get("program_settings") or {}).values():
+        for name in (settings or {}):
+            if "label" in str(name).lower() or "labin" in str(name).lower():
+                return True
+    return False
+
+
 def choose_data_arrays_before_run(session, files,
-                                  program: str = "phenix.xtriage",
                                   context: Optional[Dict[str, Any]] = None
                                   ) -> List[ErrorRecovery]:
     """
-    Choose and store the data array of each file that has several
-    equally suitable ones, before the first program reads it.
+    Choose and store the data array of the session's data file, if it
+    has several equally suitable ones, before the first program reads
+    it.
 
-    The session is left as it is after the program has stopped on the
-    file and the client has stored the recovery, without the stop:
+    The session is left as it is after phenix.xtriage has stopped on
+    the file and the client has stored the recovery, without the stop:
     the stored labels are the ones of that recovery
-    (ErrorAnalyzer.choose_before_run).
+    (ErrorAnalyzer.choose_before_run).  A stored recovery replaces a
+    label given for a program and makes the agent prefer its file, so
+    the choice is made only where neither can matter: the files hold
+    exactly one MTZ file, and the directives set no data label.  It is
+    stored under the file's full path and is not counted as a recovery
+    attempt.
 
     Parameters
     ----------
@@ -1489,37 +1503,49 @@ def choose_data_arrays_before_run(session, files,
         The client's session (get_recovery_strategy,
         set_recovery_strategy, data).
     files : list of str
-        The files the user gave.  Only MTZ files are read; a file
-        with a stored recovery is left as it is.
-    program : str, optional
-        The first program that reads the data.
+        The files the user gave.
     context : dict, optional
         As for ErrorAnalyzer.analyze.
 
     Returns
     -------
     list of ErrorRecovery
-        The recoveries stored, one for each file with a choice.
+        The recovery stored, if any.
     """
-    stored = []
     if session is None:
-        return stored
+        return []
+    data_files = sorted(set(
+        os.path.abspath(str(path)) for path in files or []
+        if path and str(path).lower().endswith(".mtz")))
+    if len(data_files) != 1 or _directives_set_a_data_label(session):
+        return []
+    data_file = data_files[0]
+    if session.get_recovery_strategy(data_file):
+        return []
     analyzer = get_analyzer()
-    for path in files or []:
-        if not path or not str(path).lower().endswith(".mtz"):
-            continue
-        if session.get_recovery_strategy(path):
-            continue
-        recovery = analyzer.choose_before_run(path, program, context,
-                                              session)
-        if recovery is None or not recovery.flags:
-            continue
-        session.set_recovery_strategy(
-            recovery.affected_file, recovery.flags, recovery.retry_program,
-            recovery.reason, selected_label=recovery.selected_label,
-            selected_label_pair=recovery.selected_label_pair)
-        stored.append(recovery)
-    return stored
+    recovery = analyzer.choose_before_run(
+        data_file, analyzer._with_users_request(context, session))
+    if recovery is None:
+        return []
+    session.set_recovery_strategy(
+        recovery.affected_file, recovery.flags, recovery.retry_program,
+        recovery.reason, selected_label=recovery.selected_label,
+        selected_label_pair=recovery.selected_label_pair)
+    return [recovery]
+
+
+def early_choice_notice(recovery: ErrorRecovery) -> List[str]:
+    """The lines that tell the user of a choice made before the first
+    run (choose_data_arrays_before_run): the file, the labels of the
+    programs that get their own, and the label of the other programs."""
+    lines = ["[NOTICE] DATA FILE WITH SEVERAL ARRAYS",
+             "File: %s" % os.path.basename(recovery.affected_file),
+             "Data labels chosen before the first run:"]
+    for key, value in recovery.flags.items():
+        lines.append('  %s="%s"' % (key, value))
+    lines.append('  Other programs: "%s"' % (
+        recovery.selected_label_pair or recovery.selected_label))
+    return lines
 
 
 _detector_instance = None
