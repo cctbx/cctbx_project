@@ -203,9 +203,13 @@ xray:
             - refine_count: "> 0"
           hint: "Run density modification to improve map before ligand fitting"
 
+        # (not by itself for a model that came with its ligand: the
+        # ligand file is then often the restraints of that ligand; a
+        # fit that the user asks for is offered all the same)
         - program: phenix.ligandfit
           conditions:
             - has: ligand_file
+            - not_has: ligand_in_model
             - not_done: ligandfit
             - r_free: "< 0.35"
             - refine_count: "> 0"  # Requires refinement first (ligandfit needs map coefficients from refined MTZ)
@@ -599,6 +603,7 @@ cryoem:
         - program: phenix.ligandfit
           conditions:
             - has: ligand_file
+            - not_has: ligand_in_model
             - not_done: ligandfit
             - map_cc: "> 0.6"
             - rsr_count: "> 0"  # Requires RSR first (ligandfit needs refined model)
