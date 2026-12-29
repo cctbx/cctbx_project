@@ -505,6 +505,32 @@ def count_consecutive_failures(history, program):
   return count
 
 
+# After this many failures in a row a program is taken out of the
+# programs offered (PLAN's guard, graph_nodes.plan).
+CONSECUTIVE_FAILURES_EXCLUDE = 2
+
+
+def fails_in_a_row(history, program):
+  """Say whether a program has failed so often in a row that it is
+  taken out of the programs offered.
+
+  Parameters
+  ----------
+  history : list of dict
+      The history entries, oldest first.
+  program : str
+      The name of the program.
+
+  Returns
+  -------
+  bool
+      True from CONSECUTIVE_FAILURES_EXCLUDE failures in a row
+      (count_consecutive_failures).
+  """
+  return (count_consecutive_failures(history, program)
+          >= CONSECUTIVE_FAILURES_EXCLUDE)
+
+
 
 # Per-program session block thresholds (P4 fix).
 # refine/rsr are expected to run many times; use a higher threshold.

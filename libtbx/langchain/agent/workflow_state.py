@@ -2056,9 +2056,51 @@ def _detect_experiment_type(files, history_info=None):
 # HISTORY ANALYSIS
 # =============================================================================
 
-def _is_failed_result(result):
+# IGNORED is the client's own third status, beside SUCCESS and FAILED
+# ("IGNORED: <message>"): a command that failed on its input (an
+# unknown parameter, a missing file) or that the client did not start.
+# The client handles that cycle as a failed one, and no program
+# completed, so the result is a failure (_is_failed_result).  Such an
+# entry is no run at all for the history: it sets no flag and no
+# count, and it is no placement check either (_analyze_history).
+# The status is the first word of the result, alone on its line or
+# with a colon after it, as in the client's "SUCCESS: ..." and
+# "FAILED: ...".  A sentence that only begins with the word ("Ignored
+# 3 waters") and the word further on in the text are not it.  No
+# other word is read as a status here: the client writes no other.
+_IGNORED_RESULT = re.compile(
+    r"\s*IGNORED[ \t]*(?::|\r?\n|\Z)", re.IGNORECASE)
+
+
+def _is_ignored_result(result):
+    """True if the result is the client's for a command it ignored
+    ("IGNORED: ...").
+
+    Parameters
+    ----------
+    result : str
+        The result text of a history entry; anything else is False.
+
+    Returns
+    -------
+    bool
+    """
+    return isinstance(result, str) and bool(_IGNORED_RESULT.match(result))
+
+
+# The done flags of the programs that analyse a session's data: the
+# first step of a workflow.
+_ANALYSIS_DONE_FLAGS = ("xtriage_done", "mtriage_done")
+
+
+def _is_failed_result(result, ignored_fails=True):
     """
     Check if a result string indicates failure.
+
+    A result with the client's status IGNORED (_is_ignored_result)
+    is one, unless ignored_fails is False: the result is then read
+    by its text alone, as it was before that status was known
+    (_analyze_history, the older reading).  Otherwise:
 
     Uses specific Phenix terminal-error phrases to avoid false positives.
     Bare "ERROR" and ": ERROR" are intentionally excluded because Phenix logs
@@ -2078,6 +2120,10 @@ def _is_failed_result(result):
     """
     if not result:
         return False
+    if not isinstance(result, str):
+        result = str(result)
+    if ignored_fails and _is_ignored_result(result):
+        return True
 
     result_upper = result.upper()
 
@@ -2113,15 +2159,20 @@ def _load_done_tracking_configs():
       - flag: done flag name (e.g., 'dock_done')
       - strategy: 'set_flag' (default), 'run_once', or 'count'
       - count_field: counter name for strategy='count' (e.g., 'refine_count')
-      - markers: list of strings to match in combined text (OR logic,
-                 substring matching)
-      - exclude_markers: list of strings that reject a match (checked FIRST)
+      - markers: list of strings to match (OR logic, substring
+                 matching) in the program that the entry ran; an
+                 entry that does not say which matches none
+                 (_program_of_entry)
+      - exclude_markers: list of strings that reject a match (checked
+                 FIRST), looked for in the same place
       - program_markers, exclude_program_markers: as markers and
         exclude_markers, but looked for only in the name of the program
         that ran (_program_identity), not in the file names of the command
-      - alt_markers: optional list of alternate marker strings
+      - alt_markers: optional list of alternate marker strings, looked
+                     for where markers are
       - alt_requires: optional list of strings that must ALL be present
-                      alongside alt_markers (AND logic)
+                      in the combined text alongside alt_markers (AND
+                      logic)
       - success_flag: optional additional flag set on success
 
     Validates count_field against ALLOWED_COUNT_FIELDS at load time to
@@ -2211,7 +2262,104 @@ def _program_identity(program, command):
     return ("%s %s" % (program or "", first)).strip().lower()
 
 
-def _set_done_flags(info, combined, result, identity=None):
+def _names_program(program, no_name=("unknown", "none", "null", "n/a")):
+    """
+    True if the program name of a history entry says which program ran.
+
+    Parameters
+    ----------
+    program : str
+        The entry's program name, lower case (may be empty).
+    no_name : tuple of str
+        What an entry can have in place of a program name where the
+        program is not known (the agent's client writes "unknown").
+
+    Returns
+    -------
+    bool
+        False for no name, blanks, or one of no_name.
+    """
+    name = (program or "").strip()
+    return bool(name) and name not in no_name
+
+
+def _known_program_names():
+    """
+    The names of the programs of programs.yaml, lower case.
+
+    Returns
+    -------
+    frozenset of str
+        Empty if programs.yaml cannot be read.
+    """
+    try:
+        try:
+            from libtbx.langchain.knowledge.yaml_loader import load_programs
+        except ImportError:
+            from knowledge.yaml_loader import load_programs
+        return frozenset(name.lower() for name in load_programs())
+    except Exception as e:
+        logger.warning("could not load the program names from "
+                       "programs.yaml: %s", e)
+        return frozenset()
+
+
+# What the dispatcher of a program is called on Windows after the
+# program's name (libtbx.env_config writes phenix.refine.bat): the
+# first word of a command is read without it.
+_DISPATCHER_SUFFIXES = (".bat", ".exe")
+
+# Words that start another program and can stand before the program
+# of a command ("nice phenix.xtriage data.mtz"), without options.
+_LAUNCHER_WORDS = ("nice", "nohup", "time")
+
+
+def _program_of_entry(program, command):
+    """
+    The program that a history entry ran, and whether the entry says so.
+
+    An entry says which program ran by its program name.  One without
+    a usable name (_names_program) says it by the first word of its
+    command, if that word is a program of programs.yaml
+    ("phenix.xtriage /d/data.mtz").  The first word is read as for
+    the model-changing steps (_program_and_arguments: with or without
+    a folder and the "phenix." prefix), and without what a dispatcher
+    is called after the name on Windows (_DISPATCHER_SUFFIXES:
+    "phenix.refine.bat").  Words of a launcher before it are passed
+    over (_LAUNCHER_WORDS).  The rest of the command is not read: it
+    can hold a file or a folder named after a program.
+
+    Parameters
+    ----------
+    program : str
+        The entry's program name, lower case (may be empty or None).
+    command : str
+        The entry's command line.
+
+    Returns
+    -------
+    tuple
+        (the program name, lower case; True if the entry says which
+        program ran).  Where it does not, the name is the entry's
+        own, as given.
+    """
+    if _names_program(program):
+        return program, True
+    text = (command or "").lower()
+    launchers = re.match(
+        r"\s*(?:(?:%s)\s+)*" % "|".join(_LAUNCHER_WORDS), text)
+    first = _program_and_arguments("", text[launchers.end():])[0] or ""
+    for suffix in _DISPATCHER_SUFFIXES:
+        if first.endswith(suffix):
+            first = first[:-len(suffix)]
+            break
+    if first and first in _known_program_names():
+        return first, True
+    return program, False
+
+
+def _set_done_flags(info, combined, result, identity=None, program=None,
+                    unnamed=False, ignored_fails=True):
     """Set done flags from YAML history_detection for all strategies.
 
     Handles: set_flag, run_once, and count strategies.
@@ -2225,10 +2373,27 @@ def _set_done_flags(info, combined, result, identity=None):
         identity: The program that ran (_program_identity), for
             program_markers and exclude_program_markers; None reads
             them in combined, as markers and exclude_markers
+        program: The entry's program name, lower case, if it has one.
+            The markers are then looked for in it and not in the
+            command, so that a file or folder named after a program,
+            in the command of another program, is not a run of it.
+            None or empty reads them in combined.
+        unnamed: The entry does not say which program ran
+            (_program_of_entry: no usable program name, and the first
+            word of its command is no program of programs.yaml).  Its
+            command is then not searched for markers: what it ran is
+            not known.  Only program_markers and
+            exclude_program_markers are looked for, in identity (for
+            such an entry, the first word of its command).
+        ignored_fails: False reads a result with the status IGNORED
+            by its text alone (_is_failed_result).
     """
     if identity is None:
         identity = combined
-    if _is_failed_result(result):
+    named = program or combined
+    if unnamed:
+        named = ""
+    if _is_failed_result(result, ignored_fails):
         return  # All strategies require success
 
     configs = _load_done_tracking_configs()
@@ -2239,19 +2404,19 @@ def _set_done_flags(info, combined, result, identity=None):
             continue
 
         # Exclude markers take precedence — checked FIRST
-        if any(m in combined for m in config["exclude_markers"]):
+        if any(m in named for m in config["exclude_markers"]):
             continue
         if any(m in identity
                for m in config.get("exclude_program_markers") or []):
             continue
 
         # Check primary markers (OR logic, substring matching)
-        matched = any(m in combined for m in config["markers"]) or any(
+        matched = any(m in named for m in config["markers"]) or any(
             m in identity for m in config.get("program_markers") or [])
 
-        # Check alt_markers with alt_requires (AND logic)
+        # Check alt_markers with alt_requires (the arguments, AND logic)
         if not matched and config["alt_markers"] and config["alt_requires"]:
-            if (any(m in combined for m in config["alt_markers"]) and
+            if (any(m in named for m in config["alt_markers"]) and
                     all(r in combined for r in config["alt_requires"])):
                 matched = True
 
@@ -2267,16 +2432,385 @@ def _set_done_flags(info, combined, result, identity=None):
                 info[config["success_flag"]] = True
 
 
-def _analyze_history(history):
+# ----------------------------------------------------------------
+# The older reading of a session, where the present one leaves it
+# nothing to run
+# ----------------------------------------------------------------
+# A program that the user skips has not run, a run that the client
+# ignored did nothing, and a ligand that came with an input model
+# was not fitted in this session: that is how a session is read
+# (WorkflowEngine.build_context: done_by_skip, has_ligand_in_model;
+# _analyze_history).  Before, each counted as a run that worked, and
+# sessions went on from there: a skipped autosol was taken to have
+# left phases in the data, a skip of any program or a ligand in the
+# model put the analysis of the data behind the session, an ignored
+# autobuild was followed by the refinement.
+# Some of those sessions were right to go on (the phases were in the
+# data file; the next step needed nothing of the ignored one), and
+# the server cannot tell which.  So the older reading is kept as the
+# last resort: it is used where the present reading leaves the
+# session nothing of its own to run, or where its reading of a skip
+# leaves out a program that the user names, and the older reading
+# offers more (_or_read_as_before).
+
+
+def _own_failures(history):
+    """How often each program of a history failed: at its own last
+    runs, and in all.
+
+    This is the one count of failed runs for the reading of a
+    session (_given_up, _offered_by_plan).  The program of an entry
+    is what the entry says ran (_program_of_entry: by its name, or
+    by the first word of its command), and a run failed by the rule
+    that reads a failed run everywhere (_run_failed: by the result,
+    or by the status of an entry with no result); a run that the
+    client ignored is one that failed.
+
+    Parameters
+    ----------
+    history : list
+        The history entries, oldest first.
+
+    Returns
+    -------
+    tuple of dict
+        (the failed runs since the last run of the program that did
+        not fail, the failed runs in the whole history), each by the
+        program's name in lower case.
+    """
+    in_a_row, in_all = {}, {}
+    for entry in history or []:
+        if not isinstance(entry, dict):
+            continue
+        program, named = _program_of_entry(
+            (entry.get("program") or "").lower(),
+            (entry.get("command") or "").lower())
+        if not named:
+            continue
+        if _run_failed(entry.get("result", ""), entry.get("status")):
+            in_a_row[program] = in_a_row.get(program, 0) + 1
+            in_all[program] = in_all.get(program, 0) + 1
+        else:
+            in_a_row[program] = 0
+    return in_a_row, in_all
+
+
+def _given_up(history):
+    """The programs that have failed so often in a row that they are
+    given up.
+
+    Only the runs of the program itself count: what other programs
+    did between them does not.  So a program stays given up until a
+    run of it works, and the reading of a session does not change
+    back when another program has run.
+
+    Parameters
+    ----------
+    history : list
+        The history entries, oldest first.
+
+    Returns
+    -------
+    frozenset of str
+        The names (lower case) of the programs whose last
+        CONSECUTIVE_FAILURES_EXCLUDE runs (error_classifier: the
+        count at which PLAN takes a program off the list) all
+        failed (_own_failures).
+    """
+    try:
+        from libtbx.langchain.agent.error_classifier import (
+            CONSECUTIVE_FAILURES_EXCLUDE)
+    except ImportError:
+        from agent.error_classifier import CONSECUTIVE_FAILURES_EXCLUDE
+    return frozenset(
+        program for program, count in _own_failures(history)[0].items()
+        if count >= CONSECUTIVE_FAILURES_EXCLUDE)
+
+
+def _analyses_the_data(program):
+    """Say whether a program is an analysis of a session's data.
+
+    Parameters
+    ----------
+    program : str
+        The name of a program, lower case.
+
+    Returns
+    -------
+    bool
+        True if a run of it sets one of _ANALYSIS_DONE_FLAGS.
+    """
+    flags = {}
+    _set_done_flags(flags, program + " ", "",
+                    identity=_program_identity(program, ""),
+                    program=program)
+    return any(flags.get(flag) for flag in _ANALYSIS_DONE_FLAGS)
+
+
+def _programs_left(state, history):
+    """The programs that a state leaves a session to run.
+
+    Parameters
+    ----------
+    state : dict
+        A workflow state.
+    history : list
+        The history entries.
+
+    Returns
+    -------
+    list of str
+        The programs offered, without STOP and without a program
+        that is given up (_given_up).
+    """
+    given_up = _given_up(history)
+    return [program for program in (state.get("valid_programs") or [])
+            if program != "STOP" and program.lower() not in given_up]
+
+
+def _offered_by_plan(state, history):
+    """The programs of a state that PLAN offers now.
+
+    This is what a session in the older reading runs next, as it
+    always did: a program that failed before another program ran
+    is tried again.  It is not tried without end: a program that
+    failed as often as the session-wide block allows is left out,
+    whether or not PLAN classified its failures, so that a session
+    which goes back and forth between the two readings ends.
+
+    Parameters
+    ----------
+    state : dict
+        A workflow state.
+    history : list
+        The history entries.
+
+    Returns
+    -------
+    list of str
+        The programs offered, without STOP, without a program
+        whose failures at the end of the history make PLAN's guard
+        take it off the list (error_classifier.fails_in_a_row: that
+        is PLAN's own question, asked as PLAN asks it), and without
+        one whose failed runs in the whole history (_own_failures:
+        counted as a program is given up) have reached the number
+        of the session-wide block (session_block_threshold).
+    """
+    try:
+        from libtbx.langchain.agent.error_classifier import (
+            fails_in_a_row, session_block_threshold)
+    except ImportError:
+        from agent.error_classifier import (
+            fails_in_a_row, session_block_threshold)
+    failed_in_all = _own_failures(history)[1]
+    return [program for program in (state.get("valid_programs") or [])
+            if program != "STOP"
+            and not fails_in_a_row(history, program)
+            and (failed_in_all.get(program.lower(), 0)
+                 < session_block_threshold(program))]
+
+
+def _programs_named(directives):
+    """The programs that the user's directives name.
+
+    Parameters
+    ----------
+    directives : dict or None
+        The directives of the session.
+
+    Returns
+    -------
+    set of str
+        The program to stop after, the program to start with, the
+        preferred programs and the programs that have settings.
+    """
+    directives = directives if isinstance(directives, dict) else {}
+    stop = directives.get("stop_conditions") or {}
+    preferences = directives.get("workflow_preferences") or {}
+    named = set([stop.get("after_program"), stop.get("start_with_program")])
+    named.update(preferences.get("prefer_programs") or [])
+    named.update(directives.get("program_settings") or {})
+    return set(name for name in named
+               if isinstance(name, str) and name.startswith("phenix."))
+
+
+def _readings_can_differ(context, history):
+    """Say whether the older reading of a session can differ from the
+    present one.
+
+    Parameters
+    ----------
+    context : dict
+        The workflow context of the present reading.
+    history : list
+        The history entries.
+
+    Returns
+    -------
+    bool
+        True if a program was skipped (done_by_skip), if the only
+        ligand of the model came with an input file
+        (has_ligand_in_model without has_ligand_fit), or if the
+        client ignored a run.
+    """
+    if context.get("done_by_skip"):
+        return True
+    if context.get("has_ligand_in_model") and not context.get(
+            "has_ligand_fit"):
+        return True
+    return any(isinstance(entry, dict)
+               and _is_ignored_result(entry.get("result"))
+               for entry in (history or []))
+
+
+def _has_ended(state):
+    """Say whether a session has reached the end of its workflow, or
+    the stop that the user asked for.
+
+    Such a session is not one that the present reading left with
+    nothing to run: in the older reading a finished session could be
+    given a further step (a ligand that came with the model, to be
+    joined to it).
+
+    Parameters
+    ----------
+    state : dict
+        A workflow state.
+
+    Returns
+    -------
+    bool
+        True where nothing but STOP is offered and that is the end
+        and not a stuck session: at a step of
+        workflow_engine.END_STEPS, or where the stop that the user
+        asked for holds (the state's "stop_asked_for_holds").
+    """
+    try:
+        from libtbx.langchain.agent.workflow_engine import END_STEPS
+    except ImportError:
+        from agent.workflow_engine import END_STEPS
+    step = (state.get("step_info") or {}).get("step")
+    return state.get("valid_programs") == ["STOP"] and (
+        step in END_STEPS or bool(state.get("stop_asked_for_holds")))
+
+
+# The done flags that a skip sets and that are read as before where
+# the user names a program that is offered only then: the phases
+# that AutoSol would give are in the data of a user who skips it and
+# asks for AutoBuild.
+_SKIPS_READ_AS_BEFORE_FOR_A_NAMED_PROGRAM = ("autosol_done",)
+
+
+def _or_read_as_before(state, as_before, history, directives):
+    """Give the workflow state of a session, or its state in the
+    older reading where that is the one to use.
+
+    The older reading is the one in which a program that the user
+    skips counts as one that ran, a ligand that came with the model
+    as one that was fitted, and every run that the client ignored
+    as it was read before that status was known.  It is used where
+    it gives PLAN a program to offer that the present reading does
+    not (_offered_by_plan: what a session ran next before the
+    present reading), the workflow has not reached its end or the
+    stop that the user asked for (_has_ended), and
+
+    - the present reading leaves the session nothing of its own to
+      run (_programs_left, without a program that only a directive
+      put on the list: the state's "added_by_directive"); or else
+    - AutoSol is skipped and the user names a program
+      (_programs_named) that is offered only in the older reading
+      ("skip autosol", "stop after autobuild": the phases are in
+      the data).
+
+    A program that was ignored again and again needs no last
+    resort: its runs are read as before once it is given up
+    (_analyze_history), whatever else the session can run.
+
+    Parameters
+    ----------
+    state : dict
+        The workflow state in the present reading.
+    as_before : callable
+        Gives the workflow state in the older reading.  It is
+        called only where the readings can differ
+        (_readings_can_differ) and one of the two conditions can
+        hold.
+    history : list
+        The history entries.
+    directives : dict or None
+        The directives of the session.
+
+    Returns
+    -------
+    dict
+        state, or the older state with "read_as_before" set.
+    """
+    context = state.get("context") or {}
+    if _has_ended(state) or not _readings_can_differ(context, history):
+        return state
+    left = _programs_left(state, history)
+    own = [program for program in left
+           if program != state.get("added_by_directive")]
+    named = set()
+    if own:
+        if set(context.get("done_by_skip") or ()).intersection(
+                _SKIPS_READ_AS_BEFORE_FOR_A_NAMED_PROGRAM):
+            named = _programs_named(directives).difference(left)
+        if not named:
+            return state
+    older = as_before()
+    more = set(_offered_by_plan(older, history)).difference(
+        _offered_by_plan(state, history))
+    if own:
+        more = more.intersection(named)
+    if more:
+        older["read_as_before"] = True
+        return older
+    return state
+
+
+def _analyze_history(history, ignored_as_before=False):
     """
     Extract information about what has been done from history.
 
     Returns dict with program completion flags and counts.
 
+    A run that the client ignored (its status IGNORED) is a run that
+    failed, and the program is offered again.  Once the program is
+    given up (_given_up: its last runs all failed) its ignored runs
+    are read as before that status was known: by their text alone,
+    as a rule as runs that worked, so that the session goes on as it
+    did then and does not stop with nothing to run.  This depends on
+    the runs of the program alone, so it does not change back while
+    the session goes on.  (Not for an analysis of the data, whose
+    step is passed at once where the client ignored it.)
+
+    ignored_as_before: True reads every run that the client ignored
+    as before (detect_workflow_state asks for it where it makes the
+    older reading of a session: _or_read_as_before says when).
+
     Note: Simple done flags for programs with run_once: true are auto-generated
     from programs.yaml via program_registration. Complex flags (counts, success
     conditions) are still handled manually below.
     """
+    # The programs whose ignored runs are read as before (see above).
+    # An analysis of the data is not among them: where the client
+    # ignored it, its step is passed at once (below), and that is
+    # no evidence that it ran.
+    given_up = frozenset(program for program in _given_up(history)
+                         if not _analyses_the_data(program))
+
+    def _ignored_fails(program):
+        # whether an ignored run of the program is a failed run
+        return not (ignored_as_before or program in given_up)
+
+    # (the engine is imported where it is used, as elsewhere in this
+    # module)
+    try:
+        from libtbx.langchain.agent.workflow_engine import twin_assessment
+    except ImportError:
+        from agent.workflow_engine import twin_assessment
+
     # =========================================================================
     # Initialize flags from YAML done_tracking configs
     # =========================================================================
@@ -2313,6 +2847,12 @@ def _analyze_history(history):
         # Placement probe results (Tier 3)
         "placement_probed": False,
         "placement_probe_result": None,
+
+        # The done flags (_ANALYSIS_DONE_FLAGS) of an analysis of the
+        # data that the client ignored (IGNORED); the workflow passes
+        # its step as for a skipped program
+        # (WorkflowEngine.build_context)
+        "analysis_not_completed": set(),
     }
 
     # Initialize done flags and count fields from YAML (single source of truth)
@@ -2334,13 +2874,24 @@ def _analyze_history(history):
     for entry in history:
         prog = ""
         cmd = ""
+        # An entry is read as a run of the program it names.  One that
+        # names none (no program name, blanks, or a word for "not
+        # known"; a line of text) is a run of the first word of its
+        # command, if that is a program of programs.yaml
+        # (_program_of_entry).  Otherwise it is not read for what ran.
+        # The rest of a command is never read for that: it can hold a
+        # file or a folder named after a program.
+        named = False
 
         if isinstance(entry, str):
-            prog = entry.lower()
             cmd = entry.lower()
+            prog, named = _program_of_entry("", cmd)
+            if not named:
+                prog = cmd
         elif isinstance(entry, dict):
-            prog = (entry.get("program") or "").lower()
             cmd = (entry.get("command") or "").lower()
+            prog, named = _program_of_entry(
+                (entry.get("program") or "").lower(), cmd)
             # Extract metrics
             # NOTE: history from session has 'analysis' key, but after transport has 'metrics'
             analysis = entry.get("analysis", entry.get("metrics", {}))
@@ -2398,19 +2949,28 @@ def _analyze_history(history):
                             pass  # Trust explicit flag (v115.03)
                         else:
                             info["has_anomalous"] = False
-                # Twinning threshold (0.20) from workflows.yaml shared section
-                if analysis.get("twin_law") and analysis.get("twin_fraction"):
-                    twin_frac = analysis["twin_fraction"]
-                    if twin_frac > 0.20 and not analysis.get("no_twinning_suspected"):
-                        info["has_twinning"] = True
-                        info["twin_law"] = analysis["twin_law"]
-                        info["twin_fraction"] = twin_frac
+                # Twinning: the latest successful run that assesses it
+                # decides, so a later "no twinning" replaces an earlier
+                # law (twin_assessment in workflow_engine.py).
+                # A run is failed by its result or, with no result
+                # text, by its status (_run_failed).
+                twinning = None
+                if not _run_failed(entry.get("result", ""),
+                                   entry.get("status")):
+                    twinning = twin_assessment(analysis)
+                if twinning is not None:
+                    info["has_twinning"] = twinning["has_twinning"]
+                    info["twin_law"] = twinning["twin_law"]
+                    info["twin_fraction"] = (
+                        twinning["twin_fraction"]
+                        if twinning["has_twinning"] else None)
                 # NCS detection (from map_symmetry or similar)
                 if analysis.get("ncs_found") or analysis.get("has_ncs"):
                     info["has_ncs"] = True
         else:
             continue
 
+        ignored_fails = _ignored_fails(prog)
         combined = prog + " " + cmd
 
         info["programs_run"].add(prog)
@@ -2428,7 +2988,7 @@ def _analyze_history(history):
         # incremented refine_count would satisfy an
         # after_program=phenix.refine directive and wipe valid_programs
         # to [STOP], locking the workflow on first failure.
-        if prog and not _is_failed_result(result):
+        if prog and not _is_failed_result(result, ignored_fails):
             info["successful_programs"].add(prog)
             # Also record the dotted name (e.g. "phenix.refine") since
             # directives reference programs with the prefix while
@@ -2438,8 +2998,35 @@ def _analyze_history(history):
 
         # Handles: set_flag, run_once, and count strategies.
         # Covers all programs with history_detection in programs.yaml.
+        # Where the entry says which program ran (_program_of_entry),
+        # that name is read, and the files of its command are not.
+        # Where it does not, only the first word of its command is
+        # looked at, and only for program_markers.
         _set_done_flags(info, combined, result,
-                        identity=_program_identity(prog, cmd))
+                        identity=_program_identity(
+                            prog if named else "", cmd),
+                        program=prog, unnamed=not named,
+                        ignored_fails=ignored_fails)
+
+        # An analysis of the data that the client ignored (IGNORED)
+        # sets no done flag, but the step is passed: such an entry
+        # counted as a run that worked before this status was read as
+        # a failure, and the same command, offered again, is ignored
+        # again.  Which program an entry is a run of is asked of
+        # _set_done_flags, with the result of a run that worked.
+        # Not where the text of the result is that of a failure all
+        # the same ("IGNORED: Sorry: file not found"): that run
+        # failed before the status was read, and it is tried again.
+        if (ignored_fails and _is_ignored_result(result)
+                and not _is_failed_result(result, ignored_fails=False)):
+            _if_completed = {}
+            _set_done_flags(_if_completed, combined, "",
+                            identity=_program_identity(
+                                prog if named else "", cmd),
+                            program=prog, unnamed=not named)
+            info["analysis_not_completed"].update(
+                flag for flag in _ANALYSIS_DONE_FLAGS
+                if _if_completed.get(flag))
 
         # The ONE remaining Python-only case: predict_and_build cascade.
         # When predict runs fully, it sets predict_full_done.
@@ -2450,8 +3037,8 @@ def _analyze_history(history):
         # phenix.refine still in valid_programs) and also triggered the file
         # selector to pick intermediate multi-model PDBs from PredictAndBuild
         # subdirectories instead of the correct overall_best output.
-        if "predict_and_build" in combined:
-            if not _is_failed_result(result):
+        if named and "predict_and_build" in prog:
+            if not _is_failed_result(result, ignored_fails):
                 info["predict_done"] = True
                 # (a prediction alone, stop_after_predict=true, is read
                 # as for validation_done below)
@@ -2463,7 +3050,12 @@ def _analyze_history(history):
         # Track whether refinement is needed after ligandfit.
         # After ligandfit adds a ligand, the complex always needs re-refinement.
         # This flag is True when ligandfit succeeded but no refine happened after.
-        if not _is_failed_result(result):
+        # (This one reading is still of the whole command, as it
+        # always was: the command that combines the model and the
+        # ligand names a refined model as a rule, and that ends the
+        # wait.  Asking the program here would make a refinement of
+        # the complex a step of every such session.)
+        if named and not _is_failed_result(result, ignored_fails):
             if "ligandfit" in combined:
                 info["needs_post_ligandfit_refine"] = True
             elif "refine" in combined and "real_space" not in combined:
@@ -2476,8 +3068,12 @@ def _analyze_history(history):
         # entry's status when its result is empty (_run_failed).
         if info.get("validation_done"):
             _status = entry.get("status") if isinstance(entry, dict) else ""
-            if (not _run_failed(result, _status) and
-                    _changes_model(prog, cmd)):
+            # (prog is the program that the entry ran: its name, or
+            # the first word of its command.  For an entry that does
+            # not say which, it is no program, and changes no model.)
+            if (not _run_failed(result, _status,
+                                ignored_fails=ignored_fails)
+                    and _changes_model(prog, cmd)):
                 info["validation_done"] = False
 
     # =========================================================================
@@ -2496,12 +3092,29 @@ def _analyze_history(history):
         for _entry in history:
             if not isinstance(_entry, dict):
                 continue
-            _eprog  = (_entry.get("program") or "").lower()
-            _ecmd   = (_entry.get("command") or "").lower()
-            _ecomb  = _eprog + " " + _ecmd
+            # (an entry that does not say which program ran is not
+            # read for what ran, as in the first pass; a line of text
+            # is not read here)
+            _eprog, _enamed = _program_of_entry(
+                (_entry.get("program") or "").lower(),
+                (_entry.get("command") or "").lower())
+            if not _enamed:
+                continue
+            ignored_fails = _ignored_fails(_eprog)
+            _ecomb  = _eprog
             _result = _entry.get("result", "")
 
-            if _is_failed_result(_result):
+            if _is_failed_result(_result, ignored_fails):
+                # A command the client ignored ("IGNORED: ...") failed
+                # on its input or was not started: nothing was
+                # compared.  It is no placement check.  The check can
+                # be run again with a corrected command, as before
+                # this status was read as a failure, and the text,
+                # which names the wrong input and may hold a file name
+                # ("outside map.pdb"), is not read for the signals
+                # below.
+                if ignored_fails and _is_ignored_result(_result):
+                    continue
                 # ── S2L: probe failures that carry placement information ──────
                 # A failed map_correlations run before any refine/dock is the
                 # cryo-EM placement probe.  A failed model_vs_data run before
@@ -2579,10 +3192,7 @@ def _analyze_history(history):
                 continue   # Ignore failed cycles for remaining detection
 
             # Once refinement or docking has run, anything after is validation
-            if ("refine" in _ecomb and "real_space" not in _ecomb and
-                    "model_vs_data" not in _ecomb):
-                _seen_refine_or_dock = True
-            if "dock_in_map" in _ecomb or "real_space_refine" in _ecomb:
+            if _refines_or_docks(_ecomb):
                 _seen_refine_or_dock = True
 
             # model_vs_data before any refine → X-ray placement probe
@@ -2672,7 +3282,17 @@ def _analyze_history(history):
         for _entry in (history or []):
             if not isinstance(_entry, dict):
                 continue
-            _ep = (_entry.get("program") or "").lower()
+            # (which program the entry ran: as in the passes above;
+            # for an entry that does not say, no program)
+            _ep = _program_of_entry(
+                (_entry.get("program") or "").lower(),
+                (_entry.get("command") or "").lower())[0] or ""
+            # (a run that failed is no refinement and no validation;
+            # the same reading as where a later model clears a
+            # validation, above)
+            if _run_failed(_entry.get("result", ""), _entry.get("status"),
+                           ignored_fails=_ignored_fails(_ep)):
+                continue
             if "refine" in _ep and "model_vs_data" not in _ep:
                 _seen_refine = True
             if _seen_refine and _ep in ("phenix.molprobity", "phenix.model_vs_data",
@@ -2682,10 +3302,23 @@ def _analyze_history(history):
         if not _validation_after_refine:
             info["validation_done"] = False
 
+    # The last entry, if it is a run of a named program: the log that
+    # comes with a request is that run's (log_is_of_a_failed_run in
+    # workflow_engine.py).
+    last = history[-1]
+    if isinstance(last, dict) and isinstance(last.get("program"), str) \
+            and last["program"].strip():
+        info["last_run"] = {
+            "program": last["program"].strip().lower(),
+            "failed": _run_failed(last.get("result", ""),
+                                  last.get("status")),
+        }
+
     return info
 
 
-def _run_failed(result, status, success_statuses=("SUCCESS",)):
+def _run_failed(result, status, success_statuses=("SUCCESS",),
+                ignored_fails=True):
     """
     Check if a history entry is a failed run, from its result or, if
     the result is empty, from its status.
@@ -2697,16 +3330,37 @@ def _run_failed(result, status, success_statuses=("SUCCESS",)):
             (the status is put in upper case before the comparison;
             give these in upper case) is a success; any other status
             that is not empty is a failure
+        ignored_fails: False reads a result with the status IGNORED
+            by its text alone (_is_failed_result)
 
     Returns:
         bool: True if the run failed; False if result and status are
         both empty
     """
     if result:
-        return _is_failed_result(result)
+        return _is_failed_result(result, ignored_fails)
     if status:
         return not str(status).upper().startswith(tuple(success_statuses))
     return False
+
+
+def _refines_or_docks(ran):
+    """True if the text names a refinement or a docking: the steps
+    after which model_vs_data and map_correlations are validations and
+    not placement probes.
+
+    Parameters
+    ----------
+    ran : str
+        What a history entry says was run, lower case.
+
+    Returns
+    -------
+    bool
+    """
+    return (("refine" in ran and "real_space" not in ran and
+             "model_vs_data" not in ran) or
+            "dock_in_map" in ran or "real_space_refine" in ran)
 
 
 def _program_and_arguments(program, command):
@@ -2725,7 +3379,10 @@ def _program_and_arguments(program, command):
         except ValueError:  # a quote that is not closed
             return text.split()
     words = split(program or command)
-    if not words:
+    # (text.split() below splits at every blank character, a shell at
+    # fewer: a no-break space alone is a word to the shell and nothing
+    # to text.split())
+    if not words or not (program or command).split():
         return None, []
     # (a path written with backslashes: split as a shell splits it,
     # the first word has lost them, so it is taken as written.  Not
@@ -3051,7 +3708,30 @@ def detect_workflow_state(history, available_files, analysis=None, maximum_autom
             engine = WorkflowEngine()
             state = engine.get_workflow_state(experiment_type, files, history_info, analysis,
                                              directives, maximum_automation, session_info,
-                                             files_local=files_local)
+                                             files_local=files_local,
+                                             available_files=available_files)
+
+            def _as_before():
+                # the same session in the older reading of a skip,
+                # of a ligand in an input model and of every run
+                # that the client ignored, with what follows from
+                # that history
+                older_info = _analyze_history(
+                    history, ignored_as_before=True)
+                cleared = _clear_zombie_done_flags(
+                    older_info, available_files)
+                older = engine.get_workflow_state(
+                    _detect_experiment_type(files, older_info), files,
+                    older_info, analysis, directives, maximum_automation,
+                    session_info, files_local=files_local,
+                    read_as_before=True,
+                    available_files=available_files)
+                older["zombie_diagnostics"] = cleared
+                return older
+
+            state = _or_read_as_before(state, _as_before, history, directives)
+            if state.get("read_as_before"):
+                zombie_diagnostics = state.pop("zombie_diagnostics")
 
             state["categorized_files"] = state.get("categorized_files", files)  # S2c: respect promoted files
             # Set automation_path for both experiment types
@@ -3111,9 +3791,17 @@ def validate_program_choice(chosen_program, workflow_state):
             context = workflow_state.get("context", {})
             exp_type = workflow_state.get("experiment_type", "")
             if exp_type == "xray":
+                # Lazy import to avoid circular dependencies
+                try:
+                    from libtbx.langchain.agent.workflow_engine import (
+                        phases_exist)
+                except ImportError:
+                    from agent.workflow_engine import phases_exist
+                # a skipped autosol has produced no phases; phases the
+                # user supplied with that skip count (phases_exist)
                 phasing_done = (
                     context.get("phaser_done") or
-                    context.get("autosol_done")
+                    phases_exist(context)
                 )
                 placed_from_history = context.get(
                     "has_placed_model_from_history")
