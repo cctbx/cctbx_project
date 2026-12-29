@@ -1794,8 +1794,7 @@ def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
     that exists already), a new prefix is the remedy and no repeat."""
     print("Test: same_refinement_with_a_new_prefix_is_still_a_repeat")
     from agent.command_builder import (
-        without_output_prefix, output_prefixes, failed_before,
-        repeats_a_failed_command)
+        without_output_prefix, output_prefixes, failed_before)
     from agent.session import AgentSession
     from agent import graph_nodes
     failed = ("phenix.refine model.pdb  data.mtz "
@@ -1822,10 +1821,10 @@ def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
          "result": "FAILED: Sorry: x", "command": failed},
         {"cycle_number": 3, "program": "phenix.refine", "result": "FAILED"},
         "not a record"]
-    assert repeats_a_failed_command(again, history)
-    assert repeats_a_failed_command(failed, history)
-    assert not repeats_a_failed_command(changed, history)
-    assert not repeats_a_failed_command(None, history)
+    assert failed_before(again, history) is history[1]
+    assert failed_before(failed, history) is history[1]
+    assert failed_before(changed, history) is None
+    assert failed_before(None, history) is None
     # a cycle that has no result yet is no failure; one whose outcome
     # is in "status" is read like one with a "result"
     unfinished = {"cycle_number": 4, "program": "phenix.refine",
@@ -1839,7 +1838,7 @@ def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
     # a run that completed is no failed command: a later refinement
     # with the same settings and the next prefix is not a repeat here
     done = [dict(history[1], result="SUCCESS: R-free 0.25")]
-    assert not repeats_a_failed_command(again, done)
+    assert failed_before(again, done) is None
     session = AgentSession.__new__(AgentSession)
     session.data = {"cycles": history[:3]}
     assert session.is_duplicate_command(again) == (True, 2, True)
@@ -1855,6 +1854,32 @@ def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
     session.data = {"cycles": exists}
     assert session.is_duplicate_command(again)[0] is False
     assert session.is_duplicate_command(failed) == (True, 2, True)
+    # (a failure that only names the prefix, in the name of its log
+    # file or as a word of its message, is not that case: the same
+    # command with a new prefix fails the same way.  Nor is one of a
+    # program whose entry has no such message)
+    for result in ("FAILED: Sorry: bad parameter; see refine_001_001.log "
+                   "for details",
+                   "FAILED: Sorry: refine_001: unknown parameter xyz"):
+        named = [dict(history[1], result=result)]
+        assert failed_before(again, named) is named[0], result
+        session.data = {"cycles": named}
+        assert session.is_duplicate_command(again) == (True, 2, True)
+    other = [dict(exists[0], program="phenix.xtriage")]
+    assert failed_before(again, other) is other[0]
+    # (nor is a file that exists already and is not of the prefix)
+    another = [dict(history[1], result="FAILED: Sorry: File exists "
+                    "already: other.mtz")]
+    assert failed_before(again, another) is another[0]
+    # the same rule for phenix.real_space_refine, in its own words
+    rsr = "phenix.real_space_refine m.pdb map.ccp4 output.prefix=rsr_%03d"
+    in_use = [{"cycle_number": 2, "program": "phenix.real_space_refine",
+               "command": rsr % 1, "result": "FAILED: Sorry: "
+               "rsr_001_real_space_refined.pdb already exists"}]
+    assert failed_before(rsr % 2, in_use) is None
+    assert failed_before(rsr % 1, in_use) is in_use[0]
+    assert failed_before(rsr % 2, [dict(
+        in_use[0], result="FAILED: Sorry: bad parameter")]) is not None
     # records the session does not count are not counted here either
     for program in ("CRASH", ""):
         assert failed_before(again, [dict(history[1], program=program)]) \
@@ -1877,6 +1902,77 @@ def test_same_refinement_with_a_new_prefix_is_still_a_repeat():
     # (a run that completed and has another prefix is no duplicate)
     assert validated(again, done) is None
     assert "successful cycle" in str(validated(failed, done))
+    print("  PASSED")
+
+
+def test_the_fallback_does_not_repeat_a_failed_refinement():
+    """The fallback compares whole commands, and the refinement it
+    builds again after a failure has a new output prefix: the shared
+    check (failed_before) keeps it from offering that refinement
+    again."""
+    print("Test: the_fallback_does_not_repeat_a_failed_refinement")
+    import shutil
+    import tempfile
+    from agent import graph_nodes
+    from agent.command_builder import failed_before, without_output_prefix
+    folder = tempfile.mkdtemp(prefix="fallback repeat ")
+    saved = graph_nodes.USE_RULES_SELECTOR
+    try:
+        graph_nodes.set_rules_only_mode(True)
+        files = []
+        for name in ("data.mtz", "PHASER.1.pdb", "seq.fa"):
+            path = os.path.join(folder, name)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("".join(
+                    "ATOM  %5d  CA  ALA A%4d    %8.3f%8.3f%8.3f  1.00 20.00"
+                    "           C\n" % (i, i, 3.8 * i % 50, 1.5 * i % 40,
+                                        2.0 * i % 30) for i in range(1, 201))
+                    if name.endswith(".pdb") else "x\n")
+            files.append(path)
+
+        def offered(failed_commands):
+            history = [
+                {"cycle_number": 1, "program": "phenix.xtriage",
+                 "command": "phenix.xtriage data.mtz",
+                 "result": "SUCCESS: done"},
+                {"cycle_number": 2, "program": "phenix.phaser",
+                 "command": "phenix.phaser data.mtz m.pdb",
+                 "result": "SUCCESS: TFZ=20 LLG=900",
+                 "output_files": [files[1]]}]
+            for command in failed_commands:
+                history.append(
+                    {"cycle_number": len(history) + 1,
+                     "program": "phenix.refine", "command": command,
+                     "result": "FAILED: Sorry: bad parameter"})
+            state = graph_nodes.perceive({
+                "log_text": "", "available_files": files, "guidelines": "",
+                "user_advice": "", "session_resolution": 3.0,
+                "session_info": {
+                    "experiment_type": "xray",
+                    "mtz_rfree_map": {"data.mtz": True},
+                    "force_retry_program":
+                        "phenix.refine" if failed_commands else None,
+                    "best_files": {"model": files[1],
+                                   "data_mtz": files[0]}},
+                "abort_on_red_flags": False, "abort_on_warnings": False,
+                "cycle_number": len(history) + 1, "directives": {},
+                "bad_inject_params": {}, "history": history})
+            return graph_nodes.fallback(state).get("command") or ""
+        first = offered([])
+        assert first.startswith("phenix.refine "), first
+        again = offered([first])
+        # (the builder gives the refinement a new prefix, so the
+        # fallback's comparison of whole commands does not see it)
+        assert again.startswith("phenix."), again
+        assert again != first, again
+        assert without_output_prefix(again) \
+            != without_output_prefix(first), again
+        assert failed_before(again, [
+            {"program": "phenix.refine", "command": first,
+             "result": "FAILED: Sorry: bad parameter"}]) is None, again
+    finally:
+        graph_nodes.set_rules_only_mode(saved)
+        shutil.rmtree(folder, ignore_errors=True)
     print("  PASSED")
 
 

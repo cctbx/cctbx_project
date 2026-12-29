@@ -1026,25 +1026,22 @@ def test_a_directive_alone_is_no_request_for_new_flags():
             # the fault: the user did not ask, a directive is there
             check(False, _with_fact(facts, False), step,
                   directives=LIVE_DIRECTIVES)
-            # the user asked: new flags, with or without the directive
-            check(True, _with_fact(facts, True), step,
-                  directives=LIVE_DIRECTIVES)
-            check(True, _with_fact(facts, True), step)
             # a client that does not send the fact, or sends something
-            # that is no answer: as before
-            for value in ("absent", None, "yes", 1):
+            # that is not the "no" (True too: no client sends it): the
+            # directive decides, as before
+            for value in ("absent", None, "yes", 1, True):
                 older = facts if value == "absent" \
                     else _with_fact(facts, value)
                 check(True, older, step, directives=LIVE_DIRECTIVES)
                 check(False, older, step)
-            # a locked file decides, also against a request
-            check(False, _with_fact(facts, True), step, later=True,
-                  directives=LIVE_DIRECTIVES)
+            # a locked file decides, whatever is sent
+            for value in (True, False):
+                check(False, _with_fact(facts, value), step, later=True,
+                      directives=LIVE_DIRECTIVES)
         # a setting of the plan, and the whole graph
         check(False, _with_fact(facts, False), "build", planned=True)
         check(False, _with_fact(facts, False), "graph",
               directives=LIVE_DIRECTIVES)
-        check(True, _with_fact(facts, True), "graph")
     # a file without flags gets them, asked for or not
     for facts in _both_forms({"data.mtz": False}):
         for step in ("build", "fallback"):
@@ -1112,27 +1109,17 @@ def test_a_directive_alone_is_no_request_for_new_flags():
             user_advice=advice, return_injected=True)
         assert "generate_rfree_flags" not in command and added == [], (
             advice, command)
-    # the user's request stands against a setting that is off
-    for off in ({"generate_rfree_flags": False},
-                {"xray_data.r_free_flags.generate": False},
-                {"generate_rfree_flags": "False"}):
+    # a setting that is off stays, with a "no" or without an answer
+    for answer in (False, None, True):
         builder = CommandBuilder()
         context = CommandContext(
-            experiment_type="xray", mtz_rfree_map={"data.mtz": True},
-            user_requested_new_rfree_flags=True)
-        _files, strategy = builder._apply_invariants(
-            "phenix.refine", {"data_mtz": "/w/data.mtz"}, dict(off),
-            context)
-        assert strategy.get("generate_rfree_flags") is True and not [
-            key for key in strategy if "r_free_flags" in key], (
-                off, strategy)
-        # (without the user's answer such a setting stays, as before)
-        context = CommandContext(
-            experiment_type="xray", mtz_rfree_map={"data.mtz": False})
+            experiment_type="xray", mtz_rfree_map={"data.mtz": False},
+            user_requested_new_rfree_flags=answer)
         _files, strategy = builder._apply_invariants(
             "phenix.refine", {"data_mtz": "/w/data.mtz"},
             {"generate_rfree_flags": False}, context)
-        assert strategy.get("generate_rfree_flags") is False, strategy
+        assert strategy.get("generate_rfree_flags") is False, (
+            answer, strategy)
 
 
 def test_the_users_words_that_do_not_speak_of_the_flags():
@@ -1190,10 +1177,19 @@ def test_the_users_words_that_do_not_speak_of_the_flags():
             "Take the free reflections from flags.mtz",
             "Extend the FreeR column to higher resolution."):
         assert asks_for_new_rfree_flags(text) is None, text
-    # (it never says yes)
-    import inspect
-    assert list(inspect.signature(
-        asks_for_new_rfree_flags).parameters) == ["text"]
+    # no pattern to read (the entry of programs.yaml is gone): no
+    # answer, and never a "no"
+    from agent import command_builder
+    registry = command_builder.ProgramRegistry
+    class NoEntry(object):
+        def get_strategy_flags(self, program):
+            return {}
+    try:
+        command_builder.ProgramRegistry = NoEntry
+        assert asks_for_new_rfree_flags("Refine the model.") is None
+    finally:
+        command_builder.ProgramRegistry = registry
+    assert asks_for_new_rfree_flags("Refine the model.") is False
 
 
 def test_the_fact_is_registered_and_carried():

@@ -506,6 +506,27 @@ def _phil_true(value):
   return str(value).strip().lower() in ("true", "yes", "on", "1")
 
 
+def _file_of_the_data_slot(files):
+  """
+  Return the file in the data slot of a command's files: data_mtz,
+  else hkl_file, else data; the first of a list.
+
+  Parameters
+  ----------
+  files : dict
+      The files of the command by slot.
+
+  Returns
+  -------
+  str or None
+  """
+  selected = files.get("data_mtz") or files.get("hkl_file") or \
+    files.get("data")
+  if isinstance(selected, (list, tuple)):
+    selected = selected[0] if selected else None
+  return selected
+
+
 def asks_for_new_rfree_flags(text):
   """Say whether a text leaves the R-free flags alone, as far as that
   can be said without reading what it wants.
@@ -1315,10 +1336,7 @@ class CommandBuilder:
     def _data_file(_files):
       # the file the program reads its observations from: data_mtz, else
       # hkl_file, else data; the first of a list
-      _f = (_files.get("data_mtz") or _files.get("hkl_file")
-            or _files.get("data"))
-      if isinstance(_f, (list, tuple)):
-        _f = _f[0] if _f else None
+      _f = _file_of_the_data_slot(_files)
       return os.path.abspath(str(_f)) if _f else None
     # 1.4 Data a program wrote with the model stay with the model.
     # Observation labels in the strategy were made for the file first
@@ -4344,10 +4362,7 @@ class CommandBuilder:
       # list), else "data".
       _locked_selected = False
       if context.rfree_mtz:
-        _sel = files.get("data_mtz") or files.get("hkl_file") or \
-          files.get("data")
-        if isinstance(_sel, (list, tuple)):
-          _sel = _sel[0] if _sel else None
+        _sel = _file_of_the_data_slot(files)
         if _sel and os.path.abspath(str(_sel)) == \
             os.path.abspath(str(context.rfree_mtz)):
           _locked_selected = True
@@ -4369,17 +4384,15 @@ class CommandBuilder:
       # The user's own request for a new test set (a directive's setting
       # for phenix.refine) is kept while no file is locked, as it was
       # before the per-file map reached this decision.
-      # Where the client says whether the user's own words ask for
-      # one (user_requested_new_rfree_flags, True or False), that
-      # answer is the request: a directive is the language model's
+      # Where the client says that the user's own words do not speak
+      # of R-free flags (user_requested_new_rfree_flags False), no new
+      # flags are asked for: a directive is the language model's
       # reading of the advice, and it sets generate_rfree_flags also
       # when the user said nothing of R-free flags.  A client that
-      # does not say gets the directive read as before.
+      # sends anything else gets the directive read as before.
       _asked = False
-      _users_answer = getattr(
-        context, "user_requested_new_rfree_flags", None)
-      if not isinstance(_users_answer, bool):
-        _users_answer = None
+      _said_nothing = not context.rfree_mtz and getattr(
+        context, "user_requested_new_rfree_flags", None) is False
       if not context.rfree_mtz and isinstance(context.directives, dict):
         # the program's own settings come before "default", as in
         # _build_strategy
@@ -4403,26 +4416,23 @@ class CommandBuilder:
             _asked = _phil_true(_values[0])
             break
       _unasked_setting = False
-      if not context.rfree_mtz and _users_answer is not None:
+      if _said_nothing:
         # (a setting for new flags that the user's words do not ask
         # for, in the directives or the strategy)
-        _unasked_setting = not _users_answer and (_asked or any(
+        _unasked_setting = _asked or any(
           (_phil_true(strategy.get(_key))
            or str(strategy.get(_key)).strip().lower() == "auto") and (
             _key == "generate_rfree_flags"
             or self._registry.strategy_flag_for_dotted_key(
               program, _key) == "generate_rfree_flags")
-          for _key in strategy if isinstance(_key, str)))
-        _asked = _users_answer
+          for _key in strategy if isinstance(_key, str))
+        _asked = False
 
       if rfree_state is True and not _asked:
         # Positive evidence flags already exist (locked, or detected in the
         # selected data MTZ) — never generate; strip any the LLM/hints set.
+        _data = _file_of_the_data_slot(files)
         if _unasked_setting:
-          _data = files.get("data_mtz") or files.get("hkl_file") or \
-            files.get("data")
-          if isinstance(_data, (list, tuple)):
-            _data = _data[0] if _data else None
           note = ("No new R-free flags are made: %s has R-free flags, and "
                   "the request did not ask for new ones (a setting for new "
                   "flags was not used)"
@@ -4430,13 +4440,9 @@ class CommandBuilder:
           if note not in self._user_notes:
             self._user_notes.append(note)
           self._log(context, "BUILD: %s" % note)
-        if not context.rfree_mtz and _users_answer is False:
+        if _said_nothing:
           # (the advice step after build() can add the setting again,
           # from the rewritten advice: without_removed_settings())
-          _data = files.get("data_mtz") or files.get("hkl_file") or \
-            files.get("data")
-          if isinstance(_data, (list, tuple)):
-            _data = _data[0] if _data else None
           self._removed_settings.append(
             ("generate", program, str(_data or "the data file")))
         if context.rfree_mtz:
@@ -4464,21 +4470,11 @@ class CommandBuilder:
         # nothing locked), or the user asked for new flags: this is a first
         # refinement that needs a test set, so generate.  Add the flag if the
         # LLM/hints didn't.
-        if _users_answer is True and not context.rfree_mtz:
-          # the user's own request: a setting of the plan or the
-          # directives that is off does not stand against it
-          for _key in list(strategy):
-            if (isinstance(_key, str) and _key != "generate_rfree_flags"
-                and self._registry.strategy_flag_for_dotted_key(
-                  program, _key) == "generate_rfree_flags"):
-              del strategy[_key]
-          if not _phil_true(strategy.get("generate_rfree_flags")):
-            strategy.pop("generate_rfree_flags", None)
         if "generate_rfree_flags" not in strategy:
           strategy["generate_rfree_flags"] = True
           _detail = ("input confirmed to have no R-free flags"
                      if rfree_state is False
-                     else "the user asked for new flags" if _asked
+                     else "a directive asks for new flags" if _asked
                      else "R-free status undetermined and no rfree_mtz locked")
           self._log(context,
               "BUILD: First refinement - will generate "
@@ -4760,9 +4756,10 @@ def failed_before(command, history):
 
     A command repeats a failed one when the two are the same, or the
     same apart from the output prefix.  Where the message of the
-    failure names the prefix of the failed command (an output file
-    that exists already), the prefix was the fault, and only the same
-    command with the same prefix is a repeat.
+    failure says that an output file exists already and names the
+    prefix of the failed command (_prefix_was_in_use), the prefix was
+    the fault, and only the same command with the same prefix is a
+    repeat.
 
     Parameters
     ----------
@@ -4792,28 +4789,39 @@ def failed_before(command, history):
         earlier = str(record["command"])
         if " ".join(earlier.split()) == exact:
             return record
-        if without_output_prefix(earlier) == apart_from_prefix and not any(
-                prefix in result for prefix in output_prefixes(earlier)):
+        if without_output_prefix(earlier) == apart_from_prefix \
+                and not _prefix_was_in_use(record, result):
             return record
     return None
 
 
-def repeats_a_failed_command(command, history):
+def _prefix_was_in_use(record, result):
     """
-    Say whether a command is one that failed before (failed_before).
+    Say whether a failed cycle stopped because a file of its output
+    prefix was there already: its message has the words the program's
+    output_prefix entry of programs.yaml gives (in_use_message), and
+    names the prefix of its command.
 
     Parameters
     ----------
-    command : str or None
-        The new command.
-    history : list
-        The records of the earlier cycles.
+    record : dict
+        The record of the failed cycle ("program", "command").
+    result : str
+        The message of the failure.
 
     Returns
     -------
     bool
     """
-    return failed_before(command, history) is not None
+    try:
+        entry = (ProgramRegistry().get_strategy_flags(record.get("program"))
+                 or {}).get("output_prefix") or {}
+        message = entry.get("in_use_message")
+        return bool(message) and re.search(message, result) is not None \
+            and any(prefix in result
+                    for prefix in output_prefixes(record["command"]))
+    except Exception:
+        return False
 
 
 def get_command_builder() -> CommandBuilder:
