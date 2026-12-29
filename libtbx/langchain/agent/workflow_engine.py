@@ -174,7 +174,8 @@ def log_is_of_a_failed_run(analysis, history_info, session_info):
 
 
 def _mr_done(context):
-    """True when molecular replacement has run (Phaser or Voyager picard).
+    """True when molecular replacement has run (Phaser or Voyager picard)
+    or the user skipped it; _mr_ran is true only when it ran.
 
     context["mr_done"] is set by build_context from the history;
     phaser_done and picard_done are also read because build_context sets
@@ -185,6 +186,17 @@ def _mr_done(context):
         return False
     return bool(context.get("mr_done") or context.get("phaser_done")
                 or context.get("picard_done"))
+
+
+def _mr_ran(context):
+    """True when molecular replacement has run: as _mr_done, but a done
+    flag that a skip set (skip_programs) does not count.  For the
+    checks that need MR to have run (the analysis is past; an MR
+    solution is wrong).  Autobuild's check for phases also counts a
+    skip of Phaser, on purpose: see phases_for_autobuild."""
+    return bool(context.get("mr_done")
+                or program_ran(context, "phaser_done")
+                or program_ran(context, "picard_done"))
 
 
 def program_ran(context, done_flag):
@@ -200,6 +212,32 @@ def program_ran(context, done_flag):
         return False
     return bool(context.get(done_flag)) and done_flag not in (
         context.get("done_by_skip") or ())
+
+
+def phases_for_autobuild(context):
+    """True when the session is taken to have what autobuild builds
+    from: the one condition of the checks that offer phenix.autobuild,
+    accept a choice of it, and say why it is not offered.
+
+    That is so when molecular replacement has run (_mr_ran: Phaser or
+    Voyager picard), when the user skipped Phaser, which says that the
+    structure is solved, when autosol has run, or when the history or
+    the files show a placed model (has_placed_model_from_history).  An
+    autosol or a Voyager picard that the user skipped (skip_programs)
+    has produced no phases.
+
+    Parameters
+    ----------
+    context : dict
+        The workflow context (build_context).
+
+    Returns
+    -------
+    bool
+    """
+    return bool(_mr_ran(context) or context.get("phaser_done") or
+                program_ran(context, "autosol_done") or
+                context.get("has_placed_model_from_history"))
 
 
 class WorkflowEngine:
@@ -411,6 +449,8 @@ class WorkflowEngine:
             # phenix.model_vs_data / phenix.map_correlations ran as a probe).
             "placement_probed": history_info.get("placement_probed", False),
             "placement_probe_result": history_info.get("placement_probe_result", None),
+            "docked_since_needs_dock": history_info.get("docked_since_needs_dock", False),
+            "dock_in_map_ran": history_info.get("dock_in_map_ran", False),
 
             # Filled in below once has_placed_model and cell_mismatch are known.
             "placement_uncertain": False,
@@ -987,8 +1027,9 @@ class WorkflowEngine:
                 workflow_prefs = directives.get("workflow_preferences", {})
                 skip_programs = workflow_prefs.get("skip_programs", [])
 
-                # If skip_programs includes phaser/autosol, user says model is ready
-                if any(p in skip_programs for p in ["phenix.phaser", "phenix.autosol"]):
+                # A skip of Phaser says that the model is ready.  A
+                # skip of autosol says nothing about where the model is.
+                if "phenix.phaser" in skip_programs:
                     if files.get("model"):
                         return True
 
@@ -1318,9 +1359,7 @@ class WorkflowEngine:
             context.get("xtriage_done") or
             # Downstream programs whose completion proves analysis is past
             program_ran(context, "refine_done") or
-            context.get("mr_done") or
-            program_ran(context, "phaser_done") or
-            program_ran(context, "picard_done") or
+            _mr_ran(context) or
             program_ran(context, "autobuild_done") or
             program_ran(context, "autosol_done") or
             context.get("autosol_attempted", False) or
@@ -1438,11 +1477,13 @@ class WorkflowEngine:
         # Step 2e (Bug F fix): R-free very high after MR — route to
         # obtain_model so the agent can retry phaser.  v115.05: also
         # require autobuild_done (incomplete model, not wrong MR).
+        # (MR that the user skipped has not run: there is no MR
+        # solution to call wrong.)
         _r_free_now = context.get("r_free")
         if (_r_free_now is not None and
                 _r_free_now >= 0.45 and
                 context.get("refine_count", 0) >= 1 and
-                _mr_done(context) and
+                _mr_ran(context) and
                 context.get("has_model_for_mr") and
                 context.get("autobuild_done")):
             return self._make_step_result(steps, "obtain_model",
@@ -1589,7 +1630,26 @@ class WorkflowEngine:
 
         # ── Tier 3: probe result known → route based on map CC ───────────────
         if context.get("placement_probed"):
-            if context.get("placement_probe_result") == "needs_dock":
+            if (context.get("placement_probe_result") == "needs_dock" and
+                    not context.get("docked_since_needs_dock")):
+                # (a "needs docking" found before phenix.dock_in_map
+                # ran is of the model before the docking.  One found
+                # after it stands: a real_space_refine that fails with
+                # "Symmetry and/or box dimensions mismatch", or a map
+                # correlation that finds the model outside the map or
+                # is as low as "needs docking".  Only a docking in the
+                # history counts: not a file named as a docked model,
+                # and not a docking the user skipped.)
+                if context.get("dock_in_map_ran"):
+                    # (the docking is run once: workflows.yaml.  If
+                    # no other program is left the session stops,
+                    # with this advice.)
+                    return self._make_step_result(steps, "dock_model",
+                        "phenix.dock_in_map ran and a check after it "
+                        "found the model still not placed in the map",
+                        advice="Check that the model belongs to this map "
+                        "and that the map is the full map; the docking is "
+                        "not run a second time")
                 return self._make_step_result(steps, "dock_model",
                     "Placement probe (map_correlations) confirmed model is not placed "
                     "(CC ≤ 0.15) — running docking")
@@ -1639,15 +1699,20 @@ class WorkflowEngine:
         return self._make_step_result(steps, "complete",
             "Workflow complete")
 
-    def _make_step_result(self, steps, step_name, reason):
-        """Build step result dict."""
+    def _make_step_result(self, steps, step_name, reason, advice=None):
+        """Build step result dict.  advice: what the user can do if the
+        step has no program left to run (in place of the general
+        advice of get_workflow_state)."""
         step_def = steps.get(step_name, {})
-        return {
+        result = {
             "step": step_name,
             "description": step_def.get("description", ""),
             "goal": step_def.get("goal", ""),
             "reason": reason,
         }
+        if advice:
+            result["advice"] = advice
+        return result
 
     def _placement_gate_removes_autosol(self, context):
         """Check if the model-is-placed gate will remove phenix.autosol.
@@ -2033,7 +2098,12 @@ class WorkflowEngine:
             else:
                 refine_count = context.get("refine_count", 0)
             refine_allowed = (max_refine is None) or (refine_count < max_refine)
-            at_target = self._is_at_target(context, experiment_type)
+            # A target counts as reached only once this session has refined
+            # (refine_count is rsr_count for cryo-EM): an R-free from a
+            # placement check or from model building is no reason to end
+            # with no refinement and no validation.
+            at_target = (refine_count > 0 and
+                         self._is_at_target(context, experiment_type))
 
             # Refinement is a prerequisite for ligandfit: it produces the
             # map_coeffs_mtz that ligandfit needs.  Keep refine available when:
@@ -2142,7 +2212,9 @@ class WorkflowEngine:
             valid_programs: List of valid program names from workflow step
             directives: User directives dict from directive_extractor
             step_name: Current workflow step name
-            context: Workflow context dict (contains refine_count, etc.)
+            context: Workflow context dict (contains refine_count, etc.).
+                When a stop the user asked for reduces the list to STOP,
+                "stop_requested_after" is set in it to that program.
 
         Returns:
             list: Modified valid programs list
@@ -2442,6 +2514,8 @@ class WorkflowEngine:
                             "after_program %s completed)"
                             % (non_stop, after_program))
                     result[:] = ["STOP"]
+                    # for the reason text of get_workflow_state
+                    context["stop_requested_after"] = after_program
                     modifications.append(
                         "Set valid_programs=[STOP] "
                         "(user-explicit stop after %s)"
@@ -3276,9 +3350,7 @@ class WorkflowEngine:
         # reason about it (and so that it appears in the session log).
         if (program == "phenix.autobuild" and
                 experiment_type == "xray" and
-                not _mr_done(context) and
-                not context.get("autosol_done") and
-                not context.get("has_placed_model_from_history")):
+                not phases_for_autobuild(context)):
             reasons.append(
                 "autobuild requires a phased MTZ (PHIB/FOM). "
                 "Run molecular replacement or phenix.autosol first."
@@ -3390,6 +3462,14 @@ class WorkflowEngine:
         context = self.build_context(files, history_info, analysis, directives,
                                      session_info, files_local=files_local)
 
+        # The user excluded the refinement that the wait after a ligand
+        # fit is for: the session is not held for it.
+        refinement = ("phenix.real_space_refine" if experiment_type == "cryoem"
+                      else "phenix.refine")
+        if refinement in ((directives or {}).get(
+                "workflow_preferences", {}).get("skip_programs") or []):
+            context["needs_post_ligandfit_refine"] = False
+
         # Add automation_path to context for program filtering
         context["automation_path"] = "automated" if maximum_automation else "stepwise"
 
@@ -3439,9 +3519,18 @@ class WorkflowEngine:
             reason += " (CC: %.3f)" % context["map_cc"]
 
         # Check for stuck state (no programs available except STOP)
-        if valid_programs == ["STOP"] and step_name not in ["complete", "validate"]:
+        requested_after = context.get("stop_requested_after")
+        if (valid_programs == ["STOP"] and requested_after
+                and step_name != "complete"):
+            # The user asked for this stop: the session is not stuck, and
+            # the reason says what the stop leaves undone.
+            reason = ("Stopping after %s as requested (not done: %s)"
+                      % (requested_after, reason))
+        elif valid_programs == ["STOP"] and step_name not in ["complete", "validate"]:
             reason = "STUCK: " + reason
-            if experiment_type == "xray":
+            if step_info.get("advice"):
+                reason += " - " + step_info["advice"]
+            elif experiment_type == "xray":
                 reason += " - Upload a sequence (.fa) for AlphaFold or a model (.pdb) for MR"
             else:
                 reason += " - Upload a sequence (.fa) or model (.pdb)"
@@ -3486,16 +3575,12 @@ class WorkflowEngine:
         # after BUILD has already built the command — wasting an attempt slot
         # and confusing the LLM.  Filtering here is cleaner and mirrors the
         # session_blocked filtering above.
-        # Exemptions: cryoem (different pipeline), has_placed_model_from_history
-        # (refine_done etc. mean a map exists), autosol_done, phaser_done.
+        # Exemptions: cryoem (different pipeline), and what
+        # phases_for_autobuild accepts.
         if (experiment_type == "xray" and
                 "phenix.autobuild" in valid_programs):
             _ab_ctx = context  # already built above
-            _phasing_satisfied = (
-                _ab_ctx.get("phaser_done") or
-                program_ran(_ab_ctx, "autosol_done") or
-                _ab_ctx.get("has_placed_model_from_history")
-            )
+            _phasing_satisfied = phases_for_autobuild(_ab_ctx)
             if not _phasing_satisfied:
                 valid_programs = [
                     p for p in valid_programs
@@ -3506,7 +3591,7 @@ class WorkflowEngine:
                     "phaser_done=%s autosol_done=%s "
                     "has_placed_model_from_history=%s",
                     _ab_ctx.get("phaser_done"),
-                    _ab_ctx.get("autosol_done"),
+                    program_ran(_ab_ctx, "autosol_done"),
                     _ab_ctx.get("has_placed_model_from_history"),
                 )
 
