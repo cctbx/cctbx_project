@@ -25,10 +25,20 @@ TER
 END
 """
 
-def get_model():
+def get_model(distorted=True):
+  """
+  distorted: three atoms are moved, so that several bonds and angles deviate
+  from ideal by more than the limits above which restraints are scaled.
+  """
   pdb_inp = iotbx.pdb.input(source_info=None, lines=pdb_str)
   model = mmtbx.model.manager(model_input=pdb_inp, log=null_out())
   model.process(make_restraints=True)
+  if(distorted):
+    sites_cart = model.get_sites_cart()
+    for i_seq in [1, 5, 11]:
+      x, y, z = sites_cart[i_seq]
+      sites_cart[i_seq] = (x + 0.1, y + 0.1, z)
+    model.set_sites_cart(sites_cart)
   return model
 
 def get_weights(model):
@@ -46,11 +56,10 @@ def exercise_model():
   # nothing to apply yet
   assert not model.apply_restraints_scale()
   # zero factor: nothing is done
-  rank = flex.double(model.size(), 0.9)
-  assert not model.scale_restraints(factor = 0, density_rank = rank)
+  assert not model.scale_restraints(factor = 0)
   # scale: scale factors are set, restraints do not change (which
-  # restraints get which factor is not tested: the rules are experimental)
-  assert model.scale_restraints(factor = 10., density_rank = rank)
+  # restraints get which factor: see exercise_rule)
+  assert model.scale_restraints(factor = 10.)
   rsm = model.rsm
   assert len(rsm.bond_scales) > 0 and len(rsm.angle_scales) > 0
   b, a = get_weights(model)
@@ -95,7 +104,7 @@ def exercise_model():
   # scale again: factors accumulate, also if applied at that time
   n_b = len(rsm.bond_scales)
   model.apply_restraints_scale()
-  assert model.scale_restraints(factor = 10., density_rank = rank)
+  assert model.scale_restraints(factor = 10.)
   assert rsm.applied()
   assert len(rsm.bond_scales) >= n_b
   b2, a2 = get_weights(model)
@@ -134,10 +143,73 @@ def exercise_model():
   assert approx_equal(b, b2)
   assert approx_equal(a, a2)
   model.remove_restraints_scale()
-  # wrong input
-  try: model.scale_restraints(factor = 10., density_rank = flex.double(3, 0.5))
+
+def deviations(model):
+  """
+  {key: absolute deviation from ideal} for bonds and for angles.
+  """
+  from cctbx import geometry_restraints
+  rsm = restraints_scale_manager
+  g = model.get_restraints_manager().geometry
+  sites_cart = model.get_sites_cart()
+  simple, asu = g.get_all_bond_proxies(sites_cart = sites_cart)
+  bonds, angles = {}, {}
+  for p in simple:
+    bonds[rsm.bond_key(p.i_seqs)] = abs(geometry_restraints.bond(
+      sites_cart = sites_cart, proxy = p).delta)
+  for p in g.angle_proxies:
+    angles[rsm.angle_key(p.i_seqs)] = abs(geometry_restraints.angle(
+      sites_cart = sites_cart, proxy = p).delta)
+  return bonds, angles
+
+def exercise_rule():
+  """
+  Restraints that deviate from ideal by more than a limit get a larger
+  weight: the given factor the first time, repeat_outlier_factor after that.
+  No other restraint is scaled.
+  """
+  o = restraints_scale_manager
+  assert o.bond_outlier_limit  == 0.03
+  assert o.angle_outlier_limit == 3.0
+  assert o.repeat_outlier_factor == 2
+  # no outliers: nothing is scaled
+  model = get_model(distorted = False)
+  bonds, angles = deviations(model)
+  assert max(bonds.values()) < o.bond_outlier_limit
+  assert max(angles.values()) > o.angle_outlier_limit
+  assert model.scale_restraints(factor = 10.)
+  assert len(model.rsm.bond_scales) == 0
+  # outliers, and only they
+  for factor in [10., 4.]:
+    model = get_model()
+    bonds, angles = deviations(model)
+    for i in range(3):
+      assert model.scale_restraints(factor = factor)
+      rsm = model.rsm
+      expected = factor * rsm.repeat_outlier_factor**i
+      for d, limit, scales in [
+            (bonds,  o.bond_outlier_limit,  rsm.bond_scales),
+            (angles, o.angle_outlier_limit, rsm.angle_scales)]:
+        n = [0, 0]
+        for key in d:
+          # (a deviation equal to the limit is not that of an outlier)
+          assert abs(d[key] - limit) > 1.e-6
+          if(d[key] > limit):
+            assert approx_equal(scales[key], expected)
+            n[0] += 1
+          else:
+            assert not key in scales
+            n[1] += 1
+        assert min(n) > 1, n
+  # a factor that would make weights smaller is not accepted
+  try: model.rsm.scale(factor = 0.5)
   except AssertionError: pass
   else: raise RuntimeError("Exception expected.")
+  # the argument that is not used anymore is still accepted
+  model = get_model()
+  assert model.scale_restraints(
+    factor = 10., density_rank = flex.double(model.size(), 0.9))
+  assert len(model.rsm.bond_scales) > 0
 
 def weights_by_atoms(model):
   """
@@ -158,8 +230,7 @@ def exercise_select():
   Scale factors follow the atoms when the model is selected.
   """
   model = get_model()
-  rank = flex.double(model.size(), 0.9)
-  assert model.scale_restraints(factor = 10., density_rank = rank)
+  assert model.scale_restraints(factor = 10.)
   w0 = weights_by_atoms(model)
   model.apply_restraints_scale()
   w1 = weights_by_atoms(model)
@@ -194,8 +265,7 @@ def exercise_moved_atoms():
   go to wrong atoms are dropped.
   """
   model = get_model()
-  rank = flex.double(model.size(), 0.9)
-  assert model.scale_restraints(factor = 10., density_rank = rank)
+  assert model.scale_restraints(factor = 10.)
   rsm = model.rsm
   n = len(rsm.bond_scales) + len(rsm.angle_scales)
   # same number of atoms, the first residue is now the last one
@@ -228,10 +298,9 @@ def exercise_origin():
   from cctbx.geometry_restraints.linking_class import linking_class
   other = linking_class().get_origin_id("hydrogen bonds")
   assert other != restraints_scale_manager.origin_id
-  rank = flex.double(get_model().size(), 0.9)
   # reference: everything is covalent geometry
   model = get_model()
-  assert model.scale_restraints(factor = 10., density_rank = rank)
+  assert model.scale_restraints(factor = 10.)
   rsm = model.rsm
   bond_keys  = sorted(rsm.bond_scales.keys())
   angle_keys = sorted(rsm.angle_scales.keys())
@@ -252,7 +321,7 @@ def exercise_origin():
       n += 1
   assert n == 2
   b0, a0 = get_weights(model)
-  assert model.scale_restraints(factor = 10., density_rank = rank)
+  assert model.scale_restraints(factor = 10.)
   assert sorted(model.rsm.bond_scales.keys())  == bond_keys[1:]
   assert sorted(model.rsm.angle_scales.keys()) == angle_keys[1:]
   # a restraint that is not of covalent geometry anymore is left alone
@@ -280,8 +349,7 @@ def exercise_not_available():
   m = mmtbx.model.manager(model_input=pdb_inp, log=null_out())
   assert not m.apply_restraints_scale()
   assert not m.remove_restraints_scale()
-  assert not m.scale_restraints(
-    factor = 10., density_rank = flex.double(m.size(), 0.5))
+  assert not m.scale_restraints(factor = 10.)
   assert m.rsm is None
 
 pdb_str_hd = """
@@ -347,8 +415,7 @@ def exercise_hd():
   assert model.set_restraints_scale_hd(scale = 1.)
   assert not model.apply_restraints_scale()
   # together with individual scale factors (they are for non-H only)
-  assert model.scale_restraints(
-    factor = 10., density_rank = flex.double(model.size(), 0.9))
+  assert model.scale_restraints(factor = 10.)
   assert model.set_restraints_scale_hd(scale = 4.)
   assert model.apply_restraints_scale()
   w = weights_by_atoms(model)
@@ -359,6 +426,7 @@ def exercise_hd():
 
 if(__name__ == "__main__"):
   exercise_model()
+  exercise_rule()
   exercise_hd()
   exercise_select()
   exercise_moved_atoms()

@@ -488,6 +488,16 @@ def parse_assessment(llm_output):
         _fo = result.get("file_overrides")
         if not isinstance(_fo, dict):
           result["file_overrides"] = {}
+        # Only text: the kept memory joins the concerns and the
+        # session report strips the other two
+        _concerns = result.get("concerns")
+        if not isinstance(_concerns, list):
+          _concerns = []
+        result["concerns"] = [
+          c for c in _concerns if isinstance(c, str)]
+        for _key in ("analysis", "guidance"):
+          if not isinstance(result.get(_key), str):
+            result[_key] = ""
         return result
     except (json.JSONDecodeError, ValueError):
       pass

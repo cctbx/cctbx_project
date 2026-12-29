@@ -4471,8 +4471,8 @@ class AgentSession:
                 # it evaluates the PREVIOUS step's output)
                 ea = step.get("expert_assessment", {})
                 if ea and isinstance(ea, dict):
-                    analysis = ea.get("analysis", "").strip()
-                    guidance = ea.get("guidance", "").strip()
+                    analysis = (ea.get("analysis") or "").strip()
+                    guidance = (ea.get("guidance") or "").strip()
                     action = ea.get("action", "")
                     confidence = ea.get("confidence", "")
                     if analysis:

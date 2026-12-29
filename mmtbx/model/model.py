@@ -415,9 +415,9 @@ class xh_connectivity_table2(object):
 
 class restraints_scale_manager(object):
   """
-  Individual scaling of bond and angle restraint weights depending on how much
-  a restraint deviates from its ideal value and on the local map quality
-  (density_rank, see scale()).
+  Individual scaling of bond and angle restraint weights: restraints that
+  deviate from their ideal values by more than a limit get a larger weight
+  (see scale()). Other restraints are not scaled.
 
   Scale factors are kept here per restraint, by the i_seqs of its atoms, for
   as long as the model lives (select() gives a manager for the selected
@@ -439,16 +439,12 @@ class restraints_scale_manager(object):
   too little signal in the data to keep their geometry without restraints.
   """
 
-  # Density rank separating weak (<) from strong (>=) density.
-  density_rank_threshold = 0.5
-  # Deviations from ideal: (tighten if larger [weak, strong density],
-  #                         loosen if smaller [weak, strong density]).
-  bond_limits  = group_args(outlier = (0.03, 0.04), good = (0.010, 0.015))
-  angle_limits = group_args(outlier = (3.0,  5.0),  good = (1.5,   1.5))
-  # Weight multipliers.
-  repeat_outlier_factor = 2.     # outlier that was already scaled once
-  loosen_factor_weak    = 1./1.5 # good geometry, weak density
-  loosen_factor_strong  = 1./4   # good geometry, strong density
+  # Deviations from ideal above which a restraint is an outlier: its weight
+  # is made larger.
+  bond_outlier_limit  = 0.03 # Angstrom
+  angle_outlier_limit = 3.0  # degrees
+  # Weight multiplier of an outlier that was already scaled once
+  repeat_outlier_factor = 2.
 
   def __init__(self, model):
     self.model = model
@@ -566,39 +562,24 @@ class restraints_scale_manager(object):
           outliers.remove(key)
     self.atom_ids = [a.id_str() for a in atoms]
 
-  def _scale_one(self, delta, rank, limits, factor, outliers, key):
+  def _scale_one(self, delta, limit, factor, outliers, key):
     """
-    Weight multiplier for one restraint. delta: absolute deviation from ideal,
-    rank: mean density rank of atoms involved (0: weakest, 1: strongest).
+    Weight multiplier for one restraint. delta: absolute deviation from ideal.
     """
-    assert 0 <= rank <= 1, rank
-    strong = rank >= self.density_rank_threshold
-    result = 1
-    if delta > limits.outlier[strong]:
-      if key in outliers:
-        result = self.repeat_outlier_factor
-      else:
-        result = factor
-        outliers.add(key)
-    # Note: rank equal to the threshold counts as strong density for the
-    # outlier limit and as weak density here.
-    if rank > self.density_rank_threshold:
-      if delta < limits.good[1]: result = self.loosen_factor_strong
-    else:
-      if delta < limits.good[0]: result = self.loosen_factor_weak
-    return result
+    if delta <= limit: return 1
+    if key in outliers: return self.repeat_outlier_factor
+    outliers.add(key)
+    return factor
 
-  def scale(self, factor, density_rank):
+  def scale(self, factor):
     """
     Update scale factors using current coordinates.
 
-    factor: weight multiplier for restraints that deviate too much from ideal
+    factor: weight multiplier, 1 or larger, for restraints that deviate from
+            ideal by more than bond_outlier_limit or angle_outlier_limit
             (applied once per restraint, repeat_outlier_factor after that).
-    density_rank: per atom value between 0 (weakest density) and 1 (strongest
-            density), flex.double of the size of the model. Values for H and D
-            are not used.
     """
-    assert density_rank.size() == self.model.size()
+    assert factor >= 1, factor
     was_applied = self.applied()
     if was_applied: self.remove()
     self._drop_moved_atoms()
@@ -614,8 +595,7 @@ class restraints_scale_manager(object):
         unit_cell.distance(sites_frac[i], sites_frac[j]))
       scale = self._scale_one(
         delta    = delta,
-        rank     = (density_rank[i] + density_rank[j])/2,
-        limits   = self.bond_limits,
+        limit    = self.bond_outlier_limit,
         factor   = factor,
         outliers = self.bond_outliers,
         key      = key)
@@ -632,8 +612,7 @@ class restraints_scale_manager(object):
       delta = abs(proxy.angle_ideal - angle_model)
       scale = self._scale_one(
         delta    = delta,
-        rank     = (density_rank[i] + density_rank[j] + density_rank[k])/3,
-        limits   = self.angle_limits,
+        limit    = self.angle_outlier_limit,
         factor   = factor,
         outliers = self.angle_outliers,
         key      = key)
@@ -2952,17 +2931,19 @@ class manager(object):
       self.rsm = restraints_scale_manager(model = self)
     return self.rsm
 
-  def scale_restraints(self, factor, density_rank):
+  def scale_restraints(self, factor, density_rank=None):
     """
     Update scale factors of weights of individual bond and angle restraints,
     see restraints_scale_manager.scale(). They are used only between
     apply_restraints_scale() and remove_restraints_scale(). Return False if
-    nothing was done.
+    nothing was done (no restraints, or factor is zero). factor must be 1 or
+    larger otherwise. density_rank is not used: it is accepted because
+    versions of phenix.refine pass it, to be removed once they do not.
     """
     rsm = self._get_rsm()
     if rsm is None: return False
     if abs(factor)<1.e-9: return False
-    rsm.scale(factor = factor, density_rank = density_rank)
+    rsm.scale(factor = factor)
     return True
 
   def set_restraints_scale_hd(self, scale):
