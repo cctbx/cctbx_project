@@ -3681,7 +3681,8 @@ def detect_workflow_state(history, available_files, analysis=None, maximum_autom
             engine = WorkflowEngine()
             state = engine.get_workflow_state(experiment_type, files, history_info, analysis,
                                              directives, maximum_automation, session_info,
-                                             files_local=files_local)
+                                             files_local=files_local,
+                                             available_files=available_files)
 
             def _as_before():
                 # the same session in the older reading of a skip,
@@ -3696,7 +3697,8 @@ def detect_workflow_state(history, available_files, analysis=None, maximum_autom
                     _detect_experiment_type(files, older_info), files,
                     older_info, analysis, directives, maximum_automation,
                     session_info, files_local=files_local,
-                    read_as_before=True)
+                    read_as_before=True,
+                    available_files=available_files)
                 older["zombie_diagnostics"] = cleared
                 return older
 

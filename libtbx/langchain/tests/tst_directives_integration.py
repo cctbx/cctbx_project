@@ -633,6 +633,18 @@ def test_a_skipped_autosol_where_the_data_cannot_be_read():
             local = _server_session(files, skip, local=True)
         assert_equal(local[:2], ("xray_analyzed", ["STOP"]), (files, skip))
         assert_false(local[2].get("read_as_before"))
+    # a file of map coefficients beside data that hold no phases: with
+    # autosol skipped the phases are there, in that file, wherever the
+    # files are and whether or not a prediction could be run
+    for coeffs in ("/d/start_map_coeffs.mtz", "/d/denmod_map_coeffs.mtz",
+                   "/d/overall_best_denmod_map_coeffs.mtz",
+                   "/d/2mFo-DFc_map_coeffs.mtz"):
+        for skip in ([autosol], [autosol, predict]):
+            for local in (False, True):
+                with _data_read_without_phases():
+                    found = _server_session(
+                        [data, seq, coeffs], skip, local=local)
+                assert_equal(found[:2], builds, (coeffs, skip, local))
     # another way on: the skip gives no phases, on the server either
     for files, skip, expected in (
             ([data, seq], [autosol],

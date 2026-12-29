@@ -606,7 +606,9 @@ one case above: AutoSol skipped and a program that the user names).
 And one skip
 is not read as before: autosol skipped where the data files are on
 the server's disk and could be read. There the file says whether it
-holds phases.
+holds phases. A file of map coefficients in the session (of that
+category, or an MTZ file with `map_coeffs` in its name that is in no
+category) gives the phases for a skipped autosol in either reading.
 One rule is separate and unchanged: with a model file present, a skip
 of Phaser or autosol is taken as "the model is placed".
 

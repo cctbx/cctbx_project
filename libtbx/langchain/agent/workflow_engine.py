@@ -88,8 +88,10 @@ def phases_exist(context):
     """True when the session has experimental phases to build from.
 
     Autosol that ran gives them (program_ran).  A skipped autosol gives
-    them only where the user also supplied a phased data file: "skip
-    autosol" with such a file says that the phases are there already.
+    them only where the user also supplied a phased data file or a
+    file of map coefficients (one of that category, or one that only
+    its name tells: other_map_coeffs): "skip autosol" with such a
+    file says that the phases are there already.
     The file alone, with no skip of autosol, is not read that way.
 
     Where the data files are not on this disk, or cannot be read
@@ -114,7 +116,39 @@ def phases_exist(context):
     if program_ran(context, "autosol_done"):
         return True
     skipped = "autosol_done" in (context.get("done_by_skip") or ())
-    return bool(skipped and context.get("has_phased_data_mtz"))
+    return bool(skipped and (context.get("has_phased_data_mtz")
+                             or context.get("has_map_coeffs_mtz")
+                             or context.get("has_other_map_coeffs")))
+
+
+def other_map_coeffs(files, available_files):
+    """The MTZ files of a session that are named as map coefficients
+    and are in no category (start_map_coeffs.mtz: the name rules keep
+    such a file out of the data files, and the categories of map
+    coefficients are for the files of known programs).
+
+    Parameters
+    ----------
+    files : dict
+        The categorized files of the session.
+    available_files : list of str or None
+        All the files of the session.
+
+    Returns
+    -------
+    list of str
+    """
+    known = set()
+    for paths in (files or {}).values():
+        if isinstance(paths, (list, tuple)):
+            known.update(paths)
+    found = []
+    for path in available_files or []:
+        name = os.path.basename(str(path)).lower()
+        if (name.endswith(".mtz") and "map_coeffs" in name
+                and path not in known):
+            found.append(path)
+    return found
 
 
 def data_content_is_known(files):
@@ -166,7 +200,7 @@ class WorkflowEngine:
 
     def build_context(self, files, history_info, analysis=None, directives=None,
                       session_info=None, files_local=True,
-                      read_as_before=False):
+                      read_as_before=False, available_files=None):
         """
         Build a context dict from files, history, and analysis.
 
@@ -177,6 +211,9 @@ class WorkflowEngine:
             history_info: Analyzed history dict
             analysis: Current log analysis dict
             directives: Optional user directives dict
+            available_files: All the files of the session, or None:
+                read for map coefficients that are in no category
+                (other_map_coeffs).
             read_as_before: True gives the older reading of a skip: a
                 program the user skips counts as one that ran (its
                 done flag is not listed in context["done_by_skip"]).
@@ -219,6 +256,8 @@ class WorkflowEngine:
             "has_data_mtz": bool(files.get("data_mtz")),
             "has_phased_data_mtz": bool(files.get("phased_data_mtz")),
             "has_map_coeffs_mtz": bool(files.get("map_coeffs_mtz")),
+            "has_other_map_coeffs": bool(
+                other_map_coeffs(files, available_files)),
             "has_sequence": bool(files.get("sequence")),
             # SEMANTIC: 'model' = positioned models (phaser_output, refined, docked)
             # SEMANTIC: 'search_model' = templates NOT yet positioned (predicted, pdb_template)
@@ -3367,7 +3406,8 @@ class WorkflowEngine:
 
     def get_workflow_state(self, experiment_type, files, history_info, analysis=None,
                            directives=None, maximum_automation=True, session_info=None,
-                           files_local=True, read_as_before=False):
+                           files_local=True, read_as_before=False,
+                           available_files=None):
         """
         Get complete workflow state (compatible with workflow_state.py output).
 
@@ -3383,13 +3423,16 @@ class WorkflowEngine:
                           unplaced_model_cell — CRYST1 from the client-side PDB)
             read_as_before: True reads a skipped program as one that
                           ran (build_context)
+            available_files: All the files of the session
+                          (build_context)
 
         Returns:
             dict: Workflow state compatible with existing code
         """
         context = self.build_context(files, history_info, analysis, directives,
                                      session_info, files_local=files_local,
-                                     read_as_before=read_as_before)
+                                     read_as_before=read_as_before,
+                                     available_files=available_files)
 
         # Add automation_path to context for program filtering
         context["automation_path"] = "automated" if maximum_automation else "stepwise"
