@@ -3,6 +3,32 @@
 
 #if !defined(_OPENMP)
 
+/* The stubs have names of their own. With the names of OpenMP, a library
+   that is loaded later and uses OpenMP would call the stubs instead of its
+   OpenMP runtime, where the symbols of cctbx are global (on Linux). */
+#define omp_set_num_threads omptbx_stub_omp_set_num_threads
+#define omp_get_num_threads omptbx_stub_omp_get_num_threads
+#define omp_get_max_threads omptbx_stub_omp_get_max_threads
+#define omp_get_thread_num omptbx_stub_omp_get_thread_num
+#define omp_get_num_procs omptbx_stub_omp_get_num_procs
+#define omp_set_dynamic omptbx_stub_omp_set_dynamic
+#define omp_get_dynamic omptbx_stub_omp_get_dynamic
+#define omp_in_parallel omptbx_stub_omp_in_parallel
+#define omp_set_nested omptbx_stub_omp_set_nested
+#define omp_get_nested omptbx_stub_omp_get_nested
+#define omp_init_lock omptbx_stub_omp_init_lock
+#define omp_destroy_lock omptbx_stub_omp_destroy_lock
+#define omp_set_lock omptbx_stub_omp_set_lock
+#define omp_unset_lock omptbx_stub_omp_unset_lock
+#define omp_test_lock omptbx_stub_omp_test_lock
+#define omp_init_nest_lock omptbx_stub_omp_init_nest_lock
+#define omp_destroy_nest_lock omptbx_stub_omp_destroy_nest_lock
+#define omp_set_nest_lock omptbx_stub_omp_set_nest_lock
+#define omp_unset_nest_lock omptbx_stub_omp_unset_nest_lock
+#define omp_test_nest_lock omptbx_stub_omp_test_nest_lock
+#define omp_get_wtime omptbx_stub_omp_get_wtime
+#define omp_get_wtick omptbx_stub_omp_get_wtick
+
 #ifdef __cplusplus
 extern "C"
 {
