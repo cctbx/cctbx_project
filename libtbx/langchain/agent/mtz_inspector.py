@@ -196,15 +196,19 @@ def ambiguous_data_message(mtz_path, parameter):
         arrays of observations in the file: the message, the list of
         possible choices (file:labels) and the line that names the
         parameter.  None if iotbx chooses an array itself, if the file
-        is not there or cannot be read, and without cctbx.
+        is not there, cannot be read or has no unit cell or space
+        group, and without cctbx.
 
     Notes
     -----
-    iotbx is asked as phenix.xtriage asks it (get_xray_data with no
-    labels, arrays of zeros left out), so there is a text exactly
-    where phenix.xtriage, run without labels, would stop with it.
+    iotbx is asked as phenix.xtriage asks it: with the symmetry of the
+    file, which the program wants before it selects the data, then
+    get_xray_data with no labels and arrays of zeros left out.  So
+    there is a text exactly where phenix.xtriage, run on the file
+    alone, would stop with it.
     """
     try:
+        from iotbx import crystal_symmetry_from_any
         from iotbx import reflection_file_utils
         from libtbx.utils import Sorry
         from io import StringIO
@@ -213,8 +217,13 @@ def ambiguous_data_message(mtz_path, parameter):
     scope, _, name = str(parameter).rpartition(".")
     written = StringIO()
     try:
+        symmetry = crystal_symmetry_from_any.extract_from(
+            file_name=str(mtz_path))
+        if symmetry is None or symmetry.unit_cell() is None \
+                or symmetry.space_group_info() is None:
+            return None
         server = reflection_file_utils.reflection_file_server(
-            crystal_symmetry=None, force_symmetry=True,
+            crystal_symmetry=symmetry, force_symmetry=True,
             reflection_files=[], err=written)
         server.get_xray_data(
             file_name=str(mtz_path), labels=None, ignore_all_zeros=True,

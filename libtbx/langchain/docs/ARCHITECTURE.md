@@ -7314,10 +7314,13 @@ about each command just before it records and runs it (`ai_agent.py`,
 `error_analyzer.label_command_before_run` acts only on a command that is
 certain to stop: a `phenix.xtriage` command of the form the agent builds
 (the MTZ file by its absolute path, and beside it only the settings of
-the program's optional input files in `programs.yaml`), for a file with
-no stored recovery, on which iotbx finds the tie
-(`mtz_inspector.ambiguous_data_message`: iotbx's own selection, as
-`phenix.xtriage` calls it).  Any other word in the command (a label
+the program's optional input files in `programs.yaml`, each with a file
+that is there as its whole value), for a file with no stored recovery,
+on which iotbx finds the tie (`mtz_inspector.ambiguous_data_message`:
+the file's symmetry and iotbx's own selection, as `phenix.xtriage` calls
+them).  The client gives the words of the command as it splits them to
+run it.  A path with a blank is left to the stop: the recovery cannot
+read its choices.  Any other word in the command (a label
 under any name, a parameter file, a second file, a space group) is not
 interpreted, and the command runs as it is.  For a command it acts on,
 it gives iotbx's text to `ErrorAnalyzer.analyze` (`choose_before_run`),

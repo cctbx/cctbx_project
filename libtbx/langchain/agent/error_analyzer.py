@@ -41,7 +41,6 @@ from __future__ import absolute_import, division, print_function
 
 import os
 import re
-import shlex
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Tuple
 
@@ -1475,31 +1474,6 @@ def analyze_error(log_text: str, program: str,
     return get_analyzer().analyze(log_text, program, context, session)
 
 
-def _command_words(command, windows=(os.name == "nt")):
-    """The words of a command as the client runs them (its
-    _safe_shlex_split): on Windows the backslashes of a path are kept
-    and the quotes around a word removed.
-
-    Parameters
-    ----------
-    command : str or None
-    windows : bool, optional
-        Split as on Windows.  Default: as on this system.
-
-    Returns
-    -------
-    list of str
-        Empty for no command and for one with an unclosed quote.
-    """
-    try:
-        if windows:
-            return [word.strip('"').strip("'")
-                    for word in shlex.split(command or "", posix=False)]
-        return shlex.split(command or "")
-    except ValueError:
-        return []
-
-
 def _plain_xtriage_settings():
     """The settings a phenix.xtriage command of the agent's own form
     may have: those of the program's optional input files
@@ -1518,39 +1492,45 @@ def _plain_xtriage_settings():
                  if (entry.get("flag") or "").endswith("="))
 
 
-def _data_file_of_plain_xtriage(command):
+def _data_file_of_plain_xtriage(words):
     """The MTZ file of a phenix.xtriage command of the form the agent
-    builds: the data file by its absolute path, and beside it only the
-    settings of _plain_xtriage_settings.
+    builds: the data file by its absolute path, and beside it only
+    settings of _plain_xtriage_settings whose value is a file that is
+    there.
 
     Any other word (a label under any name, a parameter file, another
-    file, a space group, an option) may select the data or change what
-    the program reads, and is not interpreted here.
+    file, a space group, an option, a setting with more in its value
+    than a file) may select the data or change what the program reads,
+    and is not interpreted here.
 
     Parameters
     ----------
-    command : str
-        The command about to run.
+    words : list of str
+        The words of the command about to run, as the client runs
+        them.
 
     Returns
     -------
     str or None
         The path as the command has it; None for any other command.
     """
-    words = _command_words(command)
     if not words or words[0] != FIRST_DATA_PROGRAM:
         return None
     files = [word for word in words[1:] if "=" not in word]
-    settings = [word for word in words[1:] if "=" in word]
-    plain = _plain_xtriage_settings()
     if len(files) != 1 or not files[0].lower().endswith(".mtz") \
-            or not os.path.isabs(files[0]) \
-            or not all(word.startswith(plain) for word in settings):
+            or not os.path.isabs(files[0]):
         return None
+    plain = _plain_xtriage_settings()
+    for word in words[1:]:
+        if "=" not in word:
+            continue
+        flags = [flag for flag in plain if word.startswith(flag)]
+        if not flags or not os.path.isfile(word[len(flags[0]):]):
+            return None
     return files[0]
 
 
-def label_command_before_run(command, session,
+def label_command_before_run(command, words, session,
                              context: Optional[Dict[str, Any]] = None
                              ) -> Tuple[str, Optional[ErrorRecovery]]:
     """
@@ -1570,6 +1550,8 @@ def label_command_before_run(command, session,
     ----------
     command : str
         The command about to run.
+    words : list of str
+        Its words, as the client splits it to run it.
     session : object
         The client's session (get_recovery_strategy,
         set_recovery_strategy, data).
@@ -1582,7 +1564,7 @@ def label_command_before_run(command, session,
         (command, recovery): the command with the label added and the
         recovery stored, or the command as it was and None.
     """
-    data_file = _data_file_of_plain_xtriage(command)
+    data_file = _data_file_of_plain_xtriage(words)
     if data_file is None or session.get_recovery_strategy(data_file):
         return command, None
     analyzer = get_analyzer()

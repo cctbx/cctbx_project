@@ -17,6 +17,8 @@ Run with: python tests/tst_data_array_choice_before_run.py
 """
 
 import os
+import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -120,6 +122,15 @@ class _Files(object):
     self.zeros = _write(name("zeros.mtz"), [
       (_array(False, 3.0, value=0.0), "IZERO"),
       (_array(False, 3.0, value=0.0), "IZERO2")])
+    # the tie, in a file without its symmetry records
+    self.no_symmetry = name("nosym.mtz")
+    with open(self.tie, "rb") as f:
+      records = f.read()
+    for key in (b"SYMINF", b"SYMM"):
+      records = re.sub(re.escape(key) + b" [^\x00]{%d}" % (79 - len(key)),
+                       b" " * 80, records)
+    with open(self.no_symmetry, "wb") as f:
+      f.write(records)
     self.sequence = name("seq.fa")
     with open(self.sequence, "w", encoding="utf-8") as f:
       f.write(">a\n" + "ACDEFGHIKLMNPQRSTVWY" * 5 + "\n")
@@ -180,7 +191,9 @@ def test_a_message_only_where_iotbx_finds_a_tie():
   """The message is iotbx's own, with the list of choices and the name
   of the parameter; there is none for a file iotbx reads without help
   (one array, or calculated amplitudes beside measured ones), for a
-  file that is no MTZ file and for one that is not there."""
+  file that is no MTZ file, for one that is not there, and for a file
+  without symmetry, on which phenix.xtriage stops before it selects
+  the data."""
   print("Test: a_message_only_where_iotbx_finds_a_tie")
   if not _have_cctbx():
     print("  SKIPPED (cctbx unavailable)")
@@ -196,7 +209,7 @@ def test_a_message_only_where_iotbx_finds_a_tie():
       assert_true("Please use %s\nto specify" % PARAMETER in message,
                   message)
     for path in (files.calculated, files.one, files.zeros, files.no_mtz,
-                 files.missing, None, ""):
+                 files.missing, files.no_symmetry, None, ""):
       assert_equal(mtz_inspector.ambiguous_data_message(path, PARAMETER),
                    None)
   finally:
@@ -234,8 +247,9 @@ def test_the_message_names_the_choices_xtriage_names():
       assert_equal(choices(message), choices(stop))
     for path in (files.calculated, files.one):
       assert_equal(_xtriage_stop(path), None)
-    stop = _xtriage_stop(files.zeros)
-    assert_true(stop and TIE not in stop, stop)
+    for path in (files.zeros, files.no_symmetry):
+      stop = _xtriage_stop(path)
+      assert_true(stop and TIE not in stop, stop)
   finally:
     files.remove()
   print("  PASSED")
@@ -285,6 +299,17 @@ def _command(*arguments):
   return " ".join((XTRIAGE,) + arguments)
 
 
+def _label(command, session, context=None):
+  """label_command_before_run with the words of the command as the
+  client gives them (its _safe_shlex_split, here for this system)."""
+  try:
+    words = shlex.split(command)
+  except ValueError:
+    words = command.split()
+  return error_analyzer.label_command_before_run(
+    command, words, session, context)
+
+
 def test_the_agents_xtriage_command_gets_the_label():
   """label_command_before_run adds the label of the recovery to a
   phenix.xtriage command of the form the agent builds that would stop,
@@ -298,7 +323,7 @@ def test_the_agents_xtriage_command_gets_the_label():
     return
   files = _Files()
   try:
-    label = error_analyzer.label_command_before_run
+    label = _label
     sequence = "scaling.input.asu_contents.sequence_file=%s" % files.sequence
     for path, for_xtriage in ((files.tie, "I(+)"), (files.lower, "IMEAN")):
       for command in (_command(path), _command(path, sequence),
@@ -313,6 +338,8 @@ def test_the_agents_xtriage_command_gets_the_label():
         assert_equal(kept["flags"][PARAMETER], for_xtriage)
         assert_equal(kept["selected_label"], "IMEAN")
         assert_equal(kept["selected_label_pair"], MERGED)
+        assert_equal(kept["reason"], recovery.reason)
+        assert_true(recovery.reason)
         assert_true(not session.data.get("force_retry_program"))
         assert_equal(session.data["recovery_attempts"][
           "ambiguous_data_labels"]["count"], 1)
@@ -333,17 +360,23 @@ def test_any_other_command_is_left_as_it_is():
   """Nothing is added and nothing stored for a command of another
   program, and for a phenix.xtriage command that is not of the form
   the agent builds: anything that may select the data (a label under
-  any name PHIL accepts, a parameter file, a second reflection file, a
-  file named by a parameter, a space group or unit cell), a path that
-  is not absolute, a file that is no MTZ file, or one on which the
-  program would not stop."""
+  any name PHIL accepts, alone or after a file setting in one
+  argument, a parameter file, a second reflection file, a file named
+  by a parameter, a space group or unit cell), a path that is not
+  absolute, a file that is no MTZ file, or one on which the program
+  would not stop with the tie.  A path with a blank is left as well:
+  the recovery cannot read its choices."""
   print("Test: any_other_command_is_left_as_it_is")
   if not _have_cctbx():
     print("  SKIPPED (cctbx unavailable)")
     return
   files = _Files()
   try:
-    label = error_analyzer.label_command_before_run
+    label = _label
+    blank = os.path.join(files.folder, "my data")
+    os.mkdir(blank)
+    shutil.copy(files.tie, blank)
+    sequence = "scaling.input.asu_contents.sequence_file=%s" % files.sequence
     def beside(name):
       path = os.path.join(files.folder, name)
       with open(path, "w", encoding="utf-8") as f:
@@ -373,31 +406,27 @@ def test_any_other_command_is_left_as_it_is():
       _command(files.tie, "scaling.input.xray_data.space_group=P1"),
       _command(files.tie, "unit_cell=60,70,80,90,90,90"),
       _command(files.tie, "--verbose"),
+      _command(files.tie, "'%s;%s=IMEAN'" % (sequence, PARAMETER)),
+      _command(files.tie, sequence + ".missing"),
+      _command(beside("peak.sca")),
+      _command('"%s"' % os.path.join(blank, "tie.mtz")),
       _command(files.one), _command(files.calculated), _command(files.zeros),
       _command(files.no_mtz), _command(files.missing), _command(),
+      _command(files.no_symmetry),
       _command(files.tie, '"unbalanced'),
-      "", None]
+      ""]
     for command in commands:
       session = _session(files)
       assert_equal(label(command, session), (command, None))
       assert_true(_nothing_stored(session), (command, session.data))
+    # a session that has used up its recoveries of this kind
+    session = _session(files, recovery_attempts={
+      "ambiguous_data_labels": {"count": 3, "files_tried": {}}})
+    assert_equal(label(_command(files.tie), session),
+                 (_command(files.tie), None))
+    assert_true(not session.data.get("recovery_strategies"))
   finally:
     files.remove()
-  print("  PASSED")
-
-
-def test_a_windows_path_is_read_as_the_client_reads_it():
-  """The words of a command are those the client runs: on Windows a
-  path keeps its backslashes, and quotes around a word are removed."""
-  print("Test: a_windows_path_is_read_as_the_client_reads_it")
-  words = error_analyzer._command_words
-  assert_equal(words(r'phenix.xtriage C:\data\tie.mtz', windows=True),
-               ["phenix.xtriage", r"C:\data\tie.mtz"])
-  assert_equal(words(r'phenix.xtriage "C:\my data\tie.mtz"', windows=True),
-               ["phenix.xtriage", r"C:\my data\tie.mtz"])
-  assert_equal(words('phenix.xtriage "/my data/tie.mtz" a=b', windows=False),
-               ["phenix.xtriage", "/my data/tie.mtz", "a=b"])
-  assert_equal(words('phenix.xtriage "unbalanced', windows=False), [])
   print("  PASSED")
 
 
@@ -418,8 +447,7 @@ def test_the_users_request_reaches_the_choice():
         (_session(files, raw_advice=sad), {"project_advice": mr}, "I(+)"),
         (_session(files, raw_advice=mr), {"project_advice": mr}, "IMEAN"),
         (_session(files), None, "IMEAN")):
-      new_command, recovery = error_analyzer.label_command_before_run(
-        _command(files.tie), session, context)
+      new_command, recovery = _label(_command(files.tie), session, context)
       assert_equal(recovery.selected_label, stored_label)
       assert_equal(
         session.get_recovery_strategy(files.tie)["selected_label"],
@@ -438,8 +466,7 @@ def test_the_notice_names_the_label_of_every_program():
     return
   files = _Files()
   try:
-    new_command, recovery = error_analyzer.label_command_before_run(
-      _command(files.tie), _session(files))
+    new_command, recovery = _label(_command(files.tie), _session(files))
     text = "\n".join(error_analyzer.early_choice_notice(recovery))
     assert_true("tie.mtz" in text, text)
     assert_true('%s="I(+)"' % PARAMETER in text, text)
