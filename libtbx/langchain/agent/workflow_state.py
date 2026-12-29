@@ -2309,6 +2309,10 @@ def _known_program_names():
 # first word of a command is read without it.
 _DISPATCHER_SUFFIXES = (".bat", ".exe")
 
+# Words that start another program and can stand before the program
+# of a command ("nice phenix.xtriage data.mtz"), without options.
+_LAUNCHER_WORDS = ("nice", "nohup", "time")
+
 
 def _program_of_entry(program, command):
     """
@@ -2321,7 +2325,8 @@ def _program_of_entry(program, command):
     the model-changing steps (_program_and_arguments: with or without
     a folder and the "phenix." prefix), and without what a dispatcher
     is called after the name on Windows (_DISPATCHER_SUFFIXES:
-    "phenix.refine.bat").  The rest of the command is not read: it
+    "phenix.refine.bat").  Words of a launcher before it are passed
+    over (_LAUNCHER_WORDS).  The rest of the command is not read: it
     can hold a file or a folder named after a program.
 
     Parameters
@@ -2340,7 +2345,10 @@ def _program_of_entry(program, command):
     """
     if _names_program(program):
         return program, True
-    first = _program_and_arguments("", (command or "").lower())[0] or ""
+    text = (command or "").lower()
+    launchers = re.match(
+        r"\s*(?:(?:%s)\s+)*" % "|".join(_LAUNCHER_WORDS), text)
+    first = _program_and_arguments("", text[launchers.end():])[0] or ""
     for suffix in _DISPATCHER_SUFFIXES:
         if first.endswith(suffix):
             first = first[:-len(suffix)]
@@ -2991,7 +2999,11 @@ def _analyze_history(history, ignored_as_before=False):
         # a failure, and the same command, offered again, is ignored
         # again.  Which program an entry is a run of is asked of
         # _set_done_flags, with the result of a run that worked.
-        if ignored_fails and _is_ignored_result(result):
+        # Not where the text of the result is that of a failure all
+        # the same ("IGNORED: Sorry: file not found"): that run
+        # failed before the status was read, and it is tried again.
+        if (ignored_fails and _is_ignored_result(result)
+                and not _is_failed_result(result, ignored_fails=False)):
             _if_completed = {}
             _set_done_flags(_if_completed, combined, "",
                             identity=_program_identity(

@@ -60,6 +60,16 @@ def _entry_changes_model(entry, reports_metrics=False):
     return changes
 
 
+def _entry_failed(entry):
+    """True if the run of a history entry failed
+    (workflow_state._run_failed)."""
+    try:
+        from libtbx.langchain.agent.workflow_state import _run_failed
+    except ImportError:
+        from agent.workflow_state import _run_failed
+    return bool(_run_failed(entry.get("result", ""), entry.get("status")))
+
+
 def derive_metrics_from_history(history):
     """
     Extract metrics from each cycle in history.
@@ -76,7 +86,7 @@ def derive_metrics_from_history(history):
     Returns:
         list: [{cycle, program, r_free, r_work, tfz, llg, resolution, map_cc}, ...]
         An entry made from a dict also has changes_model
-        (_entry_changes_model), read by
+        (_entry_changes_model) and run_failed (_entry_failed), read by
         _validated_since_last_model_change.
     """
     if not history:
@@ -171,6 +181,7 @@ def derive_metrics_from_history(history):
             metrics["changes_model"] = _entry_changes_model(
                 entry, reports_metrics=(metrics["r_free"] is not None or
                                         metrics["map_cc"] is not None))
+            metrics["run_failed"] = _entry_failed(entry)
             metrics_history.append(metrics)
 
     return metrics_history
@@ -335,7 +346,8 @@ def _validated_since_last_model_change(metrics_history,
     Returns:
         bool: True if a run of one of validation_programs is in
         metrics_history with no later run that changes the model.  A
-        validation of an earlier model does not count.  A run changes
+        validation of an earlier model does not count, and neither
+        does one that failed (run_failed).  A run changes
         the model if its entry says so (changes_model, set by
         derive_metrics_from_history: not a prediction alone, and not
         a failed run unless it reports R-free or map CC, which may then
@@ -351,7 +363,8 @@ def _validated_since_last_model_change(metrics_history,
     for metrics in metrics_history:
         program = metrics.get("program")
         if program in validation_programs:
-            validated = True
+            if not metrics.get("run_failed"):
+                validated = True
         elif validated:
             changes = metrics.get("changes_model")
             if changes is None:

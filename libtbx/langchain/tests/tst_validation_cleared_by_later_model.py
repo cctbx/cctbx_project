@@ -639,6 +639,30 @@ def test_refine_first_run_is_unchanged():
   print("  PASSED")
 
 
+def test_a_failed_validation_is_no_validation():
+  """In the metrics history a validation that failed does not count:
+  with a later refinement that the client ignored (it changes no
+  model, so it clears nothing) the run would end as validated."""
+  from agent.metrics_analyzer import (
+    derive_metrics_from_history, _validated_since_last_model_change)
+  def validated(history):
+    return _validated_since_last_model_change(
+      derive_metrics_from_history(history), ["phenix.molprobity"])
+  start = [XTRIAGE, _refine(0.18, 1)]
+  ignored = _refine(None, 2, result="IGNORED: Unrecognized parameter")
+  for failed in ({"result": "FAILED: Sorry: no model"},
+                 {"result": "", "status": "FAILED"},
+                 {"result": "IGNORED: Sorry: no model"}):
+    bad = dict(_molprobity(), **failed)
+    assert_equal(validated(start + [bad]), False, repr(failed))
+    assert_equal(validated(start + [bad, ignored]), False, repr(failed))
+    # a validation that ran, before or after it, still counts
+    assert_equal(validated(start + [_molprobity(), bad]), True)
+    assert_equal(validated(start + [bad, _molprobity()]), True)
+  assert_equal(validated(start + [_molprobity(), ignored]), True)
+  print("  PASSED")
+
+
 # =============================================================================
 # RUN ALL TESTS
 # =============================================================================

@@ -605,7 +605,8 @@ also where the older reading would have offered another (but for the
 one case above: AutoSol skipped and a program that the user names).
 And one skip
 is not read as before: autosol skipped where the data files are on
-the server's disk. There the file says whether it holds phases.
+the server's disk and could be read. There the file says whether it
+holds phases.
 One rule is separate and unchanged: with a model file present, a skip
 of Phaser or autosol is taken as "the model is placed".
 

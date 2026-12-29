@@ -594,8 +594,10 @@ def test_each_program_sets_its_own_done_flag():
       continue
     # no program name: the first word of the command says which
     # program ran, with or without a folder before it ...
+    # ... or the word of a launcher (nice, nohup, time)
     for start in ("", "/opt/phenix/build/bin/", "/opt/my\\ tools/bin/",
-                  "'/opt/my tools/bin/'", "C:\\Phenix\\bin\\"):
+                  "'/opt/my tools/bin/'", "C:\\Phenix\\bin\\",
+                  "nice ", "nohup nice ", "time /opt/phenix/build/bin/"):
       for info in (_info(("", start + command)), _info(start + command),
                    _info(("unknown", start + command))):
         assert_true(info[rule["flag"]],
@@ -604,7 +606,7 @@ def test_each_program_sets_its_own_done_flag():
           assert_equal(info[rule["count_field"]], 1, start + command)
     # ... and behind another first word the command is not read for
     # what ran
-    for start in ("nice ", "sh run.sh ", "time -p ", "x", "phenix.x "):
+    for start in ("sh run.sh ", "time -p ", "x", "phenix.x "):
       for info in (_info(("", start + command)), _info(start + command),
                    _info(("unknown", start + command))):
         assert_false(info[rule["flag"]],
@@ -622,7 +624,7 @@ def test_each_program_sets_its_own_done_flag():
   for info in (
       _info(("phenix.autobuild", "phenix.autobuild d.mtz seq.fa")),
       _info(("", "phenix.autobuild d.mtz seq.fa")),
-      _info(("", "nice phenix.autobuild d.mtz maps_only=True")),
+      _info(("", "sh run.sh phenix.autobuild d.mtz maps_only=True")),
       _info(("phenix.table_one", "phenix.table_one maps_only=True")),
       _info(("phenix.table_one",
              "phenix.table_one autobuild/m.pdb maps_only=True"))):
@@ -633,8 +635,8 @@ def test_each_program_sets_its_own_done_flag():
                _info(("", build)), _info(build), _info(("none", build))):
     assert_true(info["predict_done"])
     assert_true(info["predict_full_done"])
-  for info in (_info(("", "nice " + build)), _info("nice " + build),
-               _info(("none", "nice " + build))):
+  for info in (_info(("", "sh x " + build)), _info("sh x " + build),
+               _info(("none", "sh x " + build))):
     assert_false(info["predict_done"])
     assert_false(info["predict_full_done"])
   # a rule with an exclusion: real-space refinement is no phenix.refine
@@ -1389,6 +1391,14 @@ def test_a_validation_after_a_refinement_is_read_by_the_same_rule():
     assert_false(info.get("xtriage_done"), runs)
     assert_equal(sorted(info.get("analysis_not_completed")), ["xtriage_done"],
                  runs)
+  # ... unless its text is that of a failure all the same (the client
+  # writes "IGNORED: <error message>" for a file that is not found):
+  # that run failed before the status was read, and it is tried again
+  for text in ("IGNORED: Sorry: file not found: wrong.mtz",
+               "IGNORED: FAILED: no such file"):
+    info = _analyze_history([dict(unread, result=text)])
+    assert_false(info.get("xtriage_done"), text)
+    assert_equal(sorted(info.get("analysis_not_completed")), [], text)
   # ... and for the placement check (the second pass): the check
   # of a program that is given up is read as before, where an
   # entry with the metrics of a comparison was a check that ran

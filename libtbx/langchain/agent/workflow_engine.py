@@ -92,8 +92,9 @@ def phases_exist(context):
     autosol" with such a file says that the phases are there already.
     The file alone, with no skip of autosol, is not read that way.
 
-    Where the data files are not on this disk, a file with phases is
-    known by its name only.  A session that would otherwise have
+    Where the data files are not on this disk, or cannot be read
+    there, a file with phases is known by its name only.  A session
+    that would otherwise have
     nothing to run is then given the older reading of the skip, that
     the phases are in the data: in that reading the skip is not
     listed in context["done_by_skip"] (build_context,
@@ -114,6 +115,37 @@ def phases_exist(context):
         return True
     skipped = "autosol_done" in (context.get("done_by_skip") or ())
     return bool(skipped and context.get("has_phased_data_mtz"))
+
+
+def data_content_is_known(files):
+    """True when every data MTZ file of a session was read.
+
+    Then a file with phases is known by its content.  A file that is
+    not on this disk, or cannot be read there
+    (workflow_state._mtz_facts gives None), may hold phases under
+    any name.
+
+    Parameters
+    ----------
+    files : dict
+        The categorized files of the session.
+
+    Returns
+    -------
+    bool
+        False with no data MTZ file.
+    """
+    try:
+        from libtbx.langchain.agent import workflow_state
+    except ImportError:
+        from agent import workflow_state
+    data = (files or {}).get("data_mtz") or []
+    if not data:
+        return False
+    for path in data:
+        if workflow_state._mtz_facts(path) is None:
+            return False
+    return True
 
 
 class WorkflowEngine:
@@ -149,7 +181,8 @@ class WorkflowEngine:
                 program the user skips counts as one that ran (its
                 done flag is not listed in context["done_by_skip"]).
                 Not for a skipped autosol where the data files are on
-                this disk: whether they hold phases is then known.
+                this disk and were read (data_content_is_known):
+                whether they hold phases is then known.
                 A ligand that came with an input model
                 (input_has_ligand) then counts as a ligand fitted in
                 this session (has_ligand_fit).
@@ -418,7 +451,8 @@ class WorkflowEngine:
                         context[done_flag] = True
                         if (not read_as_before
                                 or (done_flag == "autosol_done"
-                                    and files_local)):
+                                    and files_local
+                                    and data_content_is_known(files))):
                             context["done_by_skip"].append(done_flag)
         else:
             context["use_mr_sad"] = False

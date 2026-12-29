@@ -522,13 +522,22 @@ def test_a_skipped_autosol_with_phases_supplied_builds():
              ("xray_has_phases", ["phenix.autobuild"])),
             (["/d/ha_phased.mtz", "/d/sequence.fa"], True,
              ("xray_has_phases", ["phenix.autobuild"])),
+            # (a data file that cannot be read may hold phases)
             (["/d/data.mtz", "/d/sequence.fa"], True,
-             ("xray_analyzed", ["STOP"]))):
+             ("xray_has_phases", ["phenix.autobuild"]))):
         state = detect_workflow_state(
             history, files, files_local=local,
             directives={"workflow_preferences": {"skip_programs": [
                 "phenix.autosol", "phenix.predict_and_build"]}})
         assert_equal((state["state"], state["valid_programs"]), expected)
+    # ... and one that was read and holds none gives none
+    with _data_read_without_phases():
+        state = detect_workflow_state(
+            history, ["/d/data.mtz", "/d/sequence.fa"], files_local=True,
+            directives={"workflow_preferences": {"skip_programs": [
+                "phenix.autosol", "phenix.predict_and_build"]}})
+    assert_equal((state["state"], state["valid_programs"]),
+                 ("xray_analyzed", ["STOP"]))
 
 
 def _server_session(files, skip, local=False, stop_after=None):
@@ -566,9 +575,34 @@ def _server_session(files, skip, local=False, stop_after=None):
     return state["state"], state["valid_programs"], state
 
 
+class _data_read_without_phases(object):
+    """While this is entered, every MTZ file is one that was read and
+    holds observations and no phases (workflow_state._mtz_facts)."""
+
+    FACTS = {"observations": True, "phases": False,
+             "rfree_flags": False, "flags_only": False}
+
+    def __enter__(self):
+        self.kept = []
+        for name, module in sorted(sys.modules.items()):
+            if name.endswith("agent.workflow_state") and module:
+                self.kept.append((module, module._mtz_facts))
+                module._mtz_facts = self.facts
+
+    def facts(self, filepath):
+        if str(filepath).lower().endswith(".mtz"):
+            return dict(self.FACTS)
+        return None
+
+    def __exit__(self, *error):
+        for module, function in self.kept:
+            module._mtz_facts = function
+
+
 def test_a_skipped_autosol_where_the_data_cannot_be_read():
-    """Where the data files are not on this disk, phases are known by
-    the name of the file only.  A session with autosol skipped that
+    """Where the data files are not on this disk, or cannot be read
+    there, phases are known by the name of the file only.  A session
+    with autosol skipped that
     would end with nothing to offer builds from the data, as it did
     before a skipped program was told from one that ran: the phases
     can be in a file of any name.  With another way on (a model, a
@@ -588,9 +622,15 @@ def test_a_skipped_autosol_where_the_data_cannot_be_read():
         accepted, why = validate_program_choice(
             "phenix.autobuild", workflow_state)
         assert_true(accepted, why)
-        # ... and not where the files are on this disk: a file with
-        # phases is then known by its content
+        # ... the same where the files are said to be on this disk
+        # and the data file cannot be read there
         local = _server_session(files, skip, local=True)
+        assert_equal(local[:2], builds, (files, skip))
+        assert_true(local[2].get("read_as_before"))
+        # ... and not where it was read: a file with phases is then
+        # known by its content
+        with _data_read_without_phases():
+            local = _server_session(files, skip, local=True)
         assert_equal(local[:2], ("xray_analyzed", ["STOP"]), (files, skip))
         assert_false(local[2].get("read_as_before"))
     # another way on: the skip gives no phases, on the server either
@@ -626,7 +666,8 @@ def test_a_skipped_autosol_where_the_data_cannot_be_read():
         assert_equal((state, programs), builds, (files, skip))
         assert_true(
             workflow_state.get("read_as_before"))
-        local = _server_session(files, skip, local=True)
+        with _data_read_without_phases():
+            local = _server_session(files, skip, local=True)
         assert_equal(local[1], ["STOP"], (files, skip))
     # A skip of autosol gives phases only in the older reading (the
     # skip is then not listed), or with a file known to hold phases
@@ -677,8 +718,9 @@ def test_a_skipped_autosol_where_the_data_cannot_be_read():
             ([data, seq], [autosol, predict], "phenix.xtriage"),
             ([seq], [autosol, predict], None)):
         held = _server_session(files, skip, stop_after=stop_after)
-        local = _server_session(files, skip, local=True,
-                                stop_after=stop_after)
+        with _data_read_without_phases():
+            local = _server_session(files, skip, local=True,
+                                    stop_after=stop_after)
         assert_equal(held[1], ["STOP"], (files, skip, stop_after))
         assert_equal(held[:2], local[:2], (files, skip, stop_after))
         assert_false(held[2].get("read_as_before"),
@@ -786,9 +828,14 @@ def test_a_skipped_autosol_and_a_program_that_the_user_names():
              builds)):
         assert_equal(_state_read(done, files, directives), expected,
                      (files, directives))
-        # ... and not where the files are on this disk: whether the
-        # data hold phases is then known
-        local = _state_read(done, files, directives, local=True)
+        # ... also where the files are said to be on this disk and
+        # the data file cannot be read there
+        assert_equal(_state_read(done, files, directives, local=True),
+                     expected, (files, directives))
+        # ... and not where it was read: whether the data hold phases
+        # is then known
+        with _data_read_without_phases():
+            local = _state_read(done, files, directives, local=True)
         assert_false(local[2], (files, directives))
         assert_not_in(autobuild, [
             program for program in local[1]
