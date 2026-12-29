@@ -24,6 +24,7 @@ Usage:
 
 from __future__ import absolute_import, division, print_function
 
+import bisect
 import re
 
 try:
@@ -595,38 +596,140 @@ _TASK_TRIGGERS = [
 
 # Order matters: more specific patterns first.
 # MR-SAD must come before MR to avoid false match.
+class _OnOneLine(object):
+    """A word, anything after it on its line, and what follows:
+    found where re.search finds first + ".*" + then (without regard
+    to case), in a time that grows with the length of the text.
+
+    One search of such a pattern tries, from every place where the
+    word stands, every place after it on the line: on one long line
+    with the word many times that is the square of the length (34 s
+    for 90 kB).  Here what follows is looked for once, and of a line
+    only its first word counts: what cannot be reached from the
+    first cannot be reached from a later one on the same line."""
+
+    def __init__(self, first, then):
+        self.pattern = first + ".*" + then
+        self._first = re.compile(first, re.IGNORECASE)
+        self._then = re.compile("(?=" + then + ")", re.IGNORECASE)
+
+    def search(self, text):
+        """True if the pattern is found in the text."""
+        follows = None
+        read_to = 0
+        for word in self._first.finditer(text):
+            if word.start() < read_to:
+                continue
+            if follows is None:
+                follows = [f.start() for f in self._then.finditer(text)]
+                if not follows:
+                    return False
+            # ("." is anything but a line feed)
+            line_end = text.find("\n", word.end())
+            if line_end < 0:
+                line_end = len(text)
+            at = bisect.bisect_left(follows, word.end())
+            if at < len(follows) and follows[at] <= line_end:
+                return True
+            read_to = line_end + 1
+        return False
+
+
+_GAP = ".*"
+_PIECES_OF = {}
+
+
+def found_with_gaps(pattern, text):
+    """True where re.search finds the pattern in the text (without
+    regard to case), for a pattern of pieces with ".*" between them
+    ("build.*model.*map"), in a time that grows with the length of
+    the text and not with its square or cube.  A pattern without
+    ".*" is searched as it is.
+
+    The pieces must not hold ".*" inside a group, and each piece but
+    the last must end at one place for each place where it starts
+    (a word, not "a\s*"): the patterns of extract_directives_simple
+    are so.  Read from the last piece back: a place of a piece
+    counts where, after its end and before the end of that line, a
+    place of the next piece counts."""
+    pieces = _PIECES_OF.get(pattern)
+    if pieces is None:
+        parts = pattern.split(_GAP)
+        if len(parts) == 1:
+            pieces = [re.compile(pattern, re.IGNORECASE)]
+        else:
+            pieces = [re.compile("(?=(" + part + "))", re.IGNORECASE)
+                      for part in parts]
+        _PIECES_OF[pattern] = pieces
+    if len(pieces) == 1:
+        return pieces[0].search(text) is not None
+    # (where the next piece may start: sorted)
+    later = None
+    for piece in reversed(pieces):
+        places = []
+        line_from, line_end = 0, -1
+        for found in piece.finditer(text):
+            if later is None:
+                places.append(found.start())
+                continue
+            end = found.end(1)
+            if not line_from <= end <= line_end:
+                # ("." is anything but a line feed)
+                line_from = end
+                line_end = text.find("\n", end)
+                if line_end < 0:
+                    line_end = len(text)
+            at = bisect.bisect_left(later, end)
+            if at < len(later) and later[at] <= line_end:
+                places.append(found.start())
+        if not places:
+            return False
+        later = places
+    return True
+
+
+def _method_pattern(pattern):
+    """What is searched for a pattern of _METHOD_CONSTRAINTS: the
+    pattern itself (without regard to case), or, for a word, what
+    follows it on its line: an _OnOneLine."""
+    if isinstance(pattern, tuple):
+        return _OnOneLine(*pattern)
+    return re.compile(pattern, re.IGNORECASE)
+
+
+# A method is named with a word for solving and, after it on the
+# same line, "with" and the method (a pair: the word, and what
+# follows), or with "use" or "try" and the method (one pattern).
+_SOLVE = r"(?:solve|determine)"
+_WITH = r"(?:with|using|by|via)"
 _METHOD_CONSTRAINTS = [
-    ("mr_sad", [
-        r"(?:solve|determine).*(?:with|using|by|via)"
-        r"\s+MR[- ]?SAD",
-        r"(?:use|try)\s+MR[- ]?SAD",
-    ]),
-    ("predict_and_build", [
-        r"(?:solve|determine).*(?:with|using|by|via)"
-        r"\s+predict.?and.?build",
-        r"(?:use|try)\s+predict.?and.?build",
-    ]),
-    ("molecular_replacement", [
-        r"(?:solve|determine).*(?:with|using|by|via)"
-        r"\s+(?:molecular\s+replacement|phaser)",
-        r"(?:use|try)\s+molecular\s+replacement",
-        # MR alone — but not MR-SAD (already matched above)
-        r"(?:solve|determine).*(?:with|using|by|via)"
-        r"\s+MR(?![- ]?SAD)\b" + NOT_IN_A_FILE_NAME,
-        r"(?:use|try)\s+MR(?![- ]?SAD)\b" + NOT_IN_A_FILE_NAME,
-    ]),
-    ("sad_phasing", [
-        r"(?:solve|determine).*(?:with|using|by|via)"
-        r"\s+(?:SAD|Se-?SAD|S-?SAD)",
-        r"(?:use|try)\s+SAD\s+phasing",
-        r"(?:solve|determine).*(?:with|using|by)"
-        r"\s+anomalous",
-    ]),
-    ("mad_phasing", [
-        r"(?:solve|determine).*(?:with|using|by|via)"
-        r"\s+MAD",
-        r"(?:use|try)\s+MAD\s+phasing",
-    ]),
+    (method, [_method_pattern(pattern) for pattern in patterns])
+    for method, patterns in (
+        ("mr_sad", [
+            (_SOLVE, _WITH + r"\s+MR[- ]?SAD"),
+            r"(?:use|try)\s+MR[- ]?SAD",
+        ]),
+        ("predict_and_build", [
+            (_SOLVE, _WITH + r"\s+predict.?and.?build"),
+            r"(?:use|try)\s+predict.?and.?build",
+        ]),
+        ("molecular_replacement", [
+            (_SOLVE, _WITH + r"\s+(?:molecular\s+replacement|phaser)"),
+            r"(?:use|try)\s+molecular\s+replacement",
+            # MR alone — but not MR-SAD (already matched above)
+            (_SOLVE, _WITH + r"\s+MR(?![- ]?SAD)\b" + NOT_IN_A_FILE_NAME),
+            r"(?:use|try)\s+MR(?![- ]?SAD)\b" + NOT_IN_A_FILE_NAME,
+        ]),
+        ("sad_phasing", [
+            (_SOLVE, _WITH + r"\s+(?:SAD|Se-?SAD|S-?SAD)"),
+            r"(?:use|try)\s+SAD\s+phasing",
+            (_SOLVE, r"(?:with|using|by)\s+anomalous"),
+        ]),
+        ("mad_phasing", [
+            (_SOLVE, _WITH + r"\s+MAD"),
+            r"(?:use|try)\s+MAD\s+phasing",
+        ]),
+    )
 ]
 
 # ================================================================
@@ -924,8 +1027,7 @@ def _detect_method_constraint(advice_lower):
     """
     for method, patterns in _METHOD_CONSTRAINTS:
         for pattern in patterns:
-            if re.search(pattern, advice_lower,
-                         re.IGNORECASE):
+            if pattern.search(advice_lower):
                 return method, (
                     "Solve-constrained: method=%s"
                     % method)
