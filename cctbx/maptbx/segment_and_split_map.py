@@ -682,11 +682,18 @@ master_phil = iotbx.phil.parse("""
        .help = Restrict box map to be inside full map (required for cryo-EM data).\
                Default is True if use_sg_symmetry = False.
 
-     restrict_z_turns_for_helical_symmetry = 1
+     restrict_z_turns_for_helical_symmetry = 1000
        .type = float
        .short_caption = Restrict Z turns for helical symmetry
        .help = Restrict Z turns for helical symmetry.  Number of \
-               turns of helix going each direction in Z is specified.
+               turns of helix going each direction in Z is specified. \
+               The default is more turns than a map normally has, so \
+               that in practice nothing is cut unless you set a smaller \
+               number. Not used \
+               if restrict_z_distance_for_helical_symmetry is set, \
+               if an au box is selected (select_au_box, the default \
+               with n_ops_to_use_au_box or more operators), if bounds \
+               are given, or if density_select = False.
 
      restrict_z_distance_for_helical_symmetry = None
        .type = float
@@ -4724,9 +4731,44 @@ def estimate_expand_size(
       nn, nn*abc[0]/N_[0]), file = out)
     return max(minimum_expand_size, nn)
 
-def get_max_z_range_for_helical_symmetry(params, out = sys.stdout):
-  """Identify maximum z range to consider for helical symmetry based on
-  params.map_modification.restrict_z_turns_for_helical_symmetry"""
+def get_max_z_range_for_helical_symmetry(params, out = sys.stdout,
+    min_rise = 0.1, min_rise_fraction = 0.001):
+  """Return the distance along z to keep on each side of the middle of the
+  density for helical symmetry.
+
+  This is restrict_z_distance_for_helical_symmetry if it is set, otherwise
+  restrict_z_turns_for_helical_symmetry times the pitch (A for a full
+  turn). The pitch comes from the rotation angle of one step of the helix
+  and the part of its translation along the rotation axis; for a tilted
+  axis, the z component of that part is used. It does not depend on where
+  the helix axis is. If the step is 0.1 degrees or less, or if the rise
+  along z is no more than min_rise or than min_rise_fraction of the whole
+  translation, the whole length of the translation is used as the rise
+  and the angle is taken from two elements of the matrix (at least 0.1
+  degrees); the result then depends on where the axis is.
+
+  Parameters
+  ----------
+  params : libtbx.phil.scope_extract
+    segment_and_split_map parameters (the symmetry file and the two
+    restrict_z parameters).
+  out : file-like
+    Log.
+  min_rise : float
+    A rise along z of this many A or less is taken as the rounding of
+    operators without a rise along z (part of a ring, or an axis across
+    z).
+  min_rise_fraction : float
+    So is a rise along z of this fraction of the whole translation of the
+    step or less (rounding of a file with 4 decimals, for an axis far
+    from the origin).
+
+  Returns
+  -------
+  float or None
+    The distance (A). None if there is no symmetry file, if the symmetry
+    is not helical along z, or if no number of turns is set.
+  """
 
   if not params.input_files.ncs_file: return
   ncs_obj, dummy_tracking_data = get_ncs(params = params, out = out)
@@ -4740,11 +4782,29 @@ def get_max_z_range_for_helical_symmetry(params, out = sys.stdout):
   print("Maximum of %7.1f turns up and down in Z allowed..." %(
      params.map_modification.restrict_z_turns_for_helical_symmetry), file = out)
   r, t = ncs_obj.ncs_groups()[0].helix_rt_forwards()
-  cost = r[0]
-  sint = r[1]
   import math
-  theta = abs(180.*math.atan2(sint, cost)/3.14159)
+  # used if there is no rise along z: the whole translation of a step, and
+  # the angle from two matrix elements
   trans = abs(t)
+  theta = abs(math.degrees(math.atan2(r[1], r[0])))
+  # angle of the rotation about its own axis (right for a tilted axis too),
+  # from its antisymmetric part and its trace (the trace alone, as in
+  # the angle of r3_rotation_axis_and_angle_from_matrix, is not accurate
+  # for a small angle read from a file)
+  sint = 0.5*matrix.col((r[7]-r[5], r[2]-r[6], r[3]-r[1])).length()
+  angle = math.degrees(math.atan2(sint, 0.5*(r[0]+r[4]+r[8]-1.)))
+  if angle > 0.1:
+    # t also has the offset of the helix axis: the rise is its part along
+    # the rotation axis, taken along z (the same, unless the axis is
+    # tilted; is_helical_along_z accepts some tilted axes, and
+    # get_helix_parameters assumes z)
+    from scitbx.math import r3_rotation_axis_and_angle_from_matrix
+    axis = r3_rotation_axis_and_angle_from_matrix(r).axis
+    rise = abs(matrix.col(axis).dot(matrix.col(t))*axis[2])
+    # a smaller rise is rounding of operators without a rise along z
+    if rise > max(min_rise, min_rise_fraction*trans):
+      trans = rise
+      theta = angle
   pitch = trans*360./max(0.1, theta)
   max_z = params.map_modification.restrict_z_turns_for_helical_symmetry*pitch
   print("Z-values restricted to +/- %7.1f A" %(max_z), file = out)
@@ -5558,7 +5618,10 @@ def get_params(args, map_data = None, crystal_symmetry = None,
   # Save center of map
   map_symmetry_center = get_center_of_map(map_data, crystal_symmetry)
 
-  # Check for helical ncs...if present we may try to cut map at +/- 1 turn
+  # Check for helical ncs...if present we may try to cut map at +/- the
+  # number of turns asked for (the default cuts practically nothing; it is
+  # not None, as the second boxing also selects the operators that stay in
+  # the box)
   params.map_modification.restrict_z_distance_for_helical_symmetry = \
      get_max_z_range_for_helical_symmetry(params, out = out)
 
