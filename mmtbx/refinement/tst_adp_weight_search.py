@@ -194,7 +194,7 @@ def get_inputs(optimize_adp_weight, wx):
 
 def run_refine_adp(optimize_adp_weight, wx = 1., weight_scale_start = None,
       weight_scale_confirmed = False, high_resolution = False,
-      start_preferred = False):
+      start_preferred = False, failing = False):
   model, fmodels, target_weights, all_params = get_inputs(
     optimize_adp_weight = optimize_adp_weight, wx = wx)
   if(high_resolution):
@@ -211,6 +211,11 @@ def run_refine_adp(optimize_adp_weight, wx = 1., weight_scale_start = None,
           scale_start = scale_start, d_min = d_min, **kwds)
         assert w_best is not None
         return results, w_start, w_start
+  if(failing):
+    # as if no trial gave a result
+    class recording(recording):
+      def try_weights(self, weights, nproc, parallel, print_stats=True):
+        return [None]*len(weights)
   refine_adp_recording.tried = []
   log = StringIO()
   o = recording(
@@ -283,6 +288,12 @@ def exercise_refine_adp():
     assert approx_equal(w.wx_scale, 1)
     assert log.count("Best ADP weight") == 1
     assert log.count("ADP weight search is not repeated") == 1
+  # the refinement with a confirmed scale gives no result: no scale, and
+  # nothing confirmed
+  o, w, log = run_refine_adp(Auto, wx = wx, weight_scale_start = 4.,
+    weight_scale_confirmed = True, high_resolution = True, failing = True)
+  assert o.weight_scale is None
+  assert o.weight_scale_confirmed is False
   # the same with the search asked for (True): it is always done
   o, w, log = run_refine_adp(True, wx = wx, weight_scale_start = 4.,
     weight_scale_confirmed = True)

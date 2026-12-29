@@ -201,6 +201,22 @@ def exercise_rule():
             assert not key in scales
             n[1] += 1
         assert min(n) > 1, n
+  # factor 1 (what phenix.refine passes if the weight of restraints is not
+  # reduced): outliers keep their weight the first time, then get more
+  model = get_model()
+  bonds, angles = deviations(model)
+  assert model.scale_restraints(factor = 1.)
+  rsm = model.rsm
+  assert len(rsm.bond_scales) == 0 and len(rsm.angle_scales) == 0
+  assert model.scale_restraints(factor = 1.)
+  rsm = model.rsm
+  for d, limit, scales in [
+        (bonds,  o.bond_outlier_limit,  rsm.bond_scales),
+        (angles, o.angle_outlier_limit, rsm.angle_scales)]:
+    outliers = [key for key in d if d[key] > limit]
+    assert sorted(scales.keys()) == sorted(outliers)
+    for key in outliers:
+      assert approx_equal(scales[key], rsm.repeat_outlier_factor)
   # a factor that would make weights smaller is not accepted
   try: model.rsm.scale(factor = 0.5)
   except AssertionError: pass
