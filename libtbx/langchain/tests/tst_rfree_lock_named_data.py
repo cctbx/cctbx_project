@@ -565,10 +565,12 @@ NEUTRAL = ROOT + "/run/AutoSol_run_1_/my_data.mtz"
 
 
 def _built(program, files, named, lock=LOCK, files_local=False,
-           capabilities=("voyager_mr",), categories_by_name=False):
+           capabilities=("voyager_mr",), categories_by_name=False,
+           recovery=None):
   """Build a command from these files, with the categories the agent
   gives them (categories_by_name: the ones it gives them where it
-  cannot read them, for files on disk that are empty).  Returns
+  cannot read them, for files on disk that are empty; recovery: the
+  recovery strategies of the session, by file).  Returns
   (command, log lines, notes to the user, the builder)."""
   from agent.command_builder import CommandBuilder, CommandContext
   from agent.workflow_state import _categorize_files
@@ -585,12 +587,27 @@ def _built(program, files, named, lock=LOCK, files_local=False,
     "files_local": files_local,
     "corrected_files": named,
   }
+  if recovery:
+    state["session_info"]["recovery_strategies"] = recovery
   context = CommandContext.from_state(state)
   logs = []
   context.log = logs.append
   builder = CommandBuilder()
   command = builder.build(program, list(files), context)
   return command, logs, list(builder._user_notes), builder
+
+
+def _held_up(program, command, lock, data_on_disk=True):
+  """A data file is named and the locked file is found to be gone.
+  phenix.refine gets no command.  phenix.autobuild, which takes the
+  locked file beside the data file, gets its command, without the
+  locked file where the named data file is seen on disk."""
+  if program in KEEP:
+    assert_true(command is None, "%s: %r" % (program, command))
+  else:
+    assert_true(command is not None, program)
+    if data_on_disk:
+      assert_true(lock not in _values(command), command)
 
 
 def test_a_named_phased_file_stays_the_data_file():
@@ -782,10 +799,11 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
       assert_true(not os.path.exists(lock))
       command, logs, notes, builder = _built(
         program, files, named, lock=lock, files_local=True)
-      assert_true(command is None, "%s: %r" % (program, command))
-      assert_equal(builder._last_missing_slots, [
-        "the locked R-free flag file %s (not found: put it back to keep "
-        "the test set of this session)" % lock], program)
+      _held_up(program, command, lock)
+      if program in KEEP:
+        assert_equal(builder._last_missing_slots, [
+          "the locked R-free flag file %s (not found: put it back to "
+          "keep the test set of this session)" % lock], program)
       assert_true(any("the locked R-free flag file %s is not found"
                       % lock in line for line in logs), logs)
       # on the server the same names cannot be looked at: as before
@@ -809,7 +827,7 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
         command, logs, notes, builder = _built(
           program, files + [gone], {"data_mtz": several, "model": model},
           lock=lock, files_local=True)
-        assert_true(command is None, "%s: %r" % (program, command))
+        _held_up(program, command, lock)
         assert_true(any("the locked R-free flag file %s is not found"
                         % lock in line for line in logs), logs)
       # the named data file is not on disk either, but the model is:
@@ -818,7 +836,7 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
       command, logs, notes, builder = _built(
         program, [gone, seq, model], {"data_mtz": gone, "model": model},
         lock=lock, files_local=True)
-      assert_true(command is None, "%s: %r" % (program, command))
+      _held_up(program, command, lock, data_on_disk=False)
       # no file of the command is on disk: nothing is known, as before
       gone_model = os.path.join(folder, "no_such_model.pdb")
       gone_seq = os.path.join(folder, "no_such_seq.fa")
@@ -908,13 +926,13 @@ def test_a_locked_file_that_is_gone_is_not_put_in():
           program, [linked_data, seq_w, model_w],
           {"data_mtz": linked_data, "model": model_w}, lock=gone_lock,
           files_local=True)
-        assert_true(command is None, "%s: %r" % (program, command))
+        _held_up(program, command, gone_lock)
         # ... also where it is the one file of the command on disk
         command, logs, notes, builder = _built(
           program, [linked_data, gone_seq, gone_model],
           {"data_mtz": linked_data, "model": gone_model}, lock=gone_lock,
           files_local=True)
-        assert_true(command is None, "%s: %r" % (program, command))
+        _held_up(program, command, gone_lock)
       # A named file that is there and has the file name of a locked
       # file that is gone (here the path that abspath makes of it):
       # it is taken for the locked file in another place, and stays
@@ -1065,9 +1083,12 @@ def test_which_commands_a_gone_locked_file_holds_up():
                                "restraints": [gone_cif]}), False)
     # another data file, which the locked one would replace
     assert_equal(gone(refine, {"model": model, "data_mtz": data}), True)
-    # ... or stand beside, as the file for refinement
+    # (not for a program that takes the locked file beside its data
+    # file: the named data file is its data file whatever is locked)
     assert_equal(gone("phenix.autobuild",
-                      {"model": model, "data_mtz": data}), True)
+                      {"model": model, "data_mtz": data}), False)
+    assert_equal(gone("phenix.autobuild",
+                      {"model": model, "data_mtz": lock}), True)
     assert_equal(gone(refine, {"model": gone_model,
                                "hkl_file": [gone_cif, data]}), True)
     # ... not for a program that keeps the data file it was given
@@ -1168,10 +1189,12 @@ def test_which_commands_a_gone_locked_file_holds_up():
 def test_the_fallback_does_not_put_a_gone_locked_file_back():
   """Build, validate and the fallback of the graph, with
   phenix.autobuild the only program that can run: the build with a
-  named data file gives no command and names the locked file; after
-  the third failure the fallback, which lets the builder choose the
-  files, gives no phenix.autobuild command with the file that is gone
-  but stops, and the reason names the file."""
+  named data file gives the command for that file, without the locked
+  file that is gone (this session has no phases, so validate turns
+  the command down); after the third failure the fallback, which lets
+  the builder choose the files, gives no phenix.autobuild command
+  with the file that is gone but stops, and the reason names the
+  file."""
   print("Test: the_fallback_does_not_put_a_gone_locked_file_back")
   from agent import graph_nodes
   from agent.workflow_state import _categorize_files
@@ -1202,8 +1225,9 @@ def test_the_fallback_does_not_put_a_gone_locked_file_back():
     data, seq, model, lock = _session_on_disk(folder)
     files = [data, seq, model]
     built, checked, final = run(files, data, lock, True)
-    assert_true(not built.get("command"), built.get("command"))
-    assert_in(lock, built.get("validation_error") or "")
+    assert_in("data=" + data, _words(built.get("command")))
+    assert_true(lock not in _values(built.get("command")),
+                built.get("command"))
     command = final.get("command") or ""
     assert_true(lock not in command, command)
     assert_true(not command.startswith(AUTO + " "), command)
@@ -1309,11 +1333,14 @@ def test_a_gone_locked_file_that_is_the_only_file_of_the_command():
     gone_too = os.path.join(folder, "none", "other.pdb")
     is_gone = CommandBuilder()._locked_file_is_gone
     for program, session, expected in (
-        ("phenix.autobuild", [model], True),
+        ("phenix.refine", [model], True),
         ("phenix.refine", [gone_too, model], True),
-        ("phenix.autobuild", [gone_too], False),
-        ("phenix.autobuild", [], False),
-        ("phenix.autobuild", None, False),
+        ("phenix.refine", [gone_too], False),
+        ("phenix.refine", [], False),
+        ("phenix.refine", None, False),
+        # a program that takes the locked file beside its data file
+        # is not held up by a named data file
+        ("phenix.autobuild", [model], False),
         # a program that keeps the data it was given
         ("phenix.xtriage", [model], False)):
       assert_equal(is_gone(program, chosen, context, session), expected,
@@ -1371,6 +1398,72 @@ def test_the_fallback_gives_no_command_of_a_gone_locked_file_alone():
     assert_equal(_words(final.get("command")), [XTRIAGE, lock])
   finally:
     shutil.rmtree(folder)
+  print("  PASSED")
+
+
+def test_a_gone_locked_file_does_not_hold_up_a_named_data_file_beside_it():
+  """phenix.autobuild takes the locked file beside the data file.
+  Where the locked file is found to be gone and a data file is named,
+  the command is the one built with no file locked, as before the
+  locked file was given beside the data, and the user is told that
+  the R-free flags are read from the data file."""
+  print("Test: a_gone_locked_file_does_not_hold_up_a_named_data_file"
+        "_beside_it")
+  folder = tempfile.mkdtemp(prefix="tst rfree lock ")
+  try:
+    data = os.path.join(folder, "data.mtz")
+    seq = os.path.join(folder, "seq.fa")
+    model = os.path.join(folder, "refine_002_001.pdb")
+    lock = os.path.join(folder, "refine_001_data.mtz")
+    for path in (data, seq, model):
+      with open(path, "w", encoding="utf-8") as handle:
+        handle.write("")
+    files = [data, seq, model]
+    named = {"data_mtz": data, "model": model}
+    for program in BESIDE:
+      no_lock = _built(program, files, named, lock=None, files_local=True)[0]
+      assert_true(no_lock, program)
+      command, logs, notes, builder = _built(
+        program, files, named, lock=lock, files_local=True)
+      assert_equal(command, no_lock, program)
+      assert_equal(notes, [
+        "%s: the R-free flags are read from the data file, %s: the file "
+        "recorded for the R-free flags of this session, %s, is not found"
+        % (program, data, lock)], program)
+    # phenix.refine reads the flags from its data file only: no
+    # command, as before
+    for program in KEEP:
+      command = _built(program, files, named, lock=lock, files_local=True)[0]
+      assert_true(command is None, "%s: %r" % (program, command))
+  finally:
+    shutil.rmtree(folder)
+  print("  PASSED")
+
+
+def test_a_recovery_for_the_locked_file_is_for_it_as_the_data_file():
+  """A recovery setting stored for a file (use_hl_if_present=False
+  for a data file of phenix.autobuild that has HL coefficients and no
+  phases) goes with that file as the data file.  The locked file
+  beside a named data file does not bring its own into the command;
+  the recovery of the data file itself is used as before."""
+  print("Test: a_recovery_for_the_locked_file_is_for_it_as_the_data_file")
+  program = "phenix.autobuild"
+  files = [BETA, LOCK, MODEL, SEQ]
+  named = {"data_mtz": BETA, "model": MODEL}
+  def stored(path):
+    return {path: {"flags": {"use_hl_if_present": False},
+                   "program_scope": [program], "reason": "HL, no PHIB"}}
+  plain = _built(program, files, named)[0]
+  assert_equal(_flag_files(plain), [LOCK], plain)
+  assert_true("use_hl_if_present=False" not in _words(plain), plain)
+  command = _built(program, files, named, recovery=stored(LOCK))[0]
+  assert_equal(command, plain)
+  command = _built(program, files, named, recovery=stored(BETA))[0]
+  assert_in("use_hl_if_present=False", _words(command), command)
+  # the locked file as the data file: its recovery is used
+  command = _built(program, files, {"data_mtz": LOCK, "model": MODEL},
+                   recovery=stored(LOCK))[0]
+  assert_in("use_hl_if_present=False", _words(command), command)
   print("  PASSED")
 
 

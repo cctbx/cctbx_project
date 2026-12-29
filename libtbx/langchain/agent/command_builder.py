@@ -3394,8 +3394,13 @@ class CommandBuilder:
     self._log(context,
          f"BUILD: Selected files: {files}")
 
+    # The locked R-free flag file beside the data file is not read as
+    # the data file: a recovery stored for it is not for this command
+    beside = self._slot_for_locked_rfree_data(program)
     selected_paths = []
     for slot, value in files.items():
+      if slot == beside:
+        continue
       if isinstance(value, str):
         selected_paths.append(value)
       elif isinstance(value, list):
@@ -3563,7 +3568,9 @@ class CommandBuilder:
     The lock counts as available whenever it is set (build() registers
     its name), so the builder puts it in a data slot by itself and, for
     the programs with keep_locked_rfree_data, in place of a data file
-    that was named (beside it for those with locked_rfree_data_as).
+    that was named (beside it for those with locked_rfree_data_as,
+    which are not held up by a named data file: see
+    _give_locked_file_beside_data).
     Whether it is there can be looked at only where
     the files are the agent's own (context.files_local), the folder
     of the locked file is on this disk (a server can see the input
@@ -3614,8 +3621,11 @@ class CommandBuilder:
           others.append(str(f))
           if slot in self._LOCKED_DATA_SLOTS:
             replaced = True
+    # (a program that takes the locked file beside its data file is
+    # not held up by a named data file: _give_locked_file_beside_data
+    # leaves the file that is gone out and tells the user)
     if not has_lock and not (
-        replaced and self._uses_locked_rfree_data(program)):
+        replaced and self._keeps_locked_rfree_data(program)):
       return False
     if any(os.path.exists(f) for f in others):
       return True
@@ -3740,7 +3750,9 @@ class CommandBuilder:
     is done where no file is locked, the locked file is the data file
     or the command has no data file.  A file that is in the slot
     already was asked for there by name: it stays, and the user is
-    told that the R-free flags are not those of the session.
+    told that the R-free flags are not those of the session.  A
+    locked file that is found to be gone is not put in: the command
+    is the one for the data file alone, and the user is told.
 
     Parameters
     ----------
@@ -3766,6 +3778,23 @@ class CommandBuilder:
     if not data or any(os.path.abspath(f) == lock_abs for f in data):
       return
     current = files.get(slot)
+    # The locked file is found to be gone (as in _locked_file_is_gone:
+    # the files are the agent's own, the folder of the locked file is
+    # on this disk and a data file of the command is): the command is
+    # the one for the data file alone
+    if (not current and context.files_local
+        and not os.path.exists(str(lock))
+        and os.path.isdir(os.path.dirname(str(lock)))
+        and any(os.path.exists(f) for f in data)):
+      self._log(context,
+          "BUILD: WARNING - the locked R-free flag file %s is not found; "
+          "it is not given as %s" % (str(lock), slot))
+      for f in data:
+        self._user_notes.append(
+          "%s: the R-free flags are read from the data file, %s: the "
+          "file recorded for the R-free flags of this session, %s, is "
+          "not found" % (program, f, str(lock)))
+      return
     if current:
       if os.path.abspath(str(current)) != lock_abs:
         self._log(context,

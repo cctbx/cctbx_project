@@ -6155,11 +6155,22 @@ generate decision consistent with the locked R-free MTZ:
   `refinement_file=`; `_give_locked_file_beside_data`): AutoBuild
   merges the two files, with the phases of the data file and the
   R-free flags of the file for refinement, so a named file that
-  carries phases stays their source and nothing else of the command
-  changes.  The user is told.  A file asked for in that slot by name
+  carries phases stays their source.  AutoBuild refines against the
+  file for refinement: its observations are used with its flags, and
+  labels set for the data file are not checked against it.  The rest
+  of the command is as it was: a recovery setting stored for the
+  locked file (`use_hl_if_present=False`) is for it as the data file
+  and is not added for it here (`_apply_recovery_strategies`).  The
+  user is told.  A file asked for in that slot by name
   stays, and the user is told that the R-free flags are not those of
-  the session.  The builder never fills the slot by its own choice
-  (`auto_fill: false`).  A locked file that is gone is not put in
+  the session.  `CommandBuilder` never fills the slot by its own
+  choice (`auto_fill: false`; the older `TemplateBuilder`, which the
+  agent does not build its commands with, does not read that key).
+  Where the locked file is found to be gone and a data file is named,
+  `phenix.autobuild` gets the command for the data file alone, as
+  before, and the user is told that the R-free flags are read from
+  the data file.  For the other cases a locked file that is gone is
+  not put in
   (`_locked_file_is_gone`): where the files are the agent's own,
   another file of the command, or else a file of the session, is on
   disk and the locked file is not (the locked file can be the
