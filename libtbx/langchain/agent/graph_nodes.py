@@ -4182,7 +4182,6 @@ def _build_with_new_builder(state):
     # code in the files dict, extract it from user advice.
     # Common patterns: "fit ATP", "ligand is ATP", "ligand ATP",
     # "The ligand to be fit is ATP".
-    _ligand_named_by_path = False
     if (program == "phenix.ligandfit"
         and "ligand" not in corrected_files):
       user_advice = state.get("user_advice", "")
@@ -4205,8 +4204,6 @@ def _build_with_new_builder(state):
             workflow_state.get("categorized_files"), session_info))
         if _lig_named:
           corrected_files["ligand"] = _lig_named
-          _ligand_named_by_path = _named_with_a_folder(
-            user_advice, _lig_named)
           state = _log(state,
             "BUILD: Ligand file %s is named in user advice"
             % _lig_named)
@@ -4223,11 +4220,14 @@ def _build_with_new_builder(state):
     # that has only the name of the client's ligand file
     # (command_builder._misled_by_hint_name) is not passed on: the
     # builder then fills the slot itself.  A file that the advice
-    # names with a folder is the one the user means, and stays.
+    # names with a folder is the one the user means, and stays,
+    # whether the advice step or the reply put it in the slot.
     _lig_file = corrected_files.get("ligand")
-    if (isinstance(_lig_file, str) and not _ligand_named_by_path
+    if (isinstance(_lig_file, str)
         and _lig_file.lower().endswith(".pdb")
-        and not state.get("files_local", True)):
+        and not state.get("files_local", True)
+        and not _named_with_a_folder(
+          state.get("user_advice", ""), _lig_file)):
       try:
         from libtbx.langchain.agent.command_builder import (
           _misled_by_hint_name, _ligand_hint_paths)

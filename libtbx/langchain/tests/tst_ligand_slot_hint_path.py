@@ -65,7 +65,8 @@ def test_a_model_with_the_name_of_the_ligand_is_not_the_ligand():
                     + MODEL, log, tag)
 
 
-def _built_with_named_file(files, hint, named, files_local=False):
+def _built_with_named_file(files, hint, named, files_local=False,
+                           advice=ADVICE):
   """As base._built, with the file that the reply of the language
   model names for the ligand slot given to the build step."""
   graph = base._graph_nodes()
@@ -82,7 +83,7 @@ def _built_with_named_file(files, hint, named, files_local=False):
     cycle_number=4, max_cycles=20, files_local=files_local,
     use_rules_only=True, experiment_type="xray", session_info=info,
     previous_attempts=[], bad_inject_params={}, attempt_number=0,
-    metrics_trend={}, user_advice=ADVICE)
+    metrics_trend={}, user_advice=advice)
   with contextlib.redirect_stdout(io.StringIO()):
     planned = graph.plan(state)
     intent = dict(planned.get("intent") or {})
@@ -115,6 +116,15 @@ def test_a_file_named_for_the_slot_is_held_to_the_hint_too():
       command, error, log = base._built(advice, files, hint=LIGAND)
       assert_equal(_ligand_arguments(command), ["ligand=" + other],
                    "%s %s" % (files, advice))
+  # ... also when the reply names that file too.  (With the files in
+  # the other order the reply's file is looked up by its name before
+  # this step, and the file listed last is taken, as on the code
+  # before.)
+  for advice in ("Fit /b/NAD.pdb into the density.",
+                 "Fit b/NAD.pdb into the density."):
+    command = _built_with_named_file(
+      [LIGAND, other], LIGAND, other, advice=advice)
+    assert_equal(_ligand_arguments(command), ["ligand=" + other], advice)
   # control: without the hinted file among the files, the named file
   # is taken as before
   command = _built_with_named_file([MODEL], LIGAND, "NAD.pdb")
