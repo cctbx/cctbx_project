@@ -34,6 +34,23 @@ def with_edit(text, edit):
   assert b5.n_of_origin(model, "edits") == 1
   return model
 
+def og_n(result):
+  """the overlaps of the clashes SER OG to ALA N"""
+  return [c[2] for c in t.clash_list(result)
+    if (c[0][-4:], c[1][-4:]) == (" OG ", " N  ")]
+
+def assert_as_control(result, control, label):
+  """the clashes and the score of the control without a restraint, the
+  clash OG to N among them. No fixed number of clashes: reduce2 can turn
+  the hydroxyl H of the SER another way on another machine, and then HG
+  and the H of ALA are a second clash"""
+  assert t.clash_list(result) == t.clash_list(control), (label,
+    t.clash_list(result))
+  assert len(og_n(result)) == 1, (label, t.clash_list(result))
+  assert result.probe_clashscore_manager.n_atoms == 30, label
+  assert approx_equal(result.get_clashscore(), control.get_clashscore(),
+    eps=1.e-6, out=None), (label, result.get_clashscore())
+
 def test_ideal_length_too_long_for_a_bond():
   """SER OG 1.84 A from ALA N, within bonding distance, with a restraint
   of ideal length 2.9 A on the two, added in place and as a geometry
@@ -43,15 +60,14 @@ def test_ideal_length_too_long_for_a_bond():
   atoms = model.get_hierarchy().atoms()
   assert approx_equal(atoms[9].distance(atoms[10]), 1.844, eps=1.e-3,
     out=None)
-  expected = b5.by_both(model, "no restraint")
-  b5.assert_as(expected, expected, 1, "no restraint")
-  assert [c[2] for c in t.clash_list(expected)] == [-0.964], t.clash_list(
-    expected)
+  control = b5.by_both(model, "no restraint")
+  assert_as_control(control, control, "no restraint")
+  assert abs(og_n(control)[0] + 0.964) < 0.0025, t.clash_list(control)
   model = t.model_from_str(close)
   b5.add_proxy(model, 9, 10, "covalent geometry")
   assert b5.n_of_origin(model, "covalent geometry") == 15
-  b5.assert_as(b5.by_both(model, "in place"), expected, 1, "in place")
-  b5.assert_as(b5.by_both(with_edit(close, b7.edit), "edit"), expected, 1,
+  assert_as_control(b5.by_both(model, "in place"), control, "in place")
+  assert_as_control(b5.by_both(with_edit(close, b7.edit), "edit"), control,
     "edit")
 
 def moved(block, dx, dy, dz):
