@@ -318,9 +318,17 @@ class geometry(object):
       if not hydrogens.use_old_reduce():
         # easy_mp would make None of an error: it goes to the parent
         from libtbx.scheduling import result
+        from libtbx.utils import Sorry
         try:
           return self.clash()
         except Exception as e:
+          if not isinstance(e, Sorry):
+            # the frames do not go to the parent: printed here, as
+            # easy_mp does for the other parts
+            from libtbx import easy_mp
+            easy_mp.show_caught_exception(self._parallel_parts.index(name),
+              name)
+            sys.stdout.flush()
           return result.error(e)
     return getattr(self, name)()
 
@@ -334,7 +342,8 @@ class geometry(object):
     Nothing is done if nproc is None or 1, or if results are already there.
     With reduce2 and probe2 (mmtbx.hydrogens.use_old_reduce() False) an
     error of the clashscore is raised here, and no result is kept; a Sorry
-    comes back as a Sorry with its message.
+    comes back as a Sorry with its message. Any other error is printed with
+    its traceback by the process that had it (CAUGHT EXCEPTION).
     """
     if(nproc is None or nproc is Auto or nproc <= 1): return
     if(len(self._parallel) > 0 or self.cached_result is not None): return

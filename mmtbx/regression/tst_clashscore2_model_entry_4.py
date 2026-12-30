@@ -16,7 +16,9 @@ mmtbx.hydrogens.USE_OLD_REDUCE = False on a ligand whose restraints the
 caller's model has from a file of the user: named in the monomer parameters,
 given as a restraint object, or both. The ligand's bonds are known in all
 three, so the clash of two of its atoms that are four bonds apart is counted
-and none is left out. The entry: tst_clashscore2_model_entry.py.
+and none is left out. An object stands for the file of its own path only:
+a file of the same name in another folder that is asked for and absent is
+an error that names it. The entry: tst_clashscore2_model_entry.py.
 '''
 
 # Ala, the chain C1 to C5 (C1 and C5 2.60 A apart) and a water with H
@@ -105,8 +107,41 @@ def test_restraint_file_not_readable():
       else:
         raise AssertionError("no error for a file that is not there")
 
+def test_absent_file_beside_an_object_of_the_same_name():
+  """an object named ligand.cif, given in the folder one, and the file
+  two/ligand.cif in the monomer parameters, which is not there: the error
+  names the absent file"""
+  here = os.getcwd()
+  with tempfile.TemporaryDirectory() as tmp:
+    one, two = os.path.join(tmp, "one"), os.path.join(tmp, "two")
+    os.mkdir(one)
+    os.mkdir(two)
+    absent = os.path.join(two, "ligand.cif")
+    params = mmtbx.utils.cif_params.extract()
+    params.file_name.append(absent)
+    model = mmtbx.model.manager(
+      model_input=iotbx.pdb.input(lines=ligand_text.splitlines(),
+        source_info=None),
+      restraint_objects=[("ligand.cif", iotbx.cif.reader(
+        input_string=u.chain_of_five_cif('Q_Q')).model())],
+      monomer_parameters=params, stop_for_unknowns=False, log=null_out())
+    for folder in (one, tmp):
+      os.chdir(folder)
+      try:
+        with t.flag_off():
+          try:
+            clashscore2.clashscore2_of_model(model)
+          except Sorry as e:
+            assert "Error reading CIF file" in str(e), str(e)
+            assert absent in str(e), (absent, str(e))
+          else:
+            raise AssertionError("no error for a file that is not there")
+      finally:
+        os.chdir(here)
+
 if __name__ == "__main__":
   if t.data_available():
     test_restraint_file_of_the_model()
     test_restraint_file_not_readable()
+    test_absent_file_beside_an_object_of_the_same_name()
     print("OK")
