@@ -3,11 +3,11 @@
 reported alongside Rama-Z. "pp2" in names stands for (phi,psi)2.
 
 Two scores are computed from the same class-specific 4D density of
-consecutive (phi,psi) pairs: 'pairing' (log2 p(v1,v2) - log2 p(v1) -
+consecutive (phi,psi) pairs: 'coupling' (log2 p(v1,v2) - log2 p(v1) -
 log2 p(v2)), the headline value, and 'joint' (log2 joint density),
 secondary. Half a pair (SOFT_COUNT) is added to the observed count n_class * p4
 and to the count n_class * p1 * p2 that independence predicts, so the values
-fade out where the reference has no data: 'pairing' is negative where a cell is
+fade out where the reference has no data: 'coupling' is negative where a cell is
 emptier than its marginals explain, and near 0 (independence) where the
 single-residue regions are rare themselves.
 Every raw per-pair log2 value is clipped to the class [lo, hi] (0.1th /
@@ -39,7 +39,7 @@ The uncertainty (jackknife) takes the pairs as independent. Neighbouring pairs
 share a residue and are weakly correlated, so it is somewhat too small: by 5 to
 10% for the reference chains, by about 20% for low-resolution models.
 
-Negative pairing Z: neighbouring conformations are less coupled than in
+Negative coupling Z: neighbouring conformations are less coupled than in
 reference structures; this is seen both in poorly built and in
 over-restrained models (compare the sign of Rama-Z).
 """
@@ -61,13 +61,14 @@ from mmtbx.validation import pp2_z_density
 from mmtbx.validation.pp2_z_pairs import extract_pairs
 
 REFERENCE_RELPATH = "chem_data/pp2_z/top2018_pp2_z_reference.json.gz"
-KINDS = ('joint', 'pairing')
+KINDS = ('joint', 'pairing')     # names in the reference file
+VALUES = ('joint', 'coupling')   # the same two as reported
 ANGLES = ('phi1', 'psi1', 'phi2', 'psi2')
 SOFT_COUNT = 0.5     # added to the observed and to the expected pair count
 BOUND_PERCENTILES = (0.1, 99.9)
 NORM_KEYS = ("mean_joint", "sd_joint", "mean_pairing", "sd_pairing")
 BOUND_KEYS = ("joint_lo", "joint_hi", "pairing_lo", "pairing_hi")
-SIGN_NOTE = ("Negative pairing: neighbouring conformations less coupled than "
+SIGN_NOTE = ("Negative coupling: neighbouring conformations less coupled than "
   "in reference structures; seen in poorly built and in over-restrained "
   "models (compare the sign of Rama-Z).")
 ADJUST_NOTE = ("Adjusted for secondary structure and model size; [fixed "
@@ -611,7 +612,7 @@ def fit_typical(payload, pairs, min_pairs=10):
   """
   Fill payload["typical"] from the calibration chains, after fit_calibration.
 
-  Quantiles of (pairing z - expected chain mean) over all pairs, and the
+  Quantiles of (coupling z - expected chain mean) over all pairs, and the
   fraction of residues per histogram bin. Used only to show what is normal;
   scores do not depend on it.
 
@@ -782,8 +783,8 @@ def fit_reference_constants(payload, pairs):
 
 def pairs_at_floor(pairs, reference):
   """
-  Pairs whose raw pairing value is clipped to the class floor: they are equally
-  bad as far as the score can tell.
+  Pairs whose raw coupling value is clipped to the class floor: they are
+  equally bad as far as the score can tell.
 
   Parameters
   ----------
@@ -863,28 +864,28 @@ def score_pair_table(pairs, reference, min_pairs=10, cis_skipped=None):
     scores = pair_scores(pairs, reference)
   r = {k: _z_and_std(pairs, scores[k], reference.calibration[k], min_pairs)
        for k in KINDS}
-  return result(joint=r['joint'], pairing=r['pairing'], n_chains=n_chains,
+  return result(joint=r['joint'], coupling=r['pairing'], n_chains=n_chains,
                 n_unique_chains=n_unique, pairs=pairs,
-                pairing_scores=scores['pairing'],
+                coupling_scores=scores['pairing'],
                 at_floor=pairs_at_floor(pairs, reference) if n else None,
                 typical=reference.typical, cis_skipped=cis_skipped,
                 n_similar_chains=count_similar_chains(pairs))
 
 
 class result(object):
-  """Whole-model values, and the per-pair pairing scores behind them (pairs
+  """Whole-model values, and the per-pair coupling scores behind them (pairs
   as scored, i.e. without identical copies)."""
 
-  def __init__(self, joint, pairing, n_chains, n_unique_chains, pairs,
-               pairing_scores, at_floor, typical, cis_skipped,
+  def __init__(self, joint, coupling, n_chains, n_unique_chains, pairs,
+               coupling_scores, at_floor, typical, cis_skipped,
                n_similar_chains):
     self.joint = joint
-    self.pairing = pairing
+    self.coupling = coupling
     self.n_chains = n_chains
     self.n_unique_chains = n_unique_chains
     self.n_similar_chains = n_similar_chains
     self.pairs = pairs
-    self.pairing_scores = pairing_scores
+    self.coupling_scores = coupling_scores
     self.at_floor = at_floor
     self.typical = typical
     # pairs skipped because of cis peptides (None: not known)
@@ -905,11 +906,11 @@ class result(object):
     -------
     list of dict
         Identity, angles and score of each pair. 'contribution' is its share of
-        the headline pairing Z; the shares of all pairs add up to it.
+        the headline coupling Z; the shares of all pairs add up to it.
     """
-    if self.pairing.value is None or n <= 0:
+    if self.coupling.value is None or n <= 0:
       return []
-    p, z, r = self.pairs, self.pairing_scores, self.pairing
+    p, z, r = self.pairs, self.coupling_scores, self.coupling
     out = []
     for i in np.argsort(z, kind='stable')[:n]:
       d = {k: str(p[k][i]) for k in ('chain_id',) + COPY_KEYS}
@@ -923,16 +924,16 @@ class result(object):
 
   def residue_scores(self):
     """
-    Mean pairing z of the (one or two) pairs a residue belongs to.
+    Mean coupling z of the (one or two) pairs a residue belongs to.
 
     Returns
     -------
     list of tuple
         (chain id, resid, score) in model order.
     """
-    if self.pairing.value is None:
+    if self.coupling.value is None:
       return []
-    return residue_means(self.pairs, self.pairing_scores)
+    return residue_means(self.pairs, self.coupling_scores)
 
   def residue_histogram(self):
     """
@@ -948,7 +949,7 @@ class result(object):
 
   def worst_summary(self, n):
     """
-    Share of the pairing Z of the lowest pairs, next to the typical share for a
+    Share of the coupling Z of the lowest pairs, next to the typical share for a
     model of this size, and the Z split into what the worst pairs and all other
     pairs add beyond typical (the two parts add up to Z).
 
@@ -965,7 +966,7 @@ class result(object):
     worst = self.worst_pairs(n)
     if not worst:
       return None
-    r, N = self.pairing, len(self.pairing_scores)
+    r, N = self.coupling, len(self.coupling_scores)
     share = sum(w['contribution'] for w in worst)
     lo, mid, hi = typical_worst_share(self.typical, N, len(worst), r.scale)
     return dict(n_worst=len(worst), n_at_floor=int(np.sum(self.at_floor)),
@@ -994,8 +995,8 @@ class result(object):
     out = []
     worst = self.worst_pairs(n_worst)
     if worst:
-      out.append("Largest contributors to pairing (z of the pair; share of the "
-                 "whole-model Z; * at the floor score):")
+      out.append("Largest contributors to coupling (z of the pair; share of "
+                 "the whole-model Z; * at the floor score):")
       for w in worst:
         out.append("  %-3s %3s %5s - %3s %5s  (%4.0f,%4.0f) -> (%4.0f,%4.0f)"
                    "  z %6.2f%s  share %6.2f" % (
@@ -1005,19 +1006,19 @@ class result(object):
           w['contribution']))
       w = self.worst_summary(n_worst)
       out.append("  These %d of %d pairs: %.2f of %.2f; pairs at the floor: %d"
-                 % (w['n_worst'], len(self.pairing_scores), w['share'],
-                    self.pairing.value, w['n_at_floor']))
+                 % (w['n_worst'], len(self.coupling_scores), w['share'],
+                    self.coupling.value, w['n_at_floor']))
       out.append("  A typical model of this size has %.2f (%.2f to %.2f) in "
                  "its worst %d." % (w['typical'], w['typical_low'],
                                     w['typical_high'], w['n_worst']))
       out.append("  Relative to typical: worst %d %.2f, all other pairs %.2f "
                  "(sum %.2f)" % (w['n_worst'], w['worst_vs_typical'],
-                 w['rest_vs_typical'], self.pairing.value))
+                 w['rest_vs_typical'], self.coupling.value))
     hist = self.residue_histogram() if histogram else []
     if hist:
       total = sum(n for lo, hi, n in hist)
       top = max(n for lo, hi, n in hist)
-      out.append("Per-residue pairing scores (mean z of the pairs a residue "
+      out.append("Per-residue coupling scores (mean z of the pairs a residue "
                  "is in; %d residues; last column: typical model):" % total)
       for b, (lo, hi, n) in enumerate(hist):
         label = ("     < %2d" % hi if lo is None else
@@ -1061,8 +1062,8 @@ class result(object):
        "suspicious 2 < |(phi,psi)2-Z| < 3; good |(phi,psi)2-Z| < 2.") % p,
       "%s%s" % (p, SIGN_NOTE),
       "%s%s" % (p, ADJUST_NOTE),
-      line("pairing", self.pairing),
-      line("joint  ", self.joint, "  (secondary)"),
+      line("coupling", self.coupling),
+      line("joint   ", self.joint, "  (secondary)"),
     ]
     if self.n_unique_chains < self.n_chains:
       strs.append("%s  %d chains, %d unique: identical copies are counted "
@@ -1072,7 +1073,7 @@ class result(object):
         "are NCS copies,\n%s  |Z| may be too large and the uncertainty too "
         "small" % (p, self.n_similar_chains, self.n_unique_chains, p))
     if self.n_skipped_cis:
-      total = self.n_skipped_cis + self.pairing.n
+      total = self.n_skipped_cis + self.coupling.n
       s = "%s  %d of %d pairs (%.0f%%) skipped for cis peptides" % (
         p, self.n_skipped_cis, total, 100. * self.n_skipped_cis / total)
       if self.n_skipped_cis_non_proline:
@@ -1101,7 +1102,7 @@ class result(object):
             'n_similar_chains': self.n_similar_chains,
             'n_skipped_cis': self.n_skipped_cis,
             'n_skipped_cis_non_proline': self.n_skipped_cis_non_proline}
-    for name in KINDS:
+    for name in VALUES:
       obj = getattr(self, name)
       data[name] = {'value': obj.value, 'std': obj.std, 'n_pairs': obj.n,
                     'fixed_value': obj.fixed_value,

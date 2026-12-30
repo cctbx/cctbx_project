@@ -279,7 +279,7 @@ def check_reference(reference, complete):
                                       MIN_PAIRS)
                for rows in np.split(order, starts[1:])
                if len(rows) >= MIN_PAIRS]
-    for kind in pp2_z.KINDS:
+    for kind in pp2_z.VALUES:
       z = [getattr(r, kind) for r in results]
       values = np.array([x.value for x in z])
       checks.append(group_args(split=split, kind=kind, n_chains=len(z),
@@ -357,7 +357,7 @@ Inputs:
                                   build_payload(pairs, complete))
     checks = check_reference(pp2_z.load_reference(p.output_file), complete)
     for c in checks:
-      print('%-11s %-7s Z of %d chains: mean %s, SD %s' % (c.split, c.kind,
+      print('%-11s %-8s Z of %d chains: mean %s, SD %s' % (c.split, c.kind,
         c.n_chains, format_value('%.3f', c.mean), format_value('%.3f', c.sd)),
         file=self.logger)
     print('Wrote %s' % p.output_file, file=self.logger)

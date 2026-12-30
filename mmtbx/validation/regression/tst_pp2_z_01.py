@@ -85,7 +85,7 @@ def exercise_tiny(tmp):
   lines = tp._chain(first=first)
   r = pp2_z.pp2_z([_model(lines)], reference=ref).get_result()
   assert r.joint.value is None and r.joint.n == 3
-  assert r.pairing.value is None and r.pairing.n == 3
+  assert r.coupling.value is None and r.coupling.n == 3
   ca = [l for l in lines if l[12:16].strip() == 'CA']
   r = pp2_z.pp2_z([_model(ca)], reference=ref).get_result()
   assert r.joint.n == 0 and r.joint.value is None
@@ -103,8 +103,8 @@ def exercise_as_string(tmp):
   ref = _ref(tmp)
   r = pp2_z.score_pair_table(_table([(AA[0], AA[1], AA[0], AA[1])] * 30), ref)
   s = r.as_string()
-  assert "  joint  : " in s and "  pairing: " in s
-  assert s.index("  pairing: ") < s.index("  joint  : ")
+  assert "  joint   : " in s and "  coupling: " in s
+  assert s.index("  coupling: ") < s.index("  joint   : ")
   assert "(secondary)" in s
   assert "(phi,psi)2-Z values with (uncertainties):" in s
   assert ("poor |(phi,psi)2-Z| > 3; suspicious 2 < |(phi,psi)2-Z| < 3; "
@@ -113,15 +113,15 @@ def exercise_as_string(tmp):
   lines = s.splitlines()
   i = [k for k, l in enumerate(lines) if "Interpretation:" in l][0]
   assert lines[i + 1] == (
-    "Negative pairing: neighbouring conformations less coupled than in "
+    "Negative coupling: neighbouring conformations less coupled than in "
     "reference structures; seen in poorly built and in over-restrained "
     "models (compare the sign of Rama-Z)."), lines[i + 1]
   assert ADJUST_NOTE in s
   assert s.count("[fixed scale: ") == 2, s
   r = pp2_z.score_pair_table(_table([(AA[0], AA[1], AA[0], AA[1])] * 3), ref)
   s = r.as_string()
-  assert "  pairing: None (fewer than 10 pairs)" in s, s
-  assert "  joint  : None (fewer than 10 pairs)" in s, s
+  assert "  coupling: None (fewer than 10 pairs)" in s, s
+  assert "  joint   : None (fewer than 10 pairs)" in s, s
 
 ADJUST_NOTE = ("Adjusted for secondary structure and model size; [fixed "
   "scale] = same value with one Rama-Z-style divisor, for comparison.")
@@ -132,7 +132,7 @@ def exercise_bounds(tmp):
   for k in ('joint_lo', 'joint_hi', 'pairing_lo', 'pairing_hi'):
     assert np.isfinite(norm[k]), k
   # (0,0,0,0) is empty and so are its marginals: joint gets the class floor,
-  # pairing stays near 0 (no evidence about coupling)
+  # coupling stays near 0 (no evidence about coupling)
   t0 = _table([(0., 0., 0., 0.)])
   s = pp2_z.pair_scores(t0, ref)
   assert norm['n_pairs'] * dens.independent_mass(0., 0., 0., 0.) < 0.5
@@ -150,7 +150,7 @@ def exercise_bounds(tmp):
   for k, v in pp2_z.pair_scores(t, ref0).items():
     assert np.all(np.isfinite(v)), k
   # helix then strand: both marginals well populated, cell empty (no mixing)
-  # -> anti-coupled, so pairing gets the floor too
+  # -> anti-coupled, so coupling gets the floor too
   d0, n0 = ref0.class_density('general|general')
   hs = (AA[0], AA[1], BB[0], BB[1])
   assert n0['n_pairs'] * d0.mass(*hs) < 0.5
@@ -188,16 +188,16 @@ def exercise_monotone(tmp):
     idx = np.arange(k) * 2
     for kk, val in (('phi1', 0.), ('psi1', 0.), ('phi2', 5.), ('psi2', 5.)):
       q[kk][idx] = val
-    z = pp2_z.score_pair_table(q, ref).pairing.value
+    z = pp2_z.score_pair_table(q, ref).coupling.value
     assert prev is None or z <= prev + 1e-12, (k, z, prev)
     prev = z
 
-def exercise_pairing_direction(tmp):
+def exercise_coupling_direction(tmp):
   ref = _ref(tmp)
   coupled = _coupled(np.random.RandomState(21), 300)
   shuffled = _coupled(np.random.RandomState(21), 300, shuffle=True)
-  zc = pp2_z.score_pair_table(coupled, ref).pairing.value
-  zs = pp2_z.score_pair_table(shuffled, ref).pairing.value
+  zc = pp2_z.score_pair_table(coupled, ref).coupling.value
+  zs = pp2_z.score_pair_table(shuffled, ref).coupling.value
   assert zs < zc, (zs, zc)
 
 def exercise_reference_errors(tmp):
@@ -291,7 +291,7 @@ def exercise_json(tmp):
   ref = _ref(tmp)
   r = pp2_z.score_pair_table(_table([(AA[0], AA[1], AA[0], AA[1])] * 30), ref)
   d = json.loads(r.as_json())
-  for k in ('joint', 'pairing'):
+  for k in ('joint', 'coupling'):
     assert sorted(d[k].keys()) == ['fixed_std', 'fixed_value', 'n_pairs',
                                    'std', 'value']
     assert d[k]['n_pairs'] == 30
@@ -362,11 +362,11 @@ def exercise_calibration(tmp):
   for i in range(len(sizes)):
     m = cal['chain_id'] == 'c%d' % i
     r = pp2_z.score_pair_table({kk: v[m] for kk, v in cal.items()}, ref)
-    z.append(r.pairing.value); zf.append(r.pairing.fixed_value)
+    z.append(r.coupling.value); zf.append(r.coupling.fixed_value)
     # both scales share the numerator
     c = ref.calibration['pairing']
-    scale = np.sqrt(c['s_between'] ** 2 + c['s_within'] ** 2 / r.pairing.n)
-    p, sd = r.pairing, c['fixed_sd']
+    scale = np.sqrt(c['s_between'] ** 2 + c['s_within'] ** 2 / r.coupling.n)
+    p, sd = r.coupling, c['fixed_sd']
     assert abs(p.value * scale - p.fixed_value * sd) < 1e-9
     assert abs(p.std * scale - p.fixed_std * sd) < 1e-9
   assert abs(np.std(z) - 1) < 1e-6, np.std(z)
@@ -377,8 +377,8 @@ def exercise_calibration(tmp):
   t = _coupled(np.random.RandomState(12), 50)
   r = pp2_z.score_pair_table(t, ref0)
   mean = pp2_z.pair_scores(t, ref0)['pairing'].mean()
-  assert abs(r.pairing.value - mean) < 1e-12
-  assert abs(r.pairing.value - r.pairing.fixed_value) < 1e-12
+  assert abs(r.coupling.value - mean) < 1e-12
+  assert abs(r.coupling.value - r.coupling.fixed_value) < 1e-12
 
 def exercise_chain_sizes(tmp):
   """Expected mean uses each chain's size, not the model total."""
@@ -427,7 +427,7 @@ def exercise_identical_copies(tmp):
   # exact and coordinate-rounding copies score exactly as / like one chain
   many = _chain_copy_table(np.random.RandomState(5), 80, list('ABCDEF'))
   rm = pp2_z.score_pair_table(many, ref)
-  for k in pp2_z.KINDS:
+  for k in pp2_z.VALUES:
     a, b = getattr(r1, k), getattr(rm, k)
     assert a.n == b.n == 80
     for f in ('value', 'std', 'fixed_value', 'fixed_std'):
@@ -440,7 +440,7 @@ def exercise_identical_copies(tmp):
   # chains that differ (NCS-restrained, not expanded) all count
   ncs = _chain_copy_table(np.random.RandomState(5), 80, ['A', 'B'], {'B': 2.0})
   rn = pp2_z.score_pair_table(ncs, ref)
-  assert rn.pairing.n == 160 and rn.n_unique_chains == 2
+  assert rn.coupling.n == 160 and rn.n_unique_chains == 2
   # angle differences are periodic
   wrap = _chain_copy_table(np.random.RandomState(5), 80, ['A', 'B'])
   wrap['phi1'][80:] += 360.0
@@ -466,8 +466,8 @@ def exercise_repeated_chain_id(tmp):
   t['chain_id'][:] = 'A'
   t['chain_copy'] = np.repeat([0, 1], 80)
   r = pp2_z.score_pair_table(t, ref)
-  assert (r.pairing.n, r.n_chains, r.n_unique_chains) == (160, 2, 2)
-  assert abs(r.pairing.value - exp.pairing.value) < 1e-12
+  assert (r.coupling.n, r.n_chains, r.n_unique_chains) == (160, 2, 2)
+  assert abs(r.coupling.value - exp.coupling.value) < 1e-12
   assert set(c for c, i, v in r.residue_scores()) == {'A'}
   assert len(r.residue_scores()) == 162
   # the pairs listed tell them apart
@@ -486,8 +486,8 @@ def exercise_repeated_chain_id(tmp):
   one = pp2_z.pp2_z([m], reference=ref).get_result()
   two = pp2_z.pp2_z([m, m], reference=ref).get_result()
   assert (two.n_chains, two.n_unique_chains) == (2, 1)
-  assert two.pairing.n == one.pairing.n, two.pairing.n
-  assert abs(two.pairing.value - one.pairing.value) < 1e-12
+  assert two.coupling.n == one.coupling.n, two.coupling.n
+  assert abs(two.coupling.value - one.coupling.value) < 1e-12
 
 def exercise_similar_chains(tmp):
   """The output warns when chains repeat the same residues."""
@@ -529,7 +529,7 @@ def exercise_offset_copies(tmp):
   for offset in (300, -40, 9950):
     r = pp2_z.score_pair_table(_renumber(t, 'B', offset), ref)
     assert (r.n_chains, r.n_unique_chains) == (2, 1), offset
-    assert r.pairing.value == one.pairing.value
+    assert r.coupling.value == one.coupling.value
   hy = _renumber(t, 'B', 9950)
   for k in ('resid1', 'resid2'):
     hy[k] = np.array([iotbx.pdb.resseq_encode(int(r)).strip()
@@ -549,7 +549,7 @@ def exercise_offset_copies(tmp):
   # blank residue numbers, with and without insertion code
   blank = dict(near)
   blank['resid1'] = np.array(['', 'A'] + near['resid1'].tolist()[2:])
-  assert pp2_z.score_pair_table(blank, ref).pairing.n == 160
+  assert pp2_z.score_pair_table(blank, ref).coupling.n == 160
   # a different gap in the numbering is a different chain, not a copy
   gap = _renumber(t, 'B', 300)
   for k in ('resid1', 'resid2'):
@@ -575,7 +575,7 @@ def exercise_cis_skipped(tmp):
                              cis_skipped=sk('A', 14, 6) + sk('B', 14, 6))
   assert (r.n_chains, r.n_unique_chains) == (2, 1)
   assert (r.n_skipped_cis, r.n_skipped_cis_non_proline) == (20, 14)
-  assert r.pairing.n == 80 and r.pairing.value == base.pairing.value
+  assert r.coupling.n == 80 and r.coupling.value == base.coupling.value
   # 20 of 80 + 20
   assert ("20 of 100 pairs (20%) skipped for cis peptides, 14 of them for "
           "cis non-proline") in r.as_string(), r.as_string()
@@ -596,7 +596,7 @@ def exercise_cis_skipped(tmp):
   # too few pairs to score: still reported
   few = {k: v[:5] for k, v in t.items()}
   r = pp2_z.score_pair_table(few, ref, cis_skipped=sk('A', 15, 0))
-  assert r.pairing.value is None
+  assert r.coupling.value is None
   assert "15 of 20 pairs (75%) skipped" in r.as_string()
 
 def exercise_worst_pairs(tmp):
@@ -609,7 +609,7 @@ def exercise_worst_pairs(tmp):
   r = pp2_z.score_pair_table(t, ref)
   w = r.worst_pairs(60)
   assert len(w) == 60
-  assert abs(sum(x['contribution'] for x in w) - r.pairing.value) < 1e-9
+  assert abs(sum(x['contribution'] for x in w) - r.coupling.value) < 1e-9
   assert [x['z'] for x in w] == sorted(x['z'] for x in w)
   top = w[0]
   assert (top['chain_id'], top['resname1'], top['resid1'], top['resname2'],
@@ -658,7 +658,7 @@ def exercise_details_string(tmp):
   t = _chain_copy_table(np.random.RandomState(7), 60, ['A'])
   r = pp2_z.score_pair_table(t, ref)
   s = r.details_as_string(n_worst=4, histogram=True)
-  assert "Largest contributors" in s and "Per-residue pairing scores" in s
+  assert "Largest contributors" in s and "Per-residue coupling scores" in s
   assert len([l for l in s.splitlines() if l.startswith("  A  ")]) == 4, s
   assert "Per-residue" not in r.details_as_string(n_worst=4, histogram=False)
   assert "Largest" not in r.details_as_string(n_worst=0, histogram=True)
@@ -717,11 +717,11 @@ def exercise_typical_output(tmp):
   r = pp2_z.score_pair_table(t, ref)
   w = r.worst_summary(10)
   total = w['worst_vs_typical'] + w['rest_vs_typical']
-  assert abs(total - r.pairing.value) < 1e-9
+  assert abs(total - r.coupling.value) < 1e-9
   # the shares add up to Z also when the expected mean is not 0
-  assert abs(r.pairing.mu) > 1e-3, r.pairing.mu
+  assert abs(r.coupling.mu) > 1e-3, r.coupling.mu
   total = sum(x['contribution'] for x in r.worst_pairs(60))
-  assert abs(total - r.pairing.value) < 1e-9
+  assert abs(total - r.coupling.value) < 1e-9
   assert w['typical_low'] < w['typical'] < w['typical_high']
   s = r.details_as_string(n_worst=10)
   assert "typical" in s and "Relative to typical" in s
@@ -745,9 +745,9 @@ P9 = os.path.join(os.path.dirname(os.path.abspath(mmtbx.__file__)),
 # reference v7 (SS + size adjusted, calibrated on complete chains, soft
 # support rule, size clamp 50, interpolated density lookup); fixed-scale
 # values checked separately
-P9_PAIRING = (1.9285976057775176, 0.7638840946734996, 133)
+P9_COUPLING = (1.9285976057775176, 0.7638840946734996, 133)
 P9_JOINT = (0.6328890575826008, 0.6303893665290389, 133)
-P9_FIXED = {'pairing': (2.098213009897674, 0.8310658173049401),
+P9_FIXED = {'coupling': (2.098213009897674, 0.8310658173049401),
             'joint': (0.6534058361893113, 0.6508251110156035)}
 
 def _run(*args):
@@ -764,13 +764,13 @@ def _json(out):
 def exercise_n_worst_none():
   """n_worst=None lists no pairs, like 0."""
   d = _json(_run(P9, "json=True", "n_worst=None")[0])
-  assert 'worst_pairs' not in d and d['pairing']['n_pairs'] == 133, d
+  assert 'worst_pairs' not in d and d['coupling']['n_pairs'] == 133, d
 
 def exercise_function_p9():
   m = _model(open(P9).read().splitlines())
   ref = pp2_z.load_reference()
   r = pp2_z.pp2_z([m], reference=ref).get_result()
-  for got, exp in ((r.pairing, P9_PAIRING), (r.joint, P9_JOINT)):
+  for got, exp in ((r.coupling, P9_COUPLING), (r.joint, P9_JOINT)):
     assert abs(got.value - exp[0]) < 1e-5, got.value
     assert abs(got.std - exp[1]) < 1e-5, got.std
     assert got.n == exp[2], got.n
@@ -779,7 +779,7 @@ def exercise_function_p9():
     got = getattr(r, k)
     assert abs(got.fixed_value - fv) < 1e-5 and abs(got.fixed_std - fs) < 1e-5
   # real reference: forbidden general|general pair is finite, joint at the
-  # floor, pairing near 0 (its marginals are empty as well: no evidence)
+  # floor, coupling near 0 (its marginals are empty as well: no evidence)
   dens, norm = ref.class_density('general|general')
   raw = pp2_z.raw_pair_values(_table([(0., 0., 0., 0.)]), ref)
   assert abs(raw['pairing'][0]) < 0.01
@@ -789,19 +789,19 @@ def exercise_cmd_line():
   r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s" % P9)
   assert r.return_code == 0, r.stderr_lines
   out = "\n".join(r.stdout_lines)
-  assert "  joint  :" in out and "  pairing:" in out
+  assert "  joint   :" in out and "  coupling:" in out
   assert "  whole: " in out
-  assert out.index("  whole: ") < out.index("  pairing:")
+  assert out.index("  whole: ") < out.index("  coupling:")
 
 def exercise_program_details():
   out = _run(P9)[0]
-  assert "Largest contributors" in out and "Per-residue pairing" in out
+  assert "Largest contributors" in out and "Per-residue coupling" in out
   assert "Relative to typical" in out
   out = _run(P9, "n_worst=0", "histogram=False", "show_rama_z=False")[0]
   assert "Largest contributors" not in out and "Per-residue" not in out
   assert "Rama-Z whole-model" not in out
   d = _json(_run(P9, "json=True", "n_worst=3")[0])
-  assert d['pairing']['n_pairs'] == 133
+  assert d['coupling']['n_pairs'] == 133
   assert len(d['worst_pairs']) == 3 and len(d['residue_histogram']) > 0
   assert d['n_skipped_cis'] >= d['n_skipped_cis_non_proline'] >= 0
 
@@ -816,8 +816,8 @@ def exercise_multimodel(tmp):
   out, two = _run(fn, "show_rama_z=False")
   assert "Only the first model is scored" in out
   one = _run(P9, "show_rama_z=False")[1]
-  assert (two.pairing.value, two.pairing.n) == (one.pairing.value,
-                                                one.pairing.n)
+  assert (two.coupling.value, two.coupling.n) == (one.coupling.value,
+                                                one.coupling.n)
   _json(_run(fn, "json=True")[0])
   try:
     _run(P9, fn)
@@ -836,7 +836,7 @@ def run():
     exercise_bounds(tmp)
     exercise_soft_support(tmp)
     exercise_monotone(tmp)
-    exercise_pairing_direction(tmp)
+    exercise_coupling_direction(tmp)
     exercise_ss_constants(tmp)
     exercise_calibration(tmp)
     exercise_chain_sizes(tmp)

@@ -37,9 +37,9 @@ class Program(ProgramTemplate):
   description = '''
 phenix.phi_psi_2_Z: Tool to calculate the (phi,psi)2-Z score, a whole-model
 validation of the joint distribution of (phi,psi) of consecutive residue pairs.
-The pairing score is the headline value; the joint score is secondary.
+The coupling score is the headline value; the joint score is secondary.
 
-Negative pairing: neighbouring conformations less coupled than in
+Negative coupling: neighbouring conformations less coupled than in
 reference structures; seen in poorly built and in over-restrained models
 (compare the sign of Rama-Z).
 
@@ -69,10 +69,10 @@ Usage examples:
   n_worst = 10
     .type = int(value_min=0)
     .help = Number of lowest-scoring pairs to list, with their share of the \
-            whole-model pairing Z (0: none)
+            whole-model coupling Z (0: none)
   histogram = True
     .type = bool
-    .help = Show a histogram of the per-residue pairing scores
+    .help = Show a histogram of the per-residue coupling scores
 """
 
   def validate(self):

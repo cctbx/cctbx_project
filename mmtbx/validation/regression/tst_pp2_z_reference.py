@@ -123,15 +123,15 @@ def exercise_build(inputs, out):
       assert np.allclose(direct['calibration'][kind][key],
         payload['calibration'][kind][key], rtol=1e-9, atol=1e-9), (kind, key)
   checks = dict(((c.split, c.kind), c) for c in result.checks)
-  for kind in pp2_z.KINDS:
-    c = checks[('calibration', kind)]
+  for kind, name in zip(pp2_z.KINDS, pp2_z.VALUES):
+    c = checks[('calibration', name)]
     assert (c.n_chains, c.n_pairs) == (6, 6 * 133), (c.n_chains, c.n_pairs)
     # SD 1, or less if the few chains differ less than expected by chance;
     # then nothing is left for the spread between chains
     assert abs(c.mean) < 0.05 and 0 < c.sd < 1 + 1e-6, (c.mean, c.sd)
     s_between = payload['calibration'][kind]['s_between']
     assert c.sd > 1 - 1e-6 or s_between < 1e-6, (c.sd, s_between)
-    assert checks[('test', kind)].n_chains == 2
+    assert checks[('test', name)].n_chains == 2
 
 def exercise_output_file(inputs, out):
   """Checked before the work starts; an existing file is kept."""

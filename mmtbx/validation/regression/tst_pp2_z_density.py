@@ -71,7 +71,7 @@ def _sample(rng, n):
   v2 = v2[:, rng.permutation(n)]
   return v1[0], v1[1], v2[0], v2[1]
 
-def exercise_pairing_independent():
+def exercise_coupling_independent():
   rng = np.random.RandomState(12345)
   train = _sample(rng, 50000)
   test = _sample(rng, 50000)
@@ -163,7 +163,7 @@ def run():
   exercise_normalised()
   exercise_wrap()
   exercise_interpolation()
-  exercise_pairing_independent()
+  exercise_coupling_independent()
   exercise_floor()
   exercise_bad_files()
   exercise_roundtrip()
