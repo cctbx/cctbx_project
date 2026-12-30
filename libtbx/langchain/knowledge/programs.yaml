@@ -1638,8 +1638,13 @@ phenix.refine:
       flag: "ordered_solvent={value}"
       type: boolean
       hint: "Add waters after 2+ cycles AND R-free < 0.35 AND resolution <= 3.0Å"
+    # xray_data.twin_law is the name phenix.refine takes (the program
+    # template, 2023-04 on).  The name of the earlier phenix.refine,
+    # under refinement.twinning, ends the run with "Some PHIL
+    # parameters are not recognized", and the name with no scope is
+    # ambiguous.
     twin_law:
-      flag: "refinement.twinning.twin_law={value}"
+      flag: "xray_data.twin_law={value}"
       type: string
       hint: "Include if twinning detected (e.g., '-h,-k,l')"
     anisotropic_adp:

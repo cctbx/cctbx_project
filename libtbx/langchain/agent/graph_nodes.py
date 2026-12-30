@@ -39,6 +39,7 @@ from libtbx.langchain.agent.metrics_analyzer import (
     derive_metrics_from_history,
     analyze_metrics_trend,
     get_latest_resolution,
+    _entry_changes_model,
 )
 from libtbx.langchain.utils.run_utils import _coerce_resolution
 
@@ -239,13 +240,18 @@ def _rfree_map_for_builder(session_info, history, available_files=None,
     if client_version < RFREE_FACTS_CHECKED_FROM_VERSION:
         return None
     from libtbx.langchain.agent.error_analyzer import get_analyzer
-    from libtbx.langchain.agent.workflow_state import _is_failed_result
+    from libtbx.langchain.agent.workflow_state import (
+        _is_failed_result, _is_ignored_result)
     for entry in history or []:
         if not isinstance(entry, dict) or \
                 entry.get("program") != "phenix.refine":
             continue
         result = str(entry.get("result") or "")
-        if not _is_failed_result(result):
+        # Only a run that failed can have failed on its flags.  A
+        # command the client ignored ("IGNORED: ...") did not run: its
+        # text is no evidence of a flag failure, whatever it holds (a
+        # file name, an earlier message), and it is passed over.
+        if _is_ignored_result(result) or not _is_failed_result(result):
             continue
         # (the error's key in knowledge/recoverable_errors.yaml, or None)
         error_type = get_analyzer()._detect_error_type(result)
@@ -906,7 +912,7 @@ def perceive(state):
                 analysis = {}
             analysis["r_work"] = last_r_work
 
-    # 3. Append current cycle metrics if we have useful data
+    # 3. Add the figures of the current log, if it has any
     if analysis and any(v is not None for k, v in analysis.items() if k != "program"):
         current_metrics = {
             "cycle": len(metrics_history) + 1,
@@ -918,7 +924,29 @@ def perceive(state):
             "resolution": analysis.get("resolution"),
             "map_cc": analysis.get("map_cc"),
         }
-        metrics_history.append(current_metrics)
+        # The client sends the run that just ended twice: as the last
+        # history entry and as the log.  The log is that entry's when
+        # the client says so (log_program).  The run then keeps the one
+        # entry made from the history above, with the log's figures
+        # where the log has them: a second entry made the trend, the
+        # plateau rule and the sanity check compare the run with itself.
+        # The history entry tells whether the run changed the model, as
+        # for the entries before it.  Without the client's word an
+        # entry is added for the log and is judged by its program name
+        # (_validated_since_last_model_change).
+        if (_log_program and history and isinstance(history[-1], dict)
+                and history[-1].get("program") == _log_program):
+            last_metrics = metrics_history[-1]
+            for key in ("r_free", "r_work", "tfz", "llg", "resolution",
+                        "map_cc"):
+                if current_metrics[key] is not None:
+                    last_metrics[key] = current_metrics[key]
+            last_metrics["changes_model"] = _entry_changes_model(
+                history[-1],
+                reports_metrics=(last_metrics["r_free"] is not None or
+                                 last_metrics["map_cc"] is not None))
+        else:
+            metrics_history.append(current_metrics)
 
     # 4. Analyze metrics trend
     # Resolve the data resolution through the shared resolver (see
@@ -2469,10 +2497,10 @@ def plan(state):
             try:
                 from libtbx.langchain.agent \
                     .error_classifier \
-                    import count_consecutive_failures
+                    import fails_in_a_row
             except ImportError:
                 from agent.error_classifier \
-                    import count_consecutive_failures
+                    import fails_in_a_row
 
             workflow_state = state.get(
                 "workflow_state", {})
@@ -2482,9 +2510,7 @@ def plan(state):
             for _prog in list(vp):
                 if _prog == "STOP":
                     continue
-                _consec = count_consecutive_failures(
-                    _history, _prog)
-                if _consec >= 2:
+                if fails_in_a_row(_history, _prog):
                     _excluded.append(_prog)
             if _excluded:
                 filtered = [

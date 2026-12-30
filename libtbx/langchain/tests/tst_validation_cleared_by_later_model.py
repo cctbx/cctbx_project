@@ -274,14 +274,44 @@ def test_which_programs_clear_validation():
   # an entry with neither is not a model change
   assert_equal(_validated(start + [{"result": "SUCCESS"}]), True,
     "entry without program and command: validation_done")
-  # an entry that is a string: its first word is the program
-  assert_equal(
-    _validated(["phenix.refine a.pdb", "phenix.molprobity a.pdb",
-                "phenix.refine b.pdb"]), False,
-    "string entries, refine last: validation_done")
+  # an entry that is a string: its first word is the program, for a
+  # step that changes the model
+  assert_equal(_validated(start + ["phenix.refine b.pdb"]), False,
+    "string entry, refine last: validation_done")
+  assert_equal(_validated(start + ["phenix.xtriage refine_001.mtz"]), True,
+    "string entry, xtriage last: validation_done")
+  # ... and a word for "not known" in place of the name is no name
+  for name in ("unknown", " Unknown ", "none", "  ", None):
+    no_name = {"program": name, "result": "SUCCESS",
+      "command": "phenix.refine model.pdb data.mtz"}
+    assert_equal(_validated(start + [no_name]), False,
+      "refine entry named %r: validation_done" % name)
+    no_name["command"] = "phenix.xtriage refine_001_001.mtz"
+    assert_equal(_validated(start + [no_name]), True,
+      "xtriage entry named %r: validation_done" % name)
+  # a command of blank characters only (a shell does not split at all
+  # of them: a no-break space) is no command, whatever the name
+  for blank in (u"\u00a0", u"\x0b\x1c\u2003", u" \u00a0 ", "", "  "):
+    assert_equal(workflow_state._changes_model("", blank), False,
+      "_changes_model with a command of blanks %r" % blank)
+    for name in ("", "unknown", "  ", None):
+      no_name = {"program": name, "result": "SUCCESS", "command": blank}
+      assert_equal(_validated(start + [no_name]), True,
+        "command of blanks %r, named %r: validation_done" % (blank, name))
+    assert_equal(_validated(start + [blank]), True,
+      "string entry of blanks %r: validation_done" % blank)
+  # a string says which program ran by its first word, where that is
+  # a program of programs.yaml (tst_history_analysis.py), so it can be
+  # the validation itself
   assert_equal(
     _validated(["phenix.refine a.pdb", "phenix.molprobity a.pdb"]), True,
     "string entries, molprobity last: validation_done")
+  assert_equal(
+    _validated(["phenix.molprobity a.pdb", "phenix.refine a.pdb"]), False,
+    "string entries, refine last: validation_done")
+  assert_equal(
+    _validated(["phenix.refine a.pdb", "sh run.sh phenix.molprobity a.pdb"]),
+    False, "string entries, another first word: validation_done")
   print("  PASSED")
 
 
@@ -606,6 +636,30 @@ def test_refine_first_run_is_unchanged():
     assert_equal(state["state"], "complete", tag + ": final state")
     assert_equal(state["valid_programs"], ["STOP"],
       tag + ": final valid programs")
+  print("  PASSED")
+
+
+def test_a_failed_validation_is_no_validation():
+  """In the metrics history a validation that failed does not count:
+  with a later refinement that the client ignored (it changes no
+  model, so it clears nothing) the run would end as validated."""
+  from agent.metrics_analyzer import (
+    derive_metrics_from_history, _validated_since_last_model_change)
+  def validated(history):
+    return _validated_since_last_model_change(
+      derive_metrics_from_history(history), ["phenix.molprobity"])
+  start = [XTRIAGE, _refine(0.18, 1)]
+  ignored = _refine(None, 2, result="IGNORED: Unrecognized parameter")
+  for failed in ({"result": "FAILED: Sorry: no model"},
+                 {"result": "", "status": "FAILED"},
+                 {"result": "IGNORED: Sorry: no model"}):
+    bad = dict(_molprobity(), **failed)
+    assert_equal(validated(start + [bad]), False, repr(failed))
+    assert_equal(validated(start + [bad, ignored]), False, repr(failed))
+    # a validation that ran, before or after it, still counts
+    assert_equal(validated(start + [_molprobity(), bad]), True)
+    assert_equal(validated(start + [bad, _molprobity()]), True)
+  assert_equal(validated(start + [_molprobity(), ignored]), True)
   print("  PASSED")
 
 

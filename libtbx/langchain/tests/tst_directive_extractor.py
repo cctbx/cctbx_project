@@ -1498,6 +1498,38 @@ def test_a_denied_skip_of_the_validation_holds_after_the_model():
         _directive_extractor._call_llm = saved
 
 
+def test_validate_program_lists_with_lists_inside():
+    """A list of programs from a language model that has a list
+    inside it ([["phenix.refine", "phenix.autobuild"]]), or something
+    that is no text, is read without an error: the inner list is
+    taken apart, what is no program name is left out.  (Until
+    2026-12-28 this raised TypeError, and the whole reply of the
+    model was lost to the rules.)"""
+    for key in ("prefer_programs", "skip_programs"):
+        result = validate_directives({"workflow_preferences": {
+            key: [["phenix.refine", "phenix.autobuild"]]}})
+        assert_equal(result["workflow_preferences"][key],
+                     ["phenix.refine", "phenix.autobuild"])
+        result = validate_directives({"workflow_preferences": {
+            key: [["phenix.refine"], "phenix.xtriage", ("phenix.phaser",)]}})
+        assert_equal(result["workflow_preferences"][key],
+                     ["phenix.refine", "phenix.xtriage", "phenix.phaser"])
+        # (no text, and a list two deep: left out)
+        result = validate_directives({"workflow_preferences": {
+            key: [{"a": 1}, 3, None, 2.5, True, [["phenix.phaser"]],
+                  "phenix.xtriage"]}})
+        assert_equal(result["workflow_preferences"][key],
+                     ["phenix.xtriage"])
+        result = validate_directives({"workflow_preferences": {
+            key: [[], {}, None]}})
+        assert_equal(result, {})
+    # (as before: a plain list)
+    result = validate_directives({"workflow_preferences": {
+        "skip_programs": ["phenix.autobuild", "refine", "no_such_thing"]}})
+    assert_equal(result["workflow_preferences"]["skip_programs"],
+                 ["phenix.autobuild", "phenix.refine"])
+
+
 def run_all_tests():
     """Run all tests with fail-fast behavior (cctbx style)."""
     run_tests_with_fail_fast()

@@ -148,7 +148,8 @@ master_params_str = """\
   low_resolution = 2.8
     .type = float
     .help = Low resolution limit for water picking (at lower resolution water \
-            will not be picked even if requessted)
+            will not be picked even if requested, and water of input model \
+            is not filtered either)
     .short_caption = Minimum resolution
   mode = *second_half filter_only every_macro_cycle every_macro_cycle_after_first
     .type=choice
@@ -223,9 +224,23 @@ master_params_str = """\
     poor_cc_threshold = 0.70
       .type = float
       .short_caption = Minimum map correlation
+      .help = Water with lower correlation of the two maps around it is \
+              removed unless the difference map computed without it has a \
+              peak (primary_map_cutoff) within omit_peak_max_dist of it.
     poor_map_value_threshold = 1.0
       .type = float
       .short_caption = Minimum map value (sigma)
+      .help = Water with lower map value (times its occupancy) is removed \
+              unless the difference map computed without it has a peak \
+              (primary_map_cutoff) within omit_peak_max_dist of it.
+    omit_peak_max_dist = 0.5
+      .type = float
+      .short_caption = Maximum distance to omit map peak
+      .help = Water that fails the map correlation or map value test stays \
+              if the difference map computed without such water has a peak \
+              not further than this from it (or than a third of the \
+              resolution if that is more). One peak keeps one water. With \
+              neutron data the value of that map at the water is used.
   }
   %s
   refine_oat = False
@@ -812,7 +827,55 @@ def add_chain_to_hierarchy(hierarchy, new_chain, keep_resseq=False):
   hierarchy.atoms().reset_i_seq()
   return hierarchy
 
+def map_grid_step(d_min):
+  """
+  Grid step of maps that water is scored and searched in.
+
+  It is 0.6 A, and a third of the resolution if that is finer (no lower
+  limit: it is the grid that structure factors are computed on). Peaks of
+  water at high resolution are sharp: on a 0.6 A grid a map value between
+  grid points is underestimated, the more the higher the resolution, and
+  tricubic interpolation alone does not cure that.
+
+  Parameters
+  ----------
+  d_min : float
+      High resolution limit of data, A.
+
+  Returns
+  -------
+  float
+      Grid step, A.
+  """
+  return min(0.6, d_min/3)
+
 class maps(object):
+  """
+  Maps for water update.
+
+  Difference map (water is searched in), model map and data map (water is
+  scored with), all in units of their rms; the rms before that scaling are
+  kept. Map values at atoms are by tricubic interpolation.
+
+  Parameters
+  ----------
+  fmodel : mmtbx.f_model.manager
+      Source of map coefficients.
+  model : mmtbx.model.manager
+      Model that mask_atoms_selection refers to.
+  mask_atoms_selection : str or None
+      Difference map is set to zero around these atoms.
+  difference_map_type : str
+      Type of the difference map.
+  model_map_type, data_map_type : str or None
+      Types of the two maps for scoring; None: the map is not computed.
+  grid_step : float or None
+      Grid step, A; None: see map_grid_step.
+  radius : float
+      Radius of the sphere that map correlation at an atom is computed in.
+  """
+  negative_fraction = 0.1 # see score_atom
+
   def __init__(self,
                fmodel,
                model,
@@ -820,9 +883,12 @@ class maps(object):
                difference_map_type,
                model_map_type,
                data_map_type,
-               grid_step=0.6,
+               grid_step=None,
                radius=2.0):
     self.radius = radius
+    if(grid_step is None):
+      grid_step = map_grid_step(d_min = fmodel.f_obs().d_min())
+    self.grid_step = grid_step
     self.fmodel = fmodel
     self.model  = model
     self.r_work = fmodel.r_work()
@@ -833,9 +899,15 @@ class maps(object):
       space_group_info = self.crystal_symmetry.space_group_info(),
       symmetry_flags   = maptbx.use_space_group_symmetry,
       step             = grid_step)
-    self.difference_map = self._get_real_map(map_type = difference_map_type)
-    self.model_map      = self._get_real_map(map_type = model_map_type)
-    self.data_map       = self._get_real_map(map_type = data_map_type)
+    self.difference_map, self.difference_map_sigma = self._get_real_map(
+      map_type = difference_map_type)
+    # None: difference map only
+    self.model_map, self.data_map, self.data_map_sigma = None, None, None
+    if(model_map_type is not None):
+      self.model_map = self._get_real_map(map_type = model_map_type)[0]
+    if(data_map_type is not None):
+      self.data_map, self.data_map_sigma = self._get_real_map(
+        map_type = data_map_type)
     #self._estimate_diff_map_cutoff()
     # Compute mask in P1 to mask out desired regions
     if mask_atoms_selection is not None:
@@ -881,8 +953,9 @@ class maps(object):
       fill_missing = False,
       isotropize   = True)
     fft_map = coeffs.fft_map(crystal_gridding = self.crystal_gridding)
+    sigma = fft_map.statistics().sigma() # before scaling
     fft_map.apply_sigma_scaling()
-    return fft_map.real_map_unpadded()
+    return fft_map.real_map_unpadded(), sigma
 
   def score_atom(self, atom, min_cc, min_value):
     site_cart = atom.xyz
@@ -897,13 +970,23 @@ class maps(object):
     cc = flex.linear_correlation(
       x=self.model_map.select(sel),
       y=self.data_map.select(sel)).coefficient()
-    value_2 = self.data_map.eight_point_interpolation(site_frac)
-    diff_map_val = self.difference_map.eight_point_interpolation(site_frac)
+    value_2 = self.data_map.tricubic_interpolation(site_frac)
+    diff_map_val = self.difference_map.tricubic_interpolation(site_frac)
+    # Negative difference map at the atom: below -3 rms of the map and
+    # deeper than negative_fraction of density of the atom (both in the same
+    # absolute units). The rms of the difference map is the smaller the
+    # better the model: with nearly exact model (R-work about 0.01) exact
+    # water is at -5...-9 rms of what is left, which is 0.005 of its density.
+    # A tenth of the density is occupancy or B off by an amount that their
+    # refinement corrects.
     cutoff = -3
-    result = (cc > min_cc and value_2 > min_value*atom.occ) and \
-             not (diff_map_val < cutoff)
-    # fails only because the map value is low
-    weak = (not result) and cc > min_cc and not (diff_map_val < cutoff)
+    negative = diff_map_val < cutoff and \
+      diff_map_val*self.difference_map_sigma < \
+      -self.negative_fraction*value_2*self.data_map_sigma
+    result = (cc > min_cc and value_2 > min_value*atom.occ) and not negative
+    # fails because map correlation or map value is low: candidate for the
+    # check against the difference map computed without it (_remove_weak)
+    weak = (not result) and not negative
     return group_args(result = result, cc=cc, value_2=value_2, weak=weak)
 
   def _estimate_diff_map_cutoff(self):
@@ -2758,9 +2841,8 @@ class manager(object):
       model                = self.model,
       mask_atoms_selection = p.mask_atoms_selection,
       difference_map_type  = p.primary_map_type,
-      model_map_type       = p.secondary_map_and_map_cc_filter.cc_map_1_type,
-      data_map_type        = p.secondary_map_and_map_cc_filter.cc_map_2_type
-      ).difference_map
+      model_map_type       = None,
+      data_map_type        = None).difference_map
     self.fmodel.update_xray_structure(
       xray_structure = xrs,
       update_f_calc  = True,
@@ -3052,7 +3134,6 @@ class manager(object):
               filter_map=False,
               filter_occ=False,
               filter_adp=False):
-    r_work = self.fmodel.r_work()
     mfp = self.params.secondary_map_and_map_cc_filter
     maps_ = None
     if filter_map: maps_ = self._get_maps()
@@ -3064,7 +3145,7 @@ class manager(object):
       self.model.get_xray_structure().unit_cell()) * math.pi**2*8
     anisotropy = scatterers.anisotropy(unit_cell =
       self.model.get_xray_structure().unit_cell())
-    weak = {} # i_seq of O: i_seqs of water that fails the map value test only
+    weak = {} # i_seq of O: i_seqs of water with low map correlation or value
     for m in self.model.get_hierarchy().models():
       for c in m.chains():
         for conf in c.conformers():
@@ -3092,7 +3173,7 @@ class manager(object):
                 if(b_isos[i_seq] < self.params.b_iso_min - 1.e-6 or
                    b_isos[i_seq] > self.params.b_iso_max + 1.e-6): keep = False
               #
-              if filter_map and r_work*100 > 5.:
+              if filter_map:
                 good_map = maps_.score_atom(
                   atom      = atom,
                   min_cc    = mfp.poor_cc_threshold,
@@ -3108,12 +3189,36 @@ class manager(object):
 
   def _remove_weak(self, weak, selection):
     """
-    Water with low map value (weak: i_seq of O and i_seqs of the molecule) is
-    removed unless the difference map computed without it has a peak that
-    water is added at. The map value test is in units of the rms of the
-    2mFo-DFc map and water is added at peaks in units of the rms of the
-    mFo-DFc map, which is the smaller the better the model: without this
-    check water added at a peak is removed and added again at each update.
+    Remove water that fails the map test and has no difference density of
+    its own.
+
+    Water with low map correlation or low map value is removed unless the
+    difference map computed without all such water has a peak of at least
+    primary_map_cutoff at it: not further from O than omit_peak_max_dist,
+    or a third of the resolution if that is more (the grid step and the
+    accuracy of a peak position grow with the resolution). One peak keeps
+    one water: the nearest of those that have it in range (per lattice
+    copy of the peak). With neutron data the value of that map at O has to
+    be at least primary_map_cutoff instead: the peak of water with H or D is
+    at the scattering centre of the molecule, which is away from O.
+
+    The map value test is in units of the rms of the 2mFo-DFc map, the map
+    correlation is over a sphere that includes the neighbours, and water is
+    added at peaks in units of the rms of the mFo-DFc map, which is the
+    smaller the better the model: without this check water added at a peak
+    is removed and added again at each update, and removed for good by the
+    final clean up (filter_only). Water that is not at a peak (on its slope,
+    or in density that has no maximum) is removed; in the modes that add
+    water, the peak next to it is then a candidate site for new water.
+
+    Parameters
+    ----------
+    weak : dict
+        i_seq of O of water that failed the map test: i_seqs of all atoms
+        of that water.
+    selection : flex.bool
+        Atoms to keep. Changed in place: False for atoms of removed water.
+        Water that it already excludes is not considered.
     """
     weak = dict([(k, v) for k, v in weak.items() if selection[k]])
     if(len(weak) == 0): return
@@ -3122,11 +3227,37 @@ class manager(object):
     map_data = self._difference_map_without(i_seqs = omit)
     uc = self.model.crystal_symmetry().unit_cell()
     atoms = self.model.get_hierarchy().atoms()
+    cutoff = self.params.primary_map_cutoff
+    kept = set()
+    if(self.is_neutron_scat_table):
+      for i_seq in weak.keys():
+        value = map_data.tricubic_interpolation(
+          uc.fractionalize(atoms[i_seq].xyz))
+        if(value >= cutoff): kept.add(i_seq)
+    else:
+      mpl = maptbx.MapPeakLocator(
+        map_data    = map_data,
+        unit_cell   = uc,
+        is_periodic = True,
+        threshold   = cutoff)
+      max_dist = max(
+        self.params.secondary_map_and_map_cc_filter.omit_peak_max_dist,
+        self._d_min()/3)
+      pairs = [] # (distance, i_seq of O, peak)
+      for i_seq in weak.keys():
+        xyz = matrix.col(atoms[i_seq].xyz)
+        for site in mpl.get_peaks_within_radius(
+            target_cart = xyz, R = max_dist)[0]:
+          # the same peak for all its lattice copies
+          key = tuple([round(x%1, 4)%1 for x in uc.fractionalize(site)])
+          pairs.append((abs(xyz-matrix.col(site)), i_seq, key))
+      used = set()
+      for d, i_seq, key in sorted(pairs):
+        if(i_seq in kept or key in used): continue
+        kept.add(i_seq)
+        used.add(key)
     for i_seq, i_seqs in weak.items():
-      value = map_data.eight_point_interpolation(
-        uc.fractionalize(atoms[i_seq].xyz))
-      if(value < self.params.primary_map_cutoff):
-        selection.set_selected(i_seqs, False)
+      if(i_seq not in kept): selection.set_selected(i_seqs, False)
 
   def _revert_orphan_altlocs(self):
     """
@@ -3222,6 +3353,7 @@ class manager(object):
         anisotropic=self._anisotropic())
       fpp.map_next_to_model.min_model_peak_dist = self.params.dist_min_altloc
     assert self.params.primary_map_type is not None
+    fpp.grid_step = self._get_maps().grid_step # the grid of the map
     self._peaks = find_peaks.manager(
       xray_structure = self.fmodel.xray_structure,
       map_data       = self._get_maps().difference_map, # diff-map

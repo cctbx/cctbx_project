@@ -3510,7 +3510,19 @@ def validate_directives(
                     if isinstance(value, list):
                         # Validate program names in list
                         valid_list = []
+                        # (a list inside the list, as a language
+                        # model can write it, is taken apart; what
+                        # is no text is left out)
+                        names = []
                         for prog in value:
+                            names.extend(
+                                prog if isinstance(prog, (list, tuple))
+                                else [prog])
+                        for prog in names:
+                            if not isinstance(prog, str):
+                                _log("DIRECTIVES: Not a program name "
+                                     "in %s: %r" % (key, prog))
+                                continue
                             if prog in VALID_PROGRAMS:
                                 valid_list.append(prog)
                             else:
