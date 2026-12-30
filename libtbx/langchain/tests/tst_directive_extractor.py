@@ -1402,6 +1402,10 @@ def test_a_denied_stop_sets_no_stop():
             "Don't stop after refinement.",
             "Never stop after the first refinement.",
             "Do not stop after the first refinement, go on.",
+            # (each word for one refinement that the stop rule reads)
+            "Do not stop after one refinement.",
+            "Do not stop after 1 refinement.",
+            "Do not stop after a single refinement.",
             # (the "refine" inside the longer name is no task)
             "Do not stop after real space refine.",
             "Don't stop after real-space refinement.",

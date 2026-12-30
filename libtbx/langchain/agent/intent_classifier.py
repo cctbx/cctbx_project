@@ -915,11 +915,15 @@ def _detect_task(advice_lower):
 
 # "Stop after", "stop at" or "stop once" right before what is named,
 # also a name written in full ("do not stop after phenix.xtriage").
-# "Stop the refinement early" is not such a stop.  _CLAUSE_END: where
+# "Stop the refinement early" is not such a stop.  The small words
+# between are those of the directive extractor's rule for a stop after
+# one refinement ("stop after one refinement", "after a single
+# refinement"), so that both read the same stop.  _CLAUSE_END: where
 # what is named after such a stop ends at the latest (an alias with a
 # gap in it can reach into the next clause).
 _STOP_RIGHT_BEFORE = re.compile(
-    r"\bstop\s+(?:after|at|once)\s+(?:(?:the|a|first)\s+)*"
+    r"\bstop\s+(?:after|at|once)\s+"
+    r"(?:(?:the|a|first|one|1|single)\s+)*"
     r"(?:phenix\.)?$")
 _CLAUSE_END = re.compile(r"[,;:.!?](?:\s|$)|\s(?:and|then|but)\s")
 

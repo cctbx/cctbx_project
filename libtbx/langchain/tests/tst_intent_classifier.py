@@ -1477,6 +1477,9 @@ def test_a_denied_stop_names_no_task():
     for text in ("Do not stop after xtriage.",
                  "Don't stop after refinement.",
                  "Never stop after the first refinement.",
+                 "Do not stop after one refinement.",
+                 "Do not stop after 1 refinement.",
+                 "Do not stop after a single refinement.",
                  # (a name written in full)
                  "Do not stop after phenix.xtriage.",
                  "Never stop after phenix.refine.",
@@ -1511,6 +1514,13 @@ def test_a_denied_stop_names_no_task():
         r = classify_intent(text)
         assert_equal((r["intent"], r["task_program"]),
                      ("task", program), text)
+    # what a denied stop names ends at a word that begins the next
+    # clause too: the program named after it is the one found
+    from agent.intent_classifier import _first_program_named
+    for join in (" and ", " then ", " but "):
+        text = ("do not stop after sharpening the map" + join
+                + "refine against that map.")
+        assert_equal(_first_program_named(text), "phenix.refine", text)
 
 
 def run_all_tests():
