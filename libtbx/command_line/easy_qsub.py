@@ -532,6 +532,9 @@ def run(phenix_source=None,
   ero = easy_run.fully_buffered(command = cmd)
   out = StringIO()
   ero.show_stdout(out = out)
+  ero.show_stderr(out = out)
+  # shown because qsub explains here why it refused a job
+  print(out.getvalue())
   # Line looks like:
   # "Your job-array 5436256.1-122:1 ("easy_qsub") has been submitted"
   pattern = re.compile(

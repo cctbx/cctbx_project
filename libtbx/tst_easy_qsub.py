@@ -5,6 +5,8 @@ same input is.
 """
 from libtbx import easy_run
 from libtbx.command_line import easy_qsub
+from contextlib import redirect_stdout
+from io import StringIO
 import os
 
 class recorded_qsub(object):
@@ -22,6 +24,9 @@ class recorded_qsub(object):
 
   def show_stdout(self, out):
     print('Your job-array 123.1-2:1 ("tst") has been submitted', file=out)
+
+  def show_stderr(self, out):
+    pass
 
 def submit(*options):
   with open("tst_easy_qsub_setpaths.csh", "w") as f:
@@ -59,7 +64,26 @@ def exercise_dry_run_fake_queue():
   submit("fake_queue=True")
   assert os.path.isfile("ran_1.txt") and os.path.isfile("ran_2.txt")
 
+def exercise_qsub_output():
+  # what qsub prints is shown, above all why it refused the jobs
+  with open("tst_easy_qsub_qsub.py", "w") as f:
+    f.write("import sys\n"
+      "print('from stdout')\n"
+      "print('Unable to run job: job rejected', file=sys.stderr)\n"
+      "sys.exit(1)\n")
+  with open("tst_easy_qsub_commands.txt", "w") as f:
+    f.write("echo 1\n")
+  out = StringIO()
+  with redirect_stdout(out):
+    job_id = easy_qsub.run(phenix_source="tst_easy_qsub_setpaths.csh",
+      commands="tst_easy_qsub_commands.txt",
+      qsub_cmd="libtbx.python tst_easy_qsub_qsub.py")
+  assert job_id is None, job_id
+  for expected in ("from stdout", "Unable to run job: job rejected"):
+    assert expected in out.getvalue(), out.getvalue()
+
 if __name__=="__main__":
   exercise_dry_run()
   exercise_dry_run_fake_queue()
+  exercise_qsub_output()
   print("OK")
