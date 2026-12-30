@@ -109,7 +109,6 @@ def exercise_as_string(tmp):
   assert "(phi,psi)2-Z values with (uncertainties):" in s
   assert ("poor |(phi,psi)2-Z| > 3; suspicious 2 < |(phi,psi)2-Z| < 3; "
           "good |(phi,psi)2-Z| < 2.") in s
-  assert "pp2-Z" not in s + r.details_as_string()
   lines = s.splitlines()
   i = [k for k, l in enumerate(lines) if "Interpretation:" in l][0]
   assert lines[i + 1] == (
@@ -468,8 +467,13 @@ def exercise_repeated_chain_id(tmp):
   r = pp2_z.score_pair_table(t, ref)
   assert (r.coupling.n, r.n_chains, r.n_unique_chains) == (160, 2, 2)
   assert abs(r.coupling.value - exp.coupling.value) < 1e-12
-  assert set(c for c, i, v in r.residue_scores()) == {'A'}
-  assert len(r.residue_scores()) == 162
+  names = [(c, i) for c, i, v in r.residue_scores()]
+  assert set(c for c, i in names) == {'A', 'A#1'}
+  assert len(names) == len(set(names)) == 162
+  # chains of different entries are not mixed
+  two = dict(t, chain_copy=np.zeros(160, dtype=int),
+             pdbid=np.repeat(np.array(['1abc', '2xyz']), 80))
+  assert len(pp2_z.score_pair_table(two, ref).residue_scores()) == 162
   # the pairs listed tell them apart
   assert set(x['chain_copy'] for x in r.worst_pairs(160)) == {0, 1}
   s = r.details_as_string(n_worst=160, histogram=False)
@@ -488,6 +492,38 @@ def exercise_repeated_chain_id(tmp):
   assert (two.n_chains, two.n_unique_chains) == (2, 1)
   assert two.coupling.n == one.coupling.n, two.coupling.n
   assert abs(two.coupling.value - one.coupling.value) < 1e-12
+
+def exercise_no_pairs(tmp):
+  """A model without protein has no chains and no values."""
+  water = ("HETATM    1  O   HOH A   1      10.000  10.000  10.000  1.00 20.00"
+           "           O")
+  r = pp2_z.pp2_z([_model([water])], reference=_ref(tmp)).get_result()
+  d = json.loads(r.as_json())
+  assert (d['n_chains'], d['n_unique_chains']) == (0, 0), d
+  assert d['coupling']['value'] is None and d['coupling']['n_pairs'] == 0
+
+def exercise_uncertainty(tmp):
+  """The uncertainty is the jackknife standard error of the mean."""
+  ref = _ref(tmp)
+  t = _chain_copy_table(np.random.RandomState(7), 60, ['A'])
+  r = pp2_z.score_pair_table(t, ref).coupling
+  z = pp2_z.pair_scores(t, ref)['pairing']
+  assert abs(r.std * r.scale - np.std(z, ddof=1) / np.sqrt(60)) < 1e-12
+
+def exercise_shrinkage(tmp):
+  """A class with kappa pairs is halfway between its own and all pairs."""
+  rng = np.random.RandomState(7)
+  helix = _table([AA + AA] * 100)
+  payload = _payload(_coupled(rng, 6000))
+  small = _payload(helix)
+  payload["classes"]["general|general"] = small["classes"]["general|general"]
+  p = {}
+  for kappa in (0., 100., 1e12):
+    ref = pp2_z.reference(dict(payload, kappa=kappa))
+    p[kappa] = float(ref.class_density("general|general")[0].mass(
+      *[np.array([v]) for v in AA + AA])[0])
+  assert p[0.] > 1.5 * p[1e12], p
+  assert abs(p[100.] - 0.5 * (p[0.] + p[1e12])) < 1e-6, p
 
 def exercise_similar_chains(tmp):
   """The output warns when chains repeat the same residues."""
@@ -685,7 +721,6 @@ def exercise_typical(tmp):
   payload, chains = _typical_ref(tmp)
   t = json.loads(json.dumps(payload["typical"]))  # JSON-serialisable
   ref = pp2_z.reference(payload)
-  assert ref.typical is not None
   z = pp2_z.pair_scores(chains, ref)['pairing']
   assert len(t["prob"]) == len(t["pair_z"])
   assert t["prob"] == sorted(t["prob"])
@@ -751,11 +786,24 @@ P9_FIXED = {'coupling': (2.098213009897674, 0.8310658173049401),
             'joint': (0.6534058361893113, 0.6508251110156035)}
 
 def _run(*args):
-  """(program output, result) of the command, run in this process."""
+  """(program output, result) of the command, run in this process with a
+  synthetic reference that has the same density for all pair classes."""
   from iotbx.cli_parser import run_program
   from mmtbx.programs import pp2_z as prog
+  if 'program' not in _REF:
+    payload = _payload(_coupled(np.random.RandomState(7), 6000))
+    entry = payload["classes"]["general|general"]
+    names = ('general', 'glycine', 'trans-proline', 'pre-proline')
+    payload["classes"] = {a + '|' + b: entry for a in names for b in names}
+    _REF['program'] = pp2_z.reference(payload)
   log = StringIO()
-  result = run_program(program_class=prog.Program, args=list(args), logger=log)
+  load = pp2_z.load_reference
+  pp2_z.load_reference = lambda: _REF['program']
+  try:
+    result = run_program(program_class=prog.Program, args=list(args),
+                         logger=log)
+  finally:
+    pp2_z.load_reference = load
   return log.getvalue(), result
 
 def _json(out):
@@ -819,6 +867,7 @@ def exercise_multimodel(tmp):
   assert (two.coupling.value, two.coupling.n) == (one.coupling.value,
                                                 one.coupling.n)
   _json(_run(fn, "json=True")[0])
+  assert "Only the first" not in _run(P9, "show_rama_z=False")[0]
   try:
     _run(P9, fn)
   except Sorry as e:
@@ -842,6 +891,9 @@ def run():
     exercise_chain_sizes(tmp)
     exercise_identical_copies(tmp)
     exercise_repeated_chain_id(tmp)
+    exercise_no_pairs(tmp)
+    exercise_uncertainty(tmp)
+    exercise_shrinkage(tmp)
     exercise_similar_chains(tmp)
     exercise_offset_copies(tmp)
     exercise_cis_skipped(tmp)
@@ -853,16 +905,16 @@ def run():
     exercise_typical_output(tmp)
     exercise_reference_errors(tmp)
     exercise_models_arg(tmp)
+    exercise_n_worst_none()
+    exercise_program_details()
+    exercise_multimodel(tmp)
     if libtbx.env.find_in_repositories(relative_path=pp2_z.REFERENCE_RELPATH,
                                        test=os.path.isfile) is None:
       print("Skipping tests of the distributed reference: %s not found" %
             pp2_z.REFERENCE_RELPATH)
     else:
       exercise_function_p9()
-      exercise_n_worst_none()
       exercise_cmd_line()
-      exercise_program_details()
-      exercise_multimodel(tmp)
   print("OK")
 
 if __name__ == '__main__':

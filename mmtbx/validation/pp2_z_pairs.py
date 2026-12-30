@@ -53,30 +53,30 @@ def _residue_keys(residue_group):
 def _split_repeats(hierarchy):
   """
   Hierarchy in which a chain that repeats its own residues is several chains
-  with the same id, split where the residue numbers go back: copies written
-  without TER in between are read as one chain. Without such a chain, the
-  hierarchy itself.
+  with the same id: copies written without TER in between are read as one
+  chain. A copy starts where the residue numbers last went back before the
+  first repeated residue. Without such a chain, the hierarchy itself.
   """
   parts = []  # (chain id, residue groups)
   split = False
   for chain in hierarchy.chains():
+    part = []    # residue groups of the current copy
     seen = set()
-    repeats = False
+    start = None  # index in part where the residue numbers last went back
     for rg in chain.residue_groups():
+      if part and rg.resseq_as_int() < part[-1].resseq_as_int():
+        start = len(part)
       keys = _residue_keys(rg)
-      if keys & seen: repeats = True
+      if keys & seen and start is not None:
+        split = True
+        parts.append((chain.id, part[:start]))
+        part = part[start:]
+        seen = set()
+        for other in part: seen |= _residue_keys(other)
+        start = None
+      part.append(rg)
       seen |= keys
-    parts.append((chain.id, []))
-    if not repeats:
-      parts[-1][1].extend(chain.residue_groups())
-      continue
-    split = True
-    last = None
-    for rg in chain.residue_groups():
-      number = rg.resseq_as_int()
-      if last is not None and number < last: parts.append((chain.id, []))
-      parts[-1][1].append(rg)
-      last = number
+    parts.append((chain.id, part))
   if not split: return hierarchy
   root = iotbx.pdb.hierarchy.root()
   model = iotbx.pdb.hierarchy.model()
@@ -139,9 +139,9 @@ def extract_pairs(hierarchy, assign_ss=True, cis_skipped=None):
   Returns
   -------
   dict
-      Pair table: numpy arrays of equal length. phi1, psi1, phi2, psi2; cls1,
-      cls2, pair_class (see residue_class); ss1, ss2 (H, S or L); max_b,
-      min_occ (backbone of the fragment); chain_id, chain_copy (tells apart
+      Pair table: numpy arrays of equal length. phi1, psi1, phi2, psi2;
+      pair_class (see residue_class); ss1, ss2 (H, S or L); max_b, min_occ
+      (backbone of the fragment); chain_id, chain_copy (tells apart
       chains that share an id), resid1, resid2, resname1, resname2.
   """
   if hierarchy.models_size() > 1:
@@ -178,8 +178,8 @@ def extract_pairs(hierarchy, assign_ss=True, cis_skipped=None):
     copy = int(copies[r1.atoms()[0].i_seq])
     return (_chain_id(r1), copy, _resid(r1), _resid(r2))
 
-  rows = {k: [] for k in ('phi1', 'psi1', 'phi2', 'psi2', 'cls1', 'cls2',
-    'pair_class', 'ss1', 'ss2', 'max_b', 'min_occ', 'chain_id', 'resid1',
+  rows = {k: [] for k in ('phi1', 'psi1', 'phi2', 'psi2', 'pair_class',
+    'ss1', 'ss2', 'max_b', 'min_occ', 'chain_id', 'resid1',
     'resname1', 'resname2', 'resid2', 'chain_copy')}
   used_positions = set()
   lost = {}
@@ -207,8 +207,8 @@ def extract_pairs(hierarchy, assign_ss=True, cis_skipped=None):
     bb = [a for a in atoms if a.name.strip() in _BACKBONE]
     phi1, psi1, phi2, psi2 = angles
     for k, v in (('phi1', phi1), ('psi1', psi1), ('phi2', phi2),
-        ('psi2', psi2), ('cls1', c1), ('cls2', c2),
-        ('pair_class', c1 + '|' + c2), ('ss1', ss_of(r1)), ('ss2', ss_of(r2)),
+        ('psi2', psi2), ('pair_class', c1 + '|' + c2),
+        ('ss1', ss_of(r1)), ('ss2', ss_of(r2)),
         ('max_b', max(a.b for a in bb)), ('min_occ', min(a.occ for a in bb)),
         ('chain_id', pos[0]), ('resid1', _resid(r1)),
         ('resname1', r1.resname), ('resname2', r2.resname),

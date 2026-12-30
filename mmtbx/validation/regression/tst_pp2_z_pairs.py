@@ -3,8 +3,8 @@ import mmtbx
 from pathlib import Path
 from mmtbx.validation import pp2_z_pairs
 
-KEYS = ['phi1', 'psi1', 'phi2', 'psi2', 'cls1', 'cls2', 'pair_class',
-        'ss1', 'ss2', 'max_b', 'min_occ', 'chain_id', 'resid1',
+KEYS = ['phi1', 'psi1', 'phi2', 'psi2', 'pair_class', 'ss1',
+        'ss2', 'max_b', 'min_occ', 'chain_id', 'resid1',
         'resname1', 'resname2', 'resid2', 'chain_copy']
 
 def _p9_file():
@@ -71,9 +71,8 @@ def exercise_p9():
     assert d[k].dtype.kind == 'f'
     assert ((d[k] >= -180) & (d[k] <= 180)).all()
   for k in range(n):
-    assert d['pair_class'][k] == d['cls1'][k] + '|' + d['cls2'][k]
-    assert d['cls1'][k] in ('general', 'glycine', 'trans-proline',
-                            'pre-proline')
+    for c in d['pair_class'][k].split('|'):
+      assert c in ('general', 'glycine', 'trans-proline', 'pre-proline'), c
   assert set(d['ss1']) == set('SL')  # no helix is found in p9
   assert (d['max_b'] > 0).all() and (d['min_occ'] <= 1).all()
   d0 = pp2_z_pairs.extract_pairs(h, assign_ss=False)
@@ -246,6 +245,34 @@ def exercise_repeated_chain_id():
   assert [(c['resid1'], c['chain_copy']) for c in cis] == [
     ('2', 1), ('3', 1), ('4', 1)], cis
 
+def exercise_repeats_without_ter():
+  """Copies without TER lose no pairs if residue numbers go back within a
+  copy, or if the first copy starts later."""
+  def n_pairs(*copies):
+    lines = []
+    for i, c in enumerate(copies):
+      lines += _as_chain(c, 'A', dx=100. * i)[:-1]
+    d = pp2_z_pairs.extract_pairs(_hierarchy(lines), assign_ss=False)
+    return len(d['phi1']), sorted(set(d['chain_copy'].tolist()))
+  numbers = [n + 100 if 11 <= n <= 20 else n for n in range(1, 41)]
+  one = _chain(n=40, renumber=numbers)
+  n = n_pairs(one)[0]
+  assert n > 30, n
+  for k in (2, 3):
+    assert n_pairs(*[one] * k) == (k * n, list(range(k))), k
+  full = _chain(n=40)
+  short = [l for l in full if int(l[22:26]) > 5]
+  assert n_pairs(short, full) == (2 * n - 5, [0, 1])
+
+def exercise_first_model():
+  """Only the first model of a file is used."""
+  lines = _chain(first=_find_alpha_stretch(), n=8)
+  one = pp2_z_pairs.extract_pairs(_hierarchy(lines), assign_ss=False)
+  two = pp2_z_pairs.extract_pairs(_hierarchy(
+    ['MODEL        1'] + lines + ['ENDMDL', 'MODEL        2'] +
+    _make_cis(lines) + ['ENDMDL']), assign_ss=False)
+  assert list(two['phi1']) == list(one['phi1']) and len(two['phi1']) == 5
+
 def exercise_secondary_structure():
   """Helix is labelled H, and different chains that share an id keep their own
   labels."""
@@ -290,6 +317,8 @@ def run():
   exercise_cis()
   exercise_cis_skipped()
   exercise_repeated_chain_id()
+  exercise_repeats_without_ter()
+  exercise_first_model()
   exercise_secondary_structure()
   exercise_gly_pro_classes()
   print("OK")

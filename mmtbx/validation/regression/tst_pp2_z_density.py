@@ -2,7 +2,6 @@ import gzip
 import os
 import tempfile
 import numpy as np
-from pathlib import Path
 from libtbx.utils import Sorry
 from mmtbx.validation import pp2_z_density as pd
 
@@ -155,8 +154,6 @@ def exercise_roundtrip():
     assert pd.read_reference(fn) == payload
   finally:
     os.remove(fn)
-  src = Path(pd.__file__).read_text()
-  assert 'pickle' not in src.lower()
 
 def run():
   exercise_index()

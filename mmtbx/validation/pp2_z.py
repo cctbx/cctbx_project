@@ -397,6 +397,45 @@ def chain_keys(pairs):
   return key
 
 
+def select_pairs(pairs, selection):
+  """
+  Some rows of a pair table.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+  selection : numpy.ndarray
+      Flags or indices.
+
+  Returns
+  -------
+  dict
+      New pair table.
+  """
+  return {k: np.asarray(v)[selection] for k, v in pairs.items()}
+
+
+def chain_rows(pairs):
+  """
+  Row indices of the chains of a pair table, told apart as in chain_keys.
+
+  Parameters
+  ----------
+  pairs : dict
+      Pair table, see extract_pairs.
+
+  Returns
+  -------
+  list of numpy.ndarray
+      Indices of each chain, chains in the order of their labels.
+  """
+  key = chain_keys(pairs)
+  order = np.argsort(key, kind='stable')
+  starts = np.unique(key[order], return_index=True)[1]
+  return np.split(order, starts[1:])
+
+
 def _split_resid(resid):
   """(residue number, insertion code) of a resid without blanks. The number
   can be missing: 0, as for a blank field in a PDB file."""
@@ -437,7 +476,7 @@ def collapse_copies(pairs):
   """
   key = chain_keys(pairs)
   if len(key) == 0:
-    return pairs, 1, 1
+    return pairs, 0, 0
   chains = list(dict.fromkeys(key.tolist()))
   if len(chains) == 1:
     return pairs, 1, 1
@@ -464,7 +503,7 @@ def collapse_copies(pairs):
     keep[sel] = True
     n_unique += 1
   if n_unique < len(chains):
-    pairs = {k: np.asarray(v)[keep] for k, v in pairs.items()}
+    pairs = select_pairs(pairs, keep)
   return pairs, len(chains), n_unique
 
 
@@ -633,14 +672,11 @@ def fit_typical(payload, pairs, min_pairs=10):
   ref = reference(payload)
   cal = ref.calibration['pairing']
   scores = pair_scores(pairs, ref)['pairing']
-  key = chain_keys(pairs)
-  order = np.argsort(key, kind='stable')
-  starts = np.unique(key[order], return_index=True)[1]
   resid, dev = [], []
-  for rows in np.split(order, starts[1:]):
+  for rows in chain_rows(pairs):
     if len(rows) < min_pairs:
       continue
-    t = {k: np.asarray(v)[rows] for k, v in pairs.items()}
+    t = select_pairs(pairs, rows)
     z = scores[rows]
     dev.append(z - expected_mean(t, z, cal))
     resid.extend(v for c, r, v in residue_means(t, z))
@@ -696,13 +732,15 @@ def residue_means(pairs, values):
   Returns
   -------
   list of tuple
-      (chain id, resid, mean).
+      (chain label, resid, mean). The label is the chain id, with #1, #2, ...
+      for further chains that share it.
   """
   acc = {}
-  for key, c, r1, r2, v in zip(chain_keys(pairs), pairs['chain_id'],
-                               pairs['resid1'], pairs['resid2'], values):
+  for key, c, k, r1, r2, v in zip(
+      chain_keys(pairs), pairs['chain_id'], pairs['chain_copy'],
+      pairs['resid1'], pairs['resid2'], values):
     for r in (r1, r2):
-      residue = (str(key), str(c), str(r))
+      residue = (str(key), _chain_label(c, k), str(r))
       if residue not in acc: acc[residue] = []
       acc[residue].append(float(v))
   return [(c, r, sum(v) / len(v)) for (key, c, r), v in acc.items()]
@@ -929,7 +967,7 @@ class result(object):
     Returns
     -------
     list of tuple
-        (chain id, resid, score) in model order.
+        (chain label, resid, score) in model order, see residue_means.
     """
     if self.coupling.value is None:
       return []

@@ -1,36 +1,13 @@
 """(phi,psi)2-Z score: validation of the (phi,psi) of consecutive residues"""
 
 from libtbx.program_template import ProgramTemplate
+from libtbx.str_utils import format_value
 from libtbx.utils import null_out, Sorry
-from scitbx.array_family import flex
 
 from mmtbx.validation import pp2_z
 from mmtbx.validation import rama_z
 
 # =============================================================================
-
-def first_model_only(model):
-  """
-  Restrict a model to its first MODEL.
-
-  Parameters
-  ----------
-  model : mmtbx.model.manager
-      Model; not changed.
-
-  Returns
-  -------
-  tuple of (mmtbx.model.manager, bool)
-      The model, and True if there were more.
-  """
-  h = model.get_hierarchy()
-  if h.models_size() <= 1:
-    return model, False
-  n_first = h.models()[0].atoms_size()
-  sel = flex.bool(h.atoms_size(), False)
-  for i in range(n_first):
-    sel[i] = True
-  return model.select(sel), True
 
 class Program(ProgramTemplate):
 
@@ -48,6 +25,10 @@ reference structures; seen in poorly built and in over-restrained models
 
 Where a chain has alternate conformations, only its first one is scored,
 whatever its occupancy.
+
+If two different chains share a chain id and residue numbers, this score tells
+them apart when it finds helix and strand, but Rama-Z does not, so the Rama-Z
+value can be off; give such chains different ids.
 
 Usage examples:
   phenix.phi_psi_2_Z model1.pdb
@@ -84,10 +65,8 @@ Usage examples:
 
   def run(self):
     self.result = None
-    self.rama_result = None
     model = self.data_manager.get_model()
-    model, multi = first_model_only(model)
-    if multi:
+    if model.get_hierarchy().models_size() > 1:
       print('Only the first model is scored', file=self.logger)
     self.pp2_z = pp2_z.pp2_z(models=[model])
     self.result = self.pp2_z.get_result()
@@ -95,14 +74,11 @@ Usage examples:
       print(self.get_results_as_JSON(), file=self.logger)
       return
     if self.params.show_rama_z:
-      self.rama_result = rama_z.rama_z(
-        models=[model], log=null_out()).get_result()
-      w = self.rama_result.whole
-      f = rama_z.format_value
+      w = rama_z.rama_z(models=[model], log=null_out()).get_result().whole
       print("\nRama-Z whole-model value with (uncertainty):", file=self.logger)
       print("  whole: %s (%s), residues: %s" % (
-        f("%5.2f", w.value), f("%5.2f", w.std).strip(), f("%d", w.n)),
-        file=self.logger)
+        format_value("%5.2f", w.value), format_value("%5.2f", w.std).strip(),
+        format_value("%d", w.n)), file=self.logger)
     print(self.result.as_string(prefix=""), file=self.logger)
     details = self.result.details_as_string(
       n_worst=self.params.n_worst or 0, histogram=self.params.histogram)

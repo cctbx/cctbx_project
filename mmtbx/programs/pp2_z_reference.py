@@ -99,7 +99,7 @@ def _extract(job):
     keep &= np.isin(pairs['chain_id'], chains)
   if filtered:
     keep &= (pairs['max_b'] < MAX_B) & (pairs['min_occ'] == 1.0)
-  pairs = {k: v[keep] for k, v in pairs.items()}
+  pairs = pp2_z.select_pairs(pairs, keep)
   pairs['pdbid'] = np.array([pdbid] * keep.sum(), dtype=str)
   pairs['split'] = np.array([split] * keep.sum(), dtype=str)
   if chains is None:
@@ -122,10 +122,6 @@ def _extract_all(jobs, problems, nproc):
       len(jobs), ' '.join(problems[:3])))
   return ({k: np.concatenate([t[k] for t in tables]) for k in tables[0]},
           problems)
-
-
-def _select(pairs, selection):
-  return {k: v[selection] for k, v in pairs.items()}
 
 
 def filtered_pairs(pdb_dir, splits, nproc=1):
@@ -209,8 +205,8 @@ def build_payload(pairs, complete):
   -------
   dict
   """
-  density = _select(pairs, pairs['split'] == 'density')
-  calibration = _select(complete, complete['split'] == 'calibration')
+  density = pp2_z.select_pairs(pairs, pairs['split'] == 'density')
+  calibration = pp2_z.select_pairs(complete, complete['split'] == 'calibration')
   index = pp2_z_density.cell_index(*[density[k] for k in pp2_z.ANGLES])
 
   def counts(selection):
@@ -271,13 +267,10 @@ def check_reference(reference, complete):
   """
   checks = []
   for split in ('calibration', 'test'):
-    pairs = _select(complete, complete['split'] == split)
-    key = pp2_z.chain_keys(pairs)
-    order = np.argsort(key, kind='stable')
-    starts = np.unique(key[order], return_index=True)[1]
-    results = [pp2_z.score_pair_table(_select(pairs, rows), reference,
-                                      MIN_PAIRS)
-               for rows in np.split(order, starts[1:])
+    pairs = pp2_z.select_pairs(complete, complete['split'] == split)
+    results = [pp2_z.score_pair_table(pp2_z.select_pairs(pairs, rows),
+                                      reference, MIN_PAIRS)
+               for rows in pp2_z.chain_rows(pairs)
                if len(rows) >= MIN_PAIRS]
     for kind in pp2_z.VALUES:
       z = [getattr(r, kind) for r in results]
