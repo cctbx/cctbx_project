@@ -20,6 +20,10 @@ Negative coupling: neighbouring conformations less coupled than in
 reference structures; seen in poorly built and in over-restrained models
 (compare the sign of Rama-Z).
 
+Positive coupling: neighbouring conformations more coupled than in reference
+structures. A protein made of short sequence repeats can score far above 3
+without being poorly built; the output says so for such values.
+
 (phi,psi)2-Z is adjusted for secondary structure and model size; the
 [fixed scale] value uses one Rama-Z-style divisor, for comparison.
 

@@ -594,6 +594,15 @@ def exercise_offset_copies(tmp):
                        for i, r in enumerate(gap[k])])
   assert pp2_z.score_pair_table(gap, ref).n_unique_chains == 2
 
+def exercise_high_coupling_note(tmp):
+  """The output says that a value above 3 need not mean a poor model."""
+  r = pp2_z.score_pair_table(
+    _chain_copy_table(np.random.RandomState(5), 80, ['A']), _ref(tmp))
+  for value, expected in ((3.1, True), (2.9, False), (-3.1, False),
+                          (None, False)):
+    r.coupling.value = value
+    assert ("short sequence repeats" in r.as_string()) == expected, value
+
 def exercise_cis_skipped(tmp):
   """Pairs lost to cis peptides are reported and never change the score."""
   ref = _ref(tmp)
@@ -897,6 +906,7 @@ def run():
     exercise_shrinkage(tmp)
     exercise_similar_chains(tmp)
     exercise_offset_copies(tmp)
+    exercise_high_coupling_note(tmp)
     exercise_cis_skipped(tmp)
     exercise_worst_pairs(tmp)
     exercise_at_floor(tmp)

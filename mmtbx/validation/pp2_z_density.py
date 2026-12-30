@@ -73,8 +73,6 @@ def _kernel_fft(sigma_bins):
 
 def _smooth(arr, sigma_bins):
   """Periodic Gaussian smoothing along all axes of a 4D or 2D array."""
-  if sigma_bins <= 0:
-    return arr.copy()
   full, half = _kernel_fft(sigma_bins)
   f = np.fft.rfftn(arr, axes=tuple(range(arr.ndim)))
   shape = [1] * arr.ndim

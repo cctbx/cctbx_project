@@ -42,6 +42,10 @@ share a residue and are weakly correlated, so it is somewhat too small: by 5 to
 Negative coupling Z: neighbouring conformations are less coupled than in
 reference structures; this is seen both in poorly built and in
 over-restrained models (compare the sign of Rama-Z).
+
+Positive coupling Z: neighbouring conformations are more coupled than in
+reference structures. A protein made of short sequence repeats can score far
+above 3 without being poorly built.
 """
 
 from collections import Counter
@@ -1103,6 +1107,9 @@ class result(object):
       line("coupling", self.coupling),
       line("joint   ", self.joint, "  (secondary)"),
     ]
+    if self.coupling.value is not None and self.coupling.value > 3:
+      strs.append("%s  Coupling above 3: a protein made of short sequence "
+        "repeats can score this\n%s  high without being poorly built" % (p, p))
     if self.n_unique_chains < self.n_chains:
       strs.append("%s  %d chains, %d unique: identical copies are counted "
                   "once" % (p, self.n_chains, self.n_unique_chains))
@@ -1167,11 +1174,8 @@ class pp2_z(object):
       Models to score.
   reference : reference, optional
       By default the one in chem_data.
-  min_pairs : int, optional
-      With fewer pairs no value is given.
   """
-  def __init__(self, models, reference=None, min_pairs=10):
-    self.min_pairs = min_pairs
+  def __init__(self, models, reference=None):
     if not models:
       raise Sorry("(phi,psi)2-Z: no model to score.")
     self.reference = reference if reference is not None else load_reference()
@@ -1205,5 +1209,5 @@ class pp2_z(object):
     """
     if self.result is None:
       self.result = score_pair_table(
-        self.pairs, self.reference, self.min_pairs, self.cis_skipped)
+        self.pairs, self.reference, cis_skipped=self.cis_skipped)
     return self.result

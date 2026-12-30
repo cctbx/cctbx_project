@@ -297,6 +297,21 @@ def exercise_secondary_structure():
     _as_chain(helix, 'A')[:-1] + _as_chain(_p9_lines(), 'A', dx=100.)))
   assert list(d['ss1']) == expected[0], d['ss1']
 
+def exercise_digit_insertion_codes():
+  """Residue 1 with insertion code 1 is not residue 11: no pair is lost."""
+  h = iotbx.pdb.input(file_name=_p9_file()).construct_hierarchy()
+  n = len(pp2_z_pairs.extract_pairs(h, assign_ss=False)['phi1'])
+  for codes in ('AB', '12'):
+    # 0, 1 with the first code, 1 with the second code, 2, 3, ...
+    for i, rg in enumerate(h.only_model().chains()[0].residue_groups()):
+      rg.resseq = '%4d' % (i if i < 2 else i - 1)
+      rg.icode = codes[i - 1] if i in (1, 2) else ' '
+    d = pp2_z_pairs.extract_pairs(h, assign_ss=False)
+    assert len(d['phi1']) == n, (codes, len(d['phi1']), n)
+    positions = list(zip(d['chain_id'], d['resid1'], d['resid2']))
+    assert len(set(positions)) == n, codes
+  assert '1:2' in d['resid1'] and '11' in d['resid1'], d['resid1']
+
 def exercise_gly_pro_classes():
   first = _find_alpha_stretch()
   names = {2: 'GLY', 4: 'PRO'}
@@ -321,6 +336,7 @@ def run():
   exercise_first_model()
   exercise_secondary_structure()
   exercise_gly_pro_classes()
+  exercise_digit_insertion_codes()
   print("OK")
 
 if __name__ == '__main__':

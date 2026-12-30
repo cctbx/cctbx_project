@@ -32,7 +32,11 @@ def residue_class(resname, next_resname):
   return 'general'
 
 def _resid(residue):
-  return residue.resseq.strip() + residue.icode.strip()
+  """Residue number and insertion code without blanks; a colon keeps a digit
+  code apart from the number (1:1 is not residue 11)."""
+  icode = residue.icode.strip()
+  if icode.isdigit(): icode = ':' + icode
+  return residue.resseq.strip() + icode
 
 def _cis_non_proline(fragment):
   """True if any cis peptide of the fragment precedes a non-proline."""
