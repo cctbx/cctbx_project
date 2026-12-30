@@ -917,16 +917,29 @@ def exercise_build_h_misplaced(with_restraints):
   H of water that are not in density are moved to difference map peaks, and
   get occupancy of their O (they used to stay where they were, and their
   occupancy refined to zero). H that are in density stay as they are.
+  H of water 3 are 0.4 A from where they should be (water turned by 30
+  degrees about its axis): moved as well.
   """
   cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
   o1, o2 = matrix.col((5,5,5)), matrix.col((5,14,5))
+  o3 = matrix.col((15,15,15))
+  w3_true = water_with_h(3, o3, matrix.col((15,15,10)), chain="S")
+  axis = matrix.col((0,0,1))
+  w3_turned = [w3_true[0]]
+  for l in w3_true[1:]:
+    h = matrix.col([float(l[30:38]), float(l[38:46]), float(l[46:54])])
+    h = o3 + (h-o3).rotate_around_origin(axis=axis, angle=math.radians(30))
+    assert approx_equal(abs(h - matrix.col([float(l[30:38]), float(l[38:46]),
+      float(l[46:54])])), 0.39, 0.01)
+    w3_turned.append(hoh_line(3, h, name=l[12:16], element="H", chain="S",
+      occ=0.7))
   w1_true = water_with_h(1, o1, matrix.col((5,5,0)), chain="A")
   w1_wrong = water_with_h(1, o1, matrix.col((5,5,10)), chain="A")
   w1_wrong = [w1_wrong[0]] + [l[:54]+"  0.30"+l[60:] for l in w1_wrong[1:]]
   w2 = water_with_h(2, o2, matrix.col((5,14,0)), chain="S")
   w2_low = [w2[0]] + [l[:54]+"  0.70"+l[60:] for l in w2[1:]]
-  model_true = get_model_h(w1_true + w2, cryst1=cryst1)
-  model = get_model_h(w1_wrong + w2_low, cryst1=cryst1)
+  model_true = get_model_h(w1_true + w2 + w3_true, cryst1=cryst1)
+  model = get_model_h(w1_wrong + w2_low + w3_turned, cryst1=cryst1)
   if(with_restraints): model.process(make_restraints=True)
   for m in [model_true, model]:
     m.setup_scattering_dictionaries(scattering_table="n_gaussian")
@@ -952,7 +965,7 @@ def exercise_build_h_misplaced(with_restraints):
   for a in model_true.get_hierarchy().atoms():
     if(a.parent().resname=="HOH" and a.element_is_hydrogen()):
       true_h.setdefault(a.parent().parent().resseq_as_int(), []).append(a.xyz)
-  n_checked = 0
+  n_checked, n_turned = 0, 0
   for a, xyz in zip(atoms, xyz_start):
     if(a.parent().resname != "HOH"):
       assert approx_equal(a.xyz, xyz)
@@ -962,13 +975,19 @@ def exercise_build_h_misplaced(with_restraints):
       # O, and H that are in density: not changed
       assert approx_equal(a.xyz, xyz)
       if(a.element_is_hydrogen()): assert approx_equal(a.occ, 0.7)
+    elif(resseq == 3):
+      d = min([abs(matrix.col(a.xyz)-matrix.col(t)) for t in true_h[3]])
+      assert d < 0.2, d
+      assert abs(matrix.col(a.xyz)-matrix.col(xyz)) > 0.25
+      assert approx_equal(a.occ, 1.0)
+      n_turned += 1
     else:
       d = min([abs(matrix.col(a.xyz)-matrix.col(t)) for t in true_h[1]])
       assert d < 0.4, d # peaks are closer to O than H are
       assert abs(matrix.col(a.xyz)-matrix.col(xyz)) > 1
       assert approx_equal(a.occ, 1.0)
       n_checked += 1
-  assert n_checked == 2
+  assert n_checked == 2 and n_turned == 2
   # the two H are at different peaks
   h1, h2 = [a.xyz for a in atoms if a.element_is_hydrogen()
     and a.parent().resname=="HOH" and a.parent().parent().resseq_as_int()==1]
@@ -976,12 +995,12 @@ def exercise_build_h_misplaced(with_restraints):
   # moved H have ideal geometry (model with restraints)
   if(with_restraints):
     geometry = water_h_geometry(o.model)
-    assert len(geometry) == 2
+    assert len(geometry) == 3
     n_ideal = 0
     for w in geometry:
       if(approx_equal(w.distances, w.distances_ideal, 1.e-4, out=None) and
          approx_equal(w.angle, w.angle_ideal, 1.e-3, out=None)): n_ideal += 1
-    assert n_ideal == 1, n_ideal # water 2 was not moved
+    assert n_ideal == 2, n_ideal # water 2 was not moved
   # occupancies of scatterers follow
   assert approx_equal(
     o.model.get_xray_structure().scatterers().extract_occupancies(),

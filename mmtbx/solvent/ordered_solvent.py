@@ -2880,6 +2880,8 @@ class manager(object):
       update_f_mask  = True)
     return result
 
+  h_at_peak_max_dist = 0.25 # see _move_misplaced_h
+
   def _move_misplaced_h(self):
     """
     Move H of water that are not at difference map peaks to the peaks.
@@ -2891,10 +2893,16 @@ class manager(object):
     of water. The two peaks found define where H should be: at the peaks, or,
     if restraints define ideal geometry of the water, at the sites that have
     the ideal geometry and the orientation of the peaks (see _build_h). If an
-    H is further than add_hydrogens.min_dist from where it should be, both H
+    H is further than h_at_peak_max_dist from where it should be, both H
     are moved there and get occupancy of their O. H are left as they are if
     no two peaks are found, and in filter_only mode (final clean up: no
     refinement follows).
+
+    h_at_peak_max_dist is 0.25 A: H placed at peaks are within 0.03 A of
+    where the peaks of the next update put them (6uf7, 0.84 A; up to 0.17 A
+    for calculated data at 0.9 A, where peaks are closer to O than H are),
+    and H that are 0.3-0.4 A away (20-25 degrees off) do not get there by
+    refinement: they stay, with occupancy below that of their O.
     """
     if(self.params.mode == "filter_only"): return
     ahp = self.params.add_hydrogens
@@ -2970,7 +2978,7 @@ class manager(object):
       a, b = [matrix.col(s) for s in h_sites]
       h1, h2 = [matrix.col(h.xyz) for h in h_atoms]
       if(abs(h1-a)+abs(h2-b) > abs(h1-b)+abs(h2-a)): a, b = b, a
-      if(max(abs(h1-a), abs(h2-b)) < ahp.min_dist): continue # H are at peaks
+      if(max(abs(h1-a), abs(h2-b)) < self.h_at_peak_max_dist): continue
       for h, site in zip(h_atoms, [a, b]):
         sites_cart[h.i_seq] = site.elems
         occupancies[h.i_seq] = o_atom.occ
