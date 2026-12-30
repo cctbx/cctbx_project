@@ -19,7 +19,8 @@ of the atom, MODELs, the last H of the input: ..._3.py. The command:
 ..._program.py, ..._command.py and ..._command_2.py. A hierarchy beside
 the model: ..._hierarchy.py and ..._hierarchy_2.py. The states of a model
 (as read, without restraints, a selection, after a reset): ..._states.py
-and ..._states_2.py.
+and ..._states_2.py. An atom without element whose name reads as an
+element: ..._name.py and ..._name_2.py.
 '''
 
 # 2.0 A from GLY N: a clash if it were scored

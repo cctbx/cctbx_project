@@ -585,6 +585,191 @@ def bonded_atoms(model, hd):
     if not hd[i]: to_heavy[j] = True
   return bonded, to_heavy
 
+# A bond that the caller added as an edit is carried to the copy that is
+# scored when its atoms are no farther apart, and its ideal length is no
+# longer, than the sum of their covalent radii and this, in A: an edit can
+# hold a hydrogen bond.
+BOND_TOLERANCE = 0.5
+# Margin for the roundoff of a distance computed from coordinates, in A,
+# so that a distance equal to the limit is within it wherever the model
+# lies: one double step is about 2.e-12 A at 9999.999 A.
+DISTANCE_ROUNDOFF = 1.e-9
+# Kept with the bonds of the restraints and no covalent bond: never carried.
+_NOT_COVALENT = ("hydrogen bonds", "reference hydrogen bonds",
+  "solvent network", "water coordination")
+# What the caller gave, not the automatic linking: the bonds of the monomer
+# library and of a modification, a bond added in place; the geometry edits;
+# a link from a restraint file.
+_COVALENT_GEOMETRY, _EDITS, _CIF_LINK = ("covalent geometry", "edits",
+  "User supplied cif_link")
+
+def _covalent_radius(atom):
+  """of cctbx.eltbx.covalent_radii, the table that reduce2 reads; None for
+  an atom whose element is not in it. The symbol is matched as a whole:
+  the table would read Cf as carbon otherwise"""
+  from cctbx.eltbx import covalent_radii
+  try:
+    return covalent_radii.table(atom.element.strip().title(), True).radius()
+  except (RuntimeError, ValueError):
+    return None
+
+def _bonds_by_labels(model):
+  """
+  The bonds of the restraints of a model, for a copy of its atoms that is
+  interpreted again (clashscore2_of_model()): a bond that the caller added
+  to the restraints, a link or a modification that the caller applied are
+  not made again there.
+
+  Not every restraint that is kept with the bonds is given. The origin of
+  the proxy decides:
+  - hydrogen bonds, reference hydrogen bonds, the solvent network and the
+    water coordination of ordered solvent are no covalent bonds: never.
+  - A geometry edit and a proxy of the default origin (the bonds of the
+    monomer library and of a modification, and a bond added in place
+    without an origin) can hold a covalent bond or a hydrogen bond: given
+    with its ideal length, to go by distance (_add_bonds()). The length
+    is tested there, on the copy: an atom that the interpretation left
+    without element has its element only on the copy.
+  - At an atom that the interpretation of the model left without element
+    (_without_element()), a link that its automatic linking made is a
+    guess from the distance alone (H1 of a ligand written without its
+    element is linked to an N 2.0 A away): not given. The copy, where the
+    atom has its element, is linked afresh. What the caller gave for such
+    an atom (the two origins above, a link from a restraint file) goes as
+    for any atom.
+  - Every other bond is given: a link from a restraint file, and the
+    links of the automatic linking.
+
+  A bond is two atoms of one MODEL, each by its labels with altloc and
+  segid (_atom_key_with_segid()), never by its index. A bond of an atom
+  whose labels are those of another atom of its MODEL is not given, and
+  none to a symmetry mate (the bond proxies with a symmetry operator): the
+  mates are not scored there, and the two atoms in the model are not
+  bonded.
+
+  Returns
+  -------
+  dict or None
+    id of a MODEL : dict of (key, key), the two keys sorted : None, or
+    for a bond that goes by distance the ideal length of the proxy. A
+    pair with two proxies: None if one of them does not go by distance,
+    else the shorter ideal length (the bond is carried if one of the two
+    would be). None for a model without restraints.
+  """
+  manager = model.get_restraints_manager()
+  if manager is None: return None
+  from cctbx.geometry_restraints.linking_class import linking_class
+  origins = linking_class()
+  not_covalent = [origins.get_origin_id(o) for o in _NOT_COVALENT]
+  by_distance = [origins.get_origin_id(o) for o in
+    (_COVALENT_GEOMETRY, _EDITS)]
+  given = by_distance + [origins.get_origin_id(_CIF_LINK)]
+  no_element = _without_element(model)
+  simple, asu = manager.geometry.get_all_bond_proxies(
+    sites_cart=model.get_sites_cart())
+  keys, ids = [], []
+  for m in model.get_hierarchy().models():
+    for atom in m.atoms():
+      keys.append(_atom_key_with_segid(atom))
+      ids.append(m.id)
+  n = collections.Counter(zip(ids, keys))
+  result = {}
+  for proxy in simple:
+    i, j = proxy.i_seqs
+    if ids[i] != ids[j]: continue
+    if n[(ids[i], keys[i])] != 1 or n[(ids[j], keys[j])] != 1: continue
+    origin = proxy.origin_id
+    if origin in not_covalent: continue
+    if no_element is not None and (no_element[i] or no_element[j]) and \
+        origin not in given: continue
+    of_model = result.setdefault(ids[i], {})
+    pair = tuple(sorted((keys[i], keys[j])))
+    ideal = proxy.distance_ideal if origin in by_distance else None
+    if pair in of_model and ideal is not None:
+      # two proxies: carried if one of them would be
+      first = of_model[pair]
+      ideal = None if first is None else min(first, ideal)
+    of_model[pair] = ideal
+  return result
+
+def _add_bonds(manager, wanted, on_copy=False):
+  """
+  Adds to the restraints of a processed model of one MODEL the bonds of
+  wanted that it does not have (_bonds_by_labels()), so that probe2, which
+  reads the bond proxies, has them. A bond is added when each of its two
+  atoms is there once by its labels; its ideal length is the distance of
+  the two atoms: only the bond counts here. A bond that goes by distance
+  (an edit of the caller, which can hold a hydrogen bond) is added only
+  when its two atoms are no farther apart than the sum of their covalent
+  radii and BOND_TOLERANCE, and the ideal length that the caller gave it
+  is no longer than that either: a restraint of 2.9 A on two atoms that
+  are too close is no bond. An ideal length that is not positive tests
+  nothing; the distance alone decides then. Not at an atom without a
+  radius. The limit is that of the radii as the table prints them: a
+  length that equals it is within it, the distance up to its roundoff
+  (DISTANCE_ROUNDOFF). Metals have no rule of their own: Fe and S at
+  2.30 A are within their limit (2.87 A), at 2.90 A they are not; an
+  ideal length from the monomer library can be above it (N and Pd:
+  2.75 A against 2.60 A), and then the edit is not carried. A bond that
+  is not added is not named anywhere and gives no exclusion of its own:
+  the model may make the bond itself, and the usual filters and reports
+  apply to the clashes at it.
+
+  Parameters
+  ----------
+  manager : mmtbx.model.manager
+    With a restraints manager.
+  wanted : dict of (key, key) : None or float
+    Of one MODEL, as _bonds_by_labels() gives them.
+  on_copy : bool
+    The manager is shared (the interpretation of an ensemble): a bond is
+    added to a deep copy of it, which is not interpreted again.
+
+  Returns
+  -------
+  mmtbx.model.manager
+    With the bonds: the manager, changed in place, or with on_copy its
+    copy. The manager itself when there is no bond to add.
+  """
+  if not wanted: return manager
+  from cctbx import geometry_restraints
+  atoms = manager.get_hierarchy().atoms()
+  position = {}
+  for i, atom in enumerate(atoms):
+    key = _atom_key_with_segid(atom)
+    position[key] = None if key in position else i
+  geometry = manager.get_restraints_manager().geometry
+  sites_cart = manager.get_sites_cart()
+  simple, asu = geometry.get_all_bond_proxies(sites_cart=sites_cart)
+  have = set([frozenset(proxy.i_seqs) for proxy in simple])
+  have.update([frozenset((proxy.i_seq, proxy.j_seq)) for proxy in asu])
+  proxies, longest = [], 0
+  for pair in sorted(wanted):
+    i, j = position.get(pair[0]), position.get(pair[1])
+    if i is None or j is None or frozenset((i, j)) in have: continue
+    distance = atoms[i].distance(atoms[j])
+    ideal = wanted[pair]
+    if ideal is not None:
+      radii = _covalent_radius(atoms[i]), _covalent_radius(atoms[j])
+      if None in radii: continue
+      # The table keeps its radii, which have two decimals, in single
+      # precision: C and S sum to 2.3099999 with the tolerance. To three
+      # decimals the limit is that of the radii as printed, so a length
+      # that equals it is within it.
+      limit = round(sum(radii) + BOND_TOLERANCE, 3)
+      if distance > limit + DISTANCE_ROUNDOFF or ideal > limit: continue
+    longest = max(longest, distance)
+    proxies.append(geometry_restraints.bond_simple_proxy(
+      i_seqs=(min(i, j), max(i, j)), distance_ideal=distance, weight=1.0))
+  if proxies:
+    if on_copy:
+      manager = manager.deep_copy()
+      geometry = manager.get_restraints_manager().geometry
+    geometry.add_new_bond_restraints_in_place(proxies=proxies,
+      sites_cart=sites_cart,
+      max_distance_between_connecting_atoms=max(5, longest))
+  return manager
+
 def _unbonded_hydrogens(model):
   """
   The H and D of a model processed for probe2 that have no bond to a heavy
@@ -611,16 +796,15 @@ def _atom_record(atom):
     resname=ag.resname.strip(), altloc=ag.altloc.strip(),
     name=atom.name.strip())
 
-def _unresolved(model, elements=None):
+def _without_element(model, elements=None):
   """
-  The atoms that the interpretation of the model could not give an element:
-  no element in the hierarchy and the scattering type "?" in the X-ray
-  structure that the model has. An element X, a blank element that cannot
-  be guessed and a symbol that is no element all end there, and are not
-  told apart any more. A model without an X-ray structure has none: the
-  structure is not built for the question (it cannot be with an X), and
-  one that is built from the hierarchy has a guess from the atom name or
-  stops, never "?".
+  The atoms that the interpretation of the model left without element: no
+  element in the hierarchy and the scattering type "?" in the X-ray
+  structure that the model has. An element X, a blank element and a symbol
+  that is no element all end there, and are not told apart any more. A
+  model without an X-ray structure has none: the structure is not built
+  for the question (it cannot be with an X), and one that is built from
+  the hierarchy has a guess from the atom name or stops, never "?".
 
   Parameters
   ----------
@@ -639,53 +823,80 @@ def _unresolved(model, elements=None):
   if model.scattering_dictionary() is None: return None
   types = model.get_xray_structure().scatterers().extract_scattering_types()
   if types.size() != elements.size(): return None
-  unresolved = flex.bool([not e.strip() and t == "?"
+  blank = flex.bool([not e.strip() and t == "?"
     for e, t in zip(elements, types)])
-  if unresolved.count(True) == 0: return None
-  return unresolved
+  if blank.count(True) == 0: return None
+  return blank
+
+def _name_gives_no_element(atom):
+  """
+  For an atom that the interpretation left without element
+  (_without_element()): whether it is of unknown element. Its name is read
+  as a model as read has it read (determine_chemical_element_simple(), the
+  guess of set_chemical_element_simple_if_necessary()), so C1 of a ligand
+  that was written without the element columns, or with X, is carbon. Two
+  names decide otherwise: an atom of the residue UNX, which the PDB
+  defines as an unknown atom or ion, and an atom named UNK in any
+  residue, whose name would read as uranium, are always of unknown
+  element.
+  """
+  return (atom.parent().resname.strip() == "UNX"
+    or atom.name.strip() == "UNK"
+    or atom.determine_chemical_element_simple() is None)
 
 def _of_unknown_element(hierarchy, model):
   """
   The atoms that are not scored, because the interpretation that probe2
-  needs stops on them: those of element X (an UNX atom of the PDB) and,
-  the atoms the interpretation of the model could not resolve
-  (_unresolved()). The hierarchy is that of the model, or a copy with the
-  same atoms in the same order. Every other atom without element is left
-  to the usual guess from its name. The elements are read once.
+  needs stops on them: those of element X (an UNX atom of the PDB) and
+  the atoms that the interpretation of the model left without element
+  (_without_element()) and whose name reads as no element, or that are in
+  UNX or named UNK (_name_gives_no_element()). The other atoms that the
+  interpretation left without element are to get the element their name
+  reads as, on a copy. The hierarchy is that of the model, or a copy with
+  the same atoms in the same order. Every other atom without element is
+  left to the usual guess from its name. The elements are read once.
 
   Returns
   -------
-  flex.bool or None
-    None when there is none.
+  (flex.bool or None, flex.bool or None)
+    The atoms of unknown element; the atoms to give the element of their
+    name. None when there is none.
   """
   from scitbx.array_family import flex
   elements = hierarchy.atoms().extract_element()
   distinct = set(elements)
   explicit = [e for e in distinct if e.strip().upper() == "X"]
   blank = [e for e in distinct if not e.strip()]
-  if not explicit and not blank: return None
-  unknown = None
+  if not explicit and not blank: return None, None
+  unknown, named = None, None
   if explicit: unknown = flex.bool([e in explicit for e in elements])
-  if blank:
-    unresolved = _unresolved(model, elements=elements)
-    if unresolved is not None:
+  blank = _without_element(model, elements=elements) if blank else None
+  if blank is not None:
+    atoms = model.get_hierarchy().atoms()
+    unresolved = flex.bool(blank.size(), False)
+    for i in blank.iselection():
+      unresolved[i] = _name_gives_no_element(atoms[i])
+    if unresolved.count(True) != blank.count(True):
+      named = blank & ~unresolved
+    if unresolved.count(True) != 0:
       unknown = unresolved if unknown is None else unknown | unresolved
-  return unknown
+  return unknown, named
 
-def _unresolved_in(hierarchy, model):
+def _without_element_in(hierarchy, model):
   """
   The atoms of a hierarchy given beside an interpreted model that are the
-  unresolved atoms of the model (_unresolved()): same MODEL and labels,
-  with altloc and segid, once in the model and once in the hierarchy, and
-  no element in the hierarchy. A blank element in the hierarchy alone is
-  no sign. A model with no unresolved atom pays the look at its elements.
+  atoms the interpretation of the model left without element
+  (_without_element()): same MODEL and labels, with altloc and segid, once
+  in the model and once in the hierarchy, and no element in the hierarchy.
+  A blank element in the hierarchy alone is no sign. A model with no such
+  atom pays the look at its elements.
 
   Returns
   -------
   list of int
     Positions in hierarchy.atoms().
   """
-  unresolved = _unresolved(model)
+  unresolved = _without_element(model)
   if unresolved is None: return []
   def keys(root):
     return [(m.id, _atom_key_with_segid(atom))
@@ -706,27 +917,57 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
 
   The model is not changed: a copy of the atoms is scored, with the
   restraint objects of the model and those of the restraint files that its
-  monomer parameters name (_restraint_objects_with_files()). The restraints
-  and the interpreted residues of the model are not used, so it need not be
-  processed, and it need not have a unit cell. H are placed on the copy when
-  it has none, and kept otherwise; X-H lengths and radii are nuclear if the
-  scattering table of the model is the neutron one (a model without an X-ray
-  structure has no table: not nuclear). A residue without restraints gets
-  no H and does not stop the run (clashscore2, ignore_missing_restraints);
-  it is listed in residues_without_restraints of the result. An H or D
+  monomer parameters name (_restraint_objects_with_files()). The copy is
+  interpreted again, with the parameters of probe2, so the model need not
+  be processed, and it need not have a unit cell. Of the restraints of a
+  model that has them the bonds are used (_bonds_by_labels()): a bond that
+  the copy does not get from its own interpretation (one the caller added
+  to the restraints, a link or a modification the caller applied) is added
+  to the restraints that probe2 reads, so the atoms around it, H included,
+  are treated as around any bond. Not every bond is: a bond of the
+  origins hydrogen bonds, reference hydrogen bonds, solvent network and
+  water coordination never; an edit of the caller and a bond of the
+  default origin only when the two atoms are no farther apart, and its
+  ideal length is no longer, than the sum of their covalent radii and
+  BOND_TOLERANCE (0.5 A); a link that the caller's automatic linking
+  guessed at an atom while it had no element never. Such a bond is not
+  named and gives no exclusion of its own: the copy may make the bond
+  itself, and the usual filters and reports apply (the filter within a
+  residue without restraints; fast gives a score without a list).
+  Only bonds between two atoms of one MODEL that are there once by their
+  labels are looked at. The H are still those that reduce2 places
+  without such a bond. A bond to a symmetry mate is not taken over.
+  Two limits, both for an H or D of a residue without restraints that
+  the scored copy keeps and whose bond to a heavy atom it accepts (an
+  edit of the caller within the limit). Such an H whose element was read
+  from its name is an H of the model: when it is the only one, no H are
+  placed on the rest of the model. Such a D, written as D or read from
+  its name, has no energy type, and probe2 has no radius for it: the run
+  stops ("Invalid radius for atom look-up"). A D that the caller's
+  selection takes out, or that is left out as without a bonded atom,
+  does not stop the run.
+  H are placed on the copy when it has none, and kept otherwise; X-H
+  lengths and radii are nuclear if the scattering table of the model is
+  the neutron one (a model without an X-ray structure has no table: not
+  nuclear). A residue without restraints gets no H and does not stop the
+  run (clashscore2, ignore_missing_restraints), but for the D above; it
+  is listed in residues_without_restraints of the result. An H or D
   without a bonded heavy atom is not scored and is listed in
   hydrogens_left_out of the result, as for every caller of clashscore2;
   when it was the last one, H are placed. An atom of unknown element is
   not scored either, and is listed in unknown_element_left_out. In a model
-  as read that is an atom of element X; a blank element is guessed from the
-  atom name and a symbol that is no element stops the run, as before. In an
-  interpreted model it is every atom that the interpretation left without
-  element (scattering type "?"): there an X, a blank that cannot be guessed
-  and a symbol that is no element cannot be told apart. Rebuilding the
-  X-ray structure from the hierarchy (reset_after_changing_hierarchy())
-  can replace the unknown scattering type by a guess from the atom name;
-  the element as read is then gone: UNX UNK stops the run, and an atom
-  such as C1 is scored as carbon.
+  as read that is an atom whose element is still X; a blank element is
+  guessed from the atom name and a symbol that is no element stops the
+  run, as before. After interpretation an X, a blank and a symbol that is
+  no element are all blank with scattering type "?" and cannot be told
+  apart: the atom name decides then, as for a blank, and the atom is of
+  unknown element only when the name reads as none, except in the residue
+  UNX and for the name UNK, which are always of unknown element (UNK
+  would read as uranium).
+  Rebuilding the X-ray structure from the hierarchy
+  (reset_after_changing_hierarchy()) replaces the unknown scattering type
+  by the guess from the atom name; the element as read is then gone:
+  UNX UNK stops the run.
   Clashes with symmetry mates are not counted, and placement does not see
   the mates.
 
@@ -735,10 +976,11 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
   model : mmtbx.model.manager
   pdb_hierarchy : iotbx.pdb.hierarchy.root, optional
     The atoms to score in place of those of the model (the model with the H
-    that its statistics leave out). An unresolved atom of the model is
-    taken over to it by MODEL and labels with altloc and segid, when the
-    match is not ambiguous; a blank element in this hierarchy alone is
-    guessed from the atom name.
+    that its statistics leave out). An atom that the interpretation of
+    the model left without element is found in it by MODEL and labels
+    with altloc and segid, when the match is not ambiguous; a blank
+    element in this hierarchy alone is left to the interpretation of the
+    copy.
   fast, condensed_probe : bool
     As in clashscore2. fast gives the score without the list.
   probe_unformatted : bool
@@ -764,17 +1006,20 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
   # The X-ray structure is not built for the question: it cannot be with
   # an atom of element X.
   nuclear = model.scattering_dictionary() is not None and model.is_neutron()
-  # The copy is a model as read: an unresolved atom of the model gets X.
+  # The copy is a model as read: an atom that the interpretation of the
+  # model left without element gets the element its name reads as, or X.
   if pdb_hierarchy is None:
     copy_of_hierarchy = model.get_hierarchy().deep_copy()
-    unresolved = _unresolved(model)
-    if unresolved is None: unresolved = []
-    else: unresolved = unresolved.iselection()
+    blank = _without_element(model)
+    if blank is None: blank = []
+    else: blank = blank.iselection()
   else:
     copy_of_hierarchy = pdb_hierarchy.deep_copy()
-    unresolved = _unresolved_in(copy_of_hierarchy, model)
+    blank = _without_element_in(copy_of_hierarchy, model)
   atoms = copy_of_hierarchy.atoms()
-  for i in unresolved: atoms[i].element = " X"
+  for i in blank:
+    if _name_gives_no_element(atoms[i]): atoms[i].element = " X"
+    else: atoms[i].set_chemical_element_simple_if_necessary()
   copy_of_model = mmtbx.model.manager(
     model_input        = None,
     pdb_hierarchy      = copy_of_hierarchy,
@@ -794,6 +1039,7 @@ def clashscore2_of_model(model, pdb_hierarchy=None, fast=False,
       nuclear                   = nuclear,
       ignore_missing_restraints = True,
       save_probe_unformatted    = probe_unformatted,
+      bonds                     = _bonds_by_labels(model),
       out                       = null_out(),
       ccd_message_out           = null_out(),
       model_log                 = null_out())
@@ -854,7 +1100,8 @@ class clashscore2(validation):
       count_symmetry_clashes=False, # clashes with symmetry mates count
       ccd_message_out=None, # the CCD reader's message in placement
       save_probe_unformatted=False, # probe2's raw output, for Coot
-      model_log=None): # log of the models that are interpreted here
+      model_log=None, # log of the models that are interpreted here
+      bonds=None): # bonds of a caller's restraints, by labels
     """
     Clashscore of the model in data_manager, calculated with mmtbx.probe2.
 
@@ -911,14 +1158,23 @@ class clashscore2(validation):
       In a model as read that is an atom of element X (an UNX atom of the
       PDB); a blank element is guessed from the atom name and a symbol
       that is no element stops the run, as before. In an interpreted
-      model it is every atom that the interpretation left without element
+      model an atom that the interpretation left without element
       (scattering type "?", with restraints or without, also in a
-      selection): there an X, a blank that cannot be guessed and a symbol
-      that is no element cannot be told apart. Rebuilding the X-ray
-      structure from the hierarchy (reset_after_changing_hierarchy()) can
-      replace the unknown scattering type by a guess from the atom name;
-      the element as read is then gone: UNX UNK stops the run, and an
-      atom such as C1 is scored as carbon.
+      selection) is guessed from the atom name in the same way: it is of
+      unknown element when the name reads as none. There an X, a blank
+      and a symbol that is no element cannot be told apart, so C1 of a
+      ligand written with X is then carbon. An atom of the residue UNX
+      and an atom named UNK in that state are always of unknown element:
+      the PDB defines UNX as an unknown atom or ion, and the name UNK
+      would read as uranium. These are the two names that decide.
+      hydrogenated_model has the element that was read from a name in its
+      atoms and in its scatterers. The scattering factors of a type that
+      is new to the model, the cached scattering dictionaries and the
+      selection cache of that model are not brought up to date: the score
+      does not use them. Rebuilding the X-ray structure from the
+      hierarchy (reset_after_changing_hierarchy())
+      replaces the unknown scattering type by the guess from the atom
+      name; the element as read is then gone: UNX UNK stops the run.
       unknown_element_left_out has, per MODEL that has such atoms, a list
       of dict as in hydrogens_left_out; the summary and the JSON
       (unknown_element_left_out) name them. An H that had its only heavy
@@ -972,6 +1228,20 @@ class clashscore2(validation):
     model_log : file-like, optional
       Where the interpretation of the model writes (for chains with the
       same atoms: "Restraints were copied for chains"). None: stdout.
+    bonds : dict, optional
+      Bonds that the restraints of a caller's model have, as
+      _bonds_by_labels() gives them: id of a MODEL : dict of two atom keys
+      (labels with altloc and segid) : None, or the ideal length of a
+      bond that goes by distance (_add_bonds()). Those that the
+      interpretation here does not make (a bond the caller added, a link
+      or a modification the caller applied) are added to the restraints
+      that probe2 reads,
+      for the MODEL they are of, so the atoms around them, H included,
+      are treated as around any bond; nothing is taken out of the list of
+      clashes afterwards. Only where the MODEL is processed here, and
+      before the H without a bonded heavy atom are looked for. H are
+      placed without these bonds. The models that are kept
+      (keep_processed_model) can have them.
     ccd_message_out : file-like, optional
       Stream for the message of the CCD reader about an entry it cannot
       read. None: stdout when H are placed, stderr when the H or D of the
@@ -1060,7 +1330,7 @@ class clashscore2(validation):
     # An atom of unknown element is not scored: out of the copy before H
     # are placed.
     scored = None # the atoms of the model as given that are scored; None: all
-    unknown = _of_unknown_element(data_manager_model.get_hierarchy(),
+    unknown, named = _of_unknown_element(data_manager_model.get_hierarchy(),
       model=data_manager.get_model())
     if unknown is not None:
       first = 0
@@ -1075,6 +1345,25 @@ class clashscore2(validation):
         if records: self.unknown_element_left_out[model.id] = records
       scored = ~unknown
       data_manager_model = data_manager_model.select(scored)
+      if named is not None: named = named.select(scored)
+    if named is not None:
+      # the element that the name reads as, on a copy: the interpretations
+      # that follow do not all guess it
+      if unknown is None:
+        data_manager_model = data_manager_model.select(
+          flex.bool(named.size(), True))
+      atoms = data_manager_model.get_hierarchy().atoms()
+      xray_structure = data_manager_model.get_xray_structure()
+      scatterers = xray_structure.scatterers()
+      for i in named.iselection():
+        atoms[i].set_chemical_element_simple_if_necessary()
+        scatterers[i].scattering_type = atoms[i].element.strip().capitalize()
+      # The scattering types again, without "?": the new ones from the
+      # table that was active, whose record is kept.
+      registry_params = xray_structure.scattering_type_registry_params
+      xray_structure.discard_scattering_type_registry()
+      xray_structure.scattering_type_registry()
+      xray_structure.scattering_type_registry_params = registry_params
     if include_symmetric_copies or count_symmetry_clashes:
       from mmtbx.hydrogens import reduce_hydrogen
       symmetry_for_copies = reduce_hydrogen.get_output_crystal_symmetry(
@@ -1281,6 +1570,14 @@ class clashscore2(validation):
         if not model_is_processed:
           work_model_manager = of_this_model(r)
 
+      # The bonds that only the restraints of the caller have: into the
+      # restraints that probe2 reads. The master of an ensemble stays as
+      # it is for the next MODEL: a copy of it takes them.
+      if bonds is not None and model_is_processed:
+        work_model_manager = _add_bonds(work_model_manager,
+          bonds.get(model.id, {}),
+          on_copy=n_models > 1 and work_model_manager is processed_master)
+
       # An H or D without a bonded heavy atom is not scored: probe2 stops
       # on an H without a neighbour. The MODEL without it is processed
       # again: a model that atoms are taken out of has no interpreted
@@ -1334,6 +1631,8 @@ class clashscore2(validation):
             raise Sorry("count_symmetry_clashes: the model has no "
               "restraints after it is processed.")
           work_model_manager = of_this_model(r)
+        elif bonds is not None:
+          _add_bonds(work_model_manager, bonds.get(model.id, {}))
         if kept_as_master:
           self.processed_master = self.processed_model = None
           if model_is_processed:

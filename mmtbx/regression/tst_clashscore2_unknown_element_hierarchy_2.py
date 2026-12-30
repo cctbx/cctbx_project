@@ -19,14 +19,14 @@ def test_no_match_is_not_taken_over(peptide):
   label, text, without = x.cases(peptide)[0]
   model = t.model_from_str(text)
   root = model.get_hierarchy().deep_copy()
-  i, = clashscore2._unresolved_in(root, model)
+  i, = clashscore2._without_element_in(root, model)
   assert root.atoms()[i].name == " UNK"
   root.only_model().id = "   9"
-  assert clashscore2._unresolved_in(root, model) == [], "MODEL"
+  assert clashscore2._without_element_in(root, model) == [], "MODEL"
   root.only_model().id = model.get_hierarchy().only_model().id
-  assert clashscore2._unresolved_in(root, model) == [i]
+  assert clashscore2._without_element_in(root, model) == [i]
   root.atoms()[i].parent().altloc = "B"
-  assert clashscore2._unresolved_in(root, model) == [], "altloc"
+  assert clashscore2._without_element_in(root, model) == [], "altloc"
   other = model.get_hierarchy().deep_copy()
   for atom in other.atoms():
     if atom.name == " UNK": atom.segid = "SEG9"
