@@ -792,6 +792,16 @@ def main():
         print(f"⚠️  Could not import tst_history_analysis: {e}")
         results.append(("History Analysis", "tst_history_analysis", False, 0))
 
+    # --- The data array of a file with several, chosen before the run ---
+    try:
+        from tests.tst_data_array_choice_before_run import run_all_tests as run_data_array_choice_tests
+        success, elapsed = run_test_module(
+            "tst_data_array_choice_before_run", run_data_array_choice_tests, args.verbose)
+        results.append(("Data Array Choice Before Run", "tst_data_array_choice_before_run", success, elapsed))
+    except ImportError as e:
+        print(f"⚠️  Could not import tst_data_array_choice_before_run: {e}")
+        results.append(("Data Array Choice Before Run", "tst_data_array_choice_before_run", False, 0))
+
     # --- File Utils Tests (v110 - shared file classification) ---
     try:
         from tests.tst_file_utils import run_all_tests as run_file_utils_tests
