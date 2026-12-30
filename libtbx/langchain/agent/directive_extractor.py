@@ -4873,10 +4873,10 @@ _SPEAKS_OF_RFREE_FLAGS = re.compile(
 # command unless the command already makes flags: one that starts with
 # data_manager or with the program's own scope.  The value is read as
 # the other boolean words of this module are (_bool_from_text), with
-# or without quotes; None is no request either.
+# or without quotes (one or three); None is no request either.
 _RFREE_FLAGS_PATH_IN_ADVICE = re.compile(
     r"(?<![\w.])(?:data_manager|refine\w*)\.(?:\w+\.)*"
-    r"r_free_flags\.generate\s*=\s*[\"']?(\w*)",
+    r"r_free_flags\.generate\s*=\s*[\"']*(\w*)",
     re.IGNORECASE)
 _PHIL_NONE = "none"
 

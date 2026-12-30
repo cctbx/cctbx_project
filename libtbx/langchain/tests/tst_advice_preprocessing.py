@@ -580,7 +580,10 @@ def test_new_rfree_flags_not_where_the_text_is_silent():
     # out (a later step would put the path on the command)
     for path in ("data_manager.r_free_flags.generate=True",
                  "Data_Manager.r_free_flags.generate = True",
-                 "refinement.input.xray_data.r_free_flags.generate=True"):
+                 "refinement.input.xray_data.r_free_flags.generate=True",
+                 # (a true value in quotes, as PHIL takes it)
+                 'data_manager.r_free_flags.generate="True"',
+                 'data_manager.r_free_flags.generate="""True"""'):
         directives, logged = _directives_with_model(
             _FLAGS_RUN_REWRITE + "\n" + path,
             _FLAGS_RUN_WORDS, _FLAGS_RUN_REPLY)
