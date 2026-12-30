@@ -6,8 +6,12 @@ Each case in advice_consequences_corpus.json gives the user's words
 of the language model and facts about the input files) and the result
 that is intended.  A case is followed to what the agent would do: the
 stages of the plan, the programs the workflow engine offers after a
-successful step, or the command after post-processing.  A few cases
-stop at the directives, where the directive is itself the result.
+successful step, or the command after post-processing.  Most cases
+(the space groups and the stops) end at the directives, where the
+directive is itself the result: a later loss of the setting is not
+seen by them.  In most cases the reply of the language model is
+written in the case, sometimes wrong on purpose, and the result shows
+what the agent makes of the words and the reply together.
 
 The intended result is written down by itself.  Whether a case comes
 out right is recorded in advice_consequences_known.json, for the
@@ -18,8 +22,10 @@ commit of master named there and for the present code.  The rules:
 - a case listed as wrong now is still wrong (when a change puts one
   right, its name is taken off the list in the same change).
 
-So a change to a reader of the advice shows every case it moves, in
-either direction, and a wording found later becomes a case here.
+So a change to a reader of the advice shows every case it moves
+between right and wrong, and a wording found later becomes a case
+here.  A case that is listed as wrong is known only as wrong: one that
+goes wrong in another way, or raises, is not shown.
 
 Families of cases (every space group in several sentences; pairs of
 space groups where one symbol begins with the other; a stop after each
@@ -30,9 +36,10 @@ this file.  No language model and no PHENIX program is run.
 To write the lists again::
 
   libtbx.python tst_advice_consequences.py --record now
-  libtbx.python tst_advice_consequences.py --record master
+  libtbx.python tst_advice_consequences.py --record master <commit>
 
-(the second one in a checkout of the commit of master to be named).
+(the second one in a checkout of that commit of master, with this file
+and the corpus copied into it; the commit is written into the list).
 ``--report`` prints the count of cases with each outcome.
 """
 
@@ -304,7 +311,7 @@ def _rebuild_cases():
 
 
 def all_cases():
-  with open(CORPUS_FILE) as f:
+  with open(CORPUS_FILE, encoding="utf-8") as f:
     cases = list(json.load(f)["cases"])
   return (cases + _frame_cases() + _pair_cases() + _stop_cases()
           + _r_free_value_cases() + _mr_cases() + _rebuild_cases())
@@ -551,23 +558,25 @@ def as_list(wrong_ids, ids):
 
 
 def known():
-  with open(KNOWN_FILE) as f:
+  with open(KNOWN_FILE, encoding="utf-8") as f:
     return json.load(f)
 
 
-def _record(which, commit=None):
+def _record(which=None, commit=None):
   cases = all_cases()
   ids = [case["id"] for case in cases]
   record = known() if os.path.exists(KNOWN_FILE) else {
     "master_commit": "", "wrong_on_master": [], "wrong_now": []}
+  if which not in ("now", "master") or (which == "master") != bool(commit):
+    raise SystemExit(
+      "usage: --record now, or --record master <commit of master>")
   names = as_list(set(wrong_cases(cases)), ids)
   if which == "master":
     record["wrong_on_master"] = names
-    if commit:
-      record["master_commit"] = commit
+    record["master_commit"] = commit
   else:
     record["wrong_now"] = names
-  with open(KNOWN_FILE, "w") as f:
+  with open(KNOWN_FILE, "w", encoding="utf-8") as f:
     json.dump(record, f, indent=1, sort_keys=True)
     f.write("\n")
   print("%d names written for %s" % (len(names), which))
@@ -671,13 +680,16 @@ def run_all_tests():
 
 if __name__ == "__main__":
   if sys.argv[1:2] == ["--record"]:
-    _record(sys.argv[2], *sys.argv[3:4])
+    _record(*sys.argv[2:4])
     raise SystemExit(0)
   if sys.argv[1:2] == ["--report"]:
     _report()
     raise SystemExit(0)
   p = f = 0
   only = sys.argv[1:]
+  unknown = set(only) - set(fn.__name__ for fn in _TESTS)
+  if unknown:
+    raise SystemExit("no such test: %s" % ", ".join(sorted(unknown)))
   for fn in _TESTS:
     if only and fn.__name__ not in only:
       continue
