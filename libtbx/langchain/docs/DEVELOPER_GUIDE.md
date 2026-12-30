@@ -685,6 +685,35 @@ files for non-water HETATM records, sets
 polder without a ligandfit step when the model
 already contains ligands.
 
+The workflow context has two keys, and they are not
+the same thing:
+
+- `has_ligand_fit`: a ligand was fitted in this
+  session (a `ligand_fit_output` file is there, or
+  `phenix.ligandfit` ran). It is evidence that the
+  analysis is past, it says a requested ligand fit is
+  no longer to do, and it sends the workflow to
+  `combine_ligand` (`phenix.pdbtools`) until the
+  ligand is joined to the model.
+- `has_ligand_in_model`: the above, or
+  `input_has_ligand`. `phenix.polder` asks for it
+  (`has: ligand_in_model` in `workflows.yaml`); the
+  automatic `phenix.ligandfit` of X-ray is not offered
+  with it (`not_has: ligand_in_model`), and the X-ray
+  workflow then does not wait in the refine step for
+  that fit (`workflow_engine.py`). In cryo-EM the
+  automatic fit is offered as before.
+
+`input_has_ligand` must not set `has_ligand_fit`: a
+HETATM residue in an input file (an ion, a modified
+residue, a ligand that came with the model) says
+nothing about what has been run. When it did, a
+refined model that came with a ligand was sent to
+`combine_ligand`, where `phenix.pdbtools` had no
+fitted ligand to add and the session ended; the
+analysis was passed over; and a ligand the user asked
+for was not fitted (`tst_ligand_in_input_model.py`).
+
 ### 3f. Plan Enforcement (v114.2)
 
 **Files:** `agent/graph_nodes.py` (plan_node,
@@ -2821,6 +2850,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_run_outcome_words.py` | 12 | A history entry whose result has the client's status `IGNORED` is a failed run (`_is_failed_result`); no other word is a status; an ignored analysis of the data is passed and not offered again (ARCHITECTURE.md, "A result with the client's status") |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
+| `tst_ligand_in_input_model.py` | 10 | A ligand in an input model is not a fitted ligand: no combine step, analysis first, a requested fit still offered and holding the automatic stop, polder offered; on the server the ligand slot takes a PDB file known to be a ligand (by its category or the client's hint) and otherwise the one PDB file that nothing says is something else (by its category, another slot, the history, the best files), so not an input model; where no PDB file stays, one that only its name put out stays; a fit that was not asked for is not offered for a model that holds its ligand |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
 | `tst_directive_validator.py` | 54 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |

@@ -203,9 +203,13 @@ xray:
             - refine_count: "> 0"
           hint: "Run density modification to improve map before ligand fitting"
 
+        # (not by itself for a model that came with its ligand: the
+        # ligand file is then often the restraints of that ligand; a
+        # fit that the user asks for is offered all the same)
         - program: phenix.ligandfit
           conditions:
             - has: ligand_file
+            - not_has: ligand_in_model
             - not_done: ligandfit
             - r_free: "< 0.35"
             - refine_count: "> 0"  # Requires refinement first (ligandfit needs map coefficients from refined MTZ)
@@ -215,7 +219,7 @@ xray:
           conditions:
             - has: model
             - has: data_mtz
-            - has: ligand_fit
+            - has: ligand_in_model
             - not_done: polder
           hint: "Calculate polder omit map to verify ligand/residue placement in density"
 
@@ -278,7 +282,7 @@ xray:
           conditions:
             - has: model
             - has: data_mtz
-            - has: ligand_fit
+            - has: ligand_in_model
             - not_done: polder
           hint: "Verify ligand/residue placement with polder omit maps"
 

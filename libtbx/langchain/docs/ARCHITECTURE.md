@@ -5782,6 +5782,82 @@ validation. Three mechanisms ensure the pipeline completes:
    point (2) still needs to override `_apply_directives` because
    pdbtools must be the sole choice at that step.
 
+**The combine step is for a ligand fitted in this session.** The
+step is reached when the context key `has_ligand_fit` is set and
+`phenix.pdbtools` has not run. `has_ligand_fit` is set by a
+`ligand_fit_output` file or a successful `phenix.ligandfit` in the
+history, and by nothing else. A ligand that came with an input model
+(the client reports a HETATM residue as `input_has_ligand`) sets the
+separate key `has_ligand_in_model`, which `phenix.polder` asks
+for: there is no fitted ligand for `phenix.pdbtools` to add, so the
+combine step would have no command to build. In X-ray the automatic
+offer of `phenix.ligandfit` asks that the key is not set (`not_has:
+ligand_in_model`): a ligand file beside a model that holds its ligand
+is often the restraints of that ligand, and a fit that nobody asked
+for would place a second copy. The workflow then does not wait in the
+refine step for that fit either, so the validation follows and the
+ligand file is not joined to the model at the end. A fit that the
+user asks for is offered all the same. In cryo-EM the automatic fit
+is offered as before: the client reports any residue that is no
+water, an ion too, and the ligand file given with such a model was
+fitted.
+
+**On the server, the builder by itself keeps a PDB file that is known
+to be something else out of the ligand slot.** Where the files are the
+agent's own, the builder reads a PDB file and keeps a protein model out
+of the `ligand` slot. On the server it cannot read the client's files,
+so there, when it fills the slot by itself (a file that the reply names
+for the slot goes another way and is not held to this), one function
+decides (`CommandBuilder._server_ligand_candidates`). A PDB file known
+to be a ligand is taken: it is in the category `ligand` (by its name; a
+fitted ligand is in that category too) or the client's best files give
+it as a ligand (the `ligand` entries of `best_files`, which the client
+fills in from the files' content; `ligand_hints_of`, by the name
+without folders). A PDB file known to be something else is left out:
+its name gave it a category of its own, it is chosen for another slot
+of the command, the best files give it under an entry that is no ligand
+entry, or the command of a run of the history names it
+(`_files_known_as_no_ligand`). A command of the history shows
+that only if its run did not fail and its program is one of
+`programs.yaml` that has no slot for a ligand PDB file; a program the
+agent does not know (it may have prepared the ligand) shows nothing, and
+neither does `phenix.ligandfit` or `phenix.pdbtools`
+(`_shows_what_is_no_ligand`). A command is read only if all of it is
+made of words in the forms the agent writes, with blanks between them
+(the agent joins words with blanks and puts a name that holds a blank
+in quotes, `_quote_if_needed`): a word without a quote in it, or a text
+in single quotes as `shlex.quote` writes it or in double quotes, after
+a keyword or not (`_words_of`). Any other command (a
+quote inside a word or not closed, text joined to a quoted text, a
+blank after a backslash) is not read at all, because its words cannot
+be told apart for certain. A text in quotes can be a file's name; a
+word without quotes can be a file's name, or a keyword and a file's
+name. A word names a file where it can be the name of one file of the
+session and of one only (`_files_named_in`): `model=/w/x.pdb` names
+neither `/w/x.pdb` nor a file of that whole name in a session that
+holds both. A file's name inside a longer word or inside another quoted
+name names nothing. In a session with a file name that holds a quote
+and no blank (the agent writes it without quotes around it) no command
+is read.
+In all three places a file is named exactly as the
+session names it; a name written another way (without its folders, with
+other folders) shows nothing, and the file then stays a candidate as it
+was before this rule. This is what keeps an input model out of the slot
+(a model that has the name of a ligand, or the same name as a hinted
+file in another folder, is still taken). A PDB file that nothing
+is known about (a ligand written under a neutral name, in a request
+without hints) stays a candidate where no candidate is known to be a
+ligand; of several such files one is chosen as before this rule. A CIF
+file and a ligand code from the advice are taken as before.
+Where this leaves no PDB file, and no file is known to be a ligand,
+the PDB files that were left out and that the session does not show as
+something else are candidates again (`predicted_ATP.pdb`, alone or
+beside `ADP.cif`, is the ligand). An only candidate comes back this
+way if another slot of the command already has its PDB file; a file
+that the model slot of the command took (`phaser_ATP.pdb`) does not.
+With a fit asked for and no such file or code, no command is built and
+the build step reports `missing: ligand`.
+
 **Pose file exclusion (v115.09b):** LigandFit produces individual
 pose files (`ligand_fit_1_pose_5.pdb`) alongside the final combined
 model (`ligand_fit_1.pdb`). Pose files are filtered at three levels:
