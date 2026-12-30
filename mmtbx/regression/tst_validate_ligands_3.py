@@ -17,6 +17,7 @@ def run():
   run_test20()
   run_test21()
   run_test22()
+  run_test42()
   run_test23()
   run_test24()
   run_test25()
@@ -194,6 +195,97 @@ def run_test22():
   ac2 = _altconf_lr(vl, 2).get_alt_conf()   # far from any axis
   assert ac2.symmetry is None
   assert ac2.flag == 'ok', ac2.flag
+
+# P 1 2 1: the two-fold axis runs along b through the origin (x,y,z -> -x,y,-z)
+_special_gol = [('C1',  0.475,  8.886, -0.730), ('C2',  0.300, 10.000,  0.300),
+                ('C3', -1.101,  9.990,  0.919), ('O1',  0.379,  7.601, -0.127),
+                ('O2',  0.525, 11.271, -0.319), ('O3', -1.199, 11.096,  1.823)]
+_special_azi = [('N1', 0.0, 8.83, 0.0), ('N2', 0.0, 10.0, 0.0),
+                ('N3', 0.0, 11.17, 0.0)]
+_special_edo = [('C1',  0.76, 10.00, 0.0), ('C2', -0.76, 10.00, 0.0),
+                ('O1',  1.25, 11.33, 0.0), ('O2', -1.25, 11.33, 0.0)]
+
+def _special_lr(resname, atoms, dx=0.0, dz=0.0, space_group='P 1 2 1',
+                occ=1.0):
+  '''The ligand result of one ligand, shifted by dx and dz.'''
+  lines = ['CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 '
+           + space_group]
+  for i, (name, x, y, z) in enumerate(atoms):
+    lines.append(
+      'HETATM%5d  %-3s %3s A   1    %8.3f%8.3f%8.3f%6.2f 20.00           %s'
+      % (i + 1, name, resname, x + dx, y, z + dz, occ, name[0]))
+  vl = _altconf_manager('\n'.join(lines))
+  return _altconf_lr(vl, 1)
+
+def _special_alt_conf(*args, **kwargs):
+  '''get_alt_conf() of one ligand, shifted by dx and dz.'''
+  return _special_lr(*args, **kwargs).get_alt_conf()
+
+def run_test42():
+  '''
+  A ligand atom on a two-fold axis. cctbx puts an atom at full occupancy that
+  is closer than 0.5 A to its own symmetry mate (min_distance_sym_equiv) on the
+  special position, and process() moves it there: its distance to the mate is
+  zero. An atom at partial occupancy is not moved.
+  '''
+  print('test42')
+  # C2 on the axis; C2 written 0.2 A off the axis (0.40 A from its mate)
+  for dx in (-0.3, -0.1):
+    ac = _special_alt_conf('GOL', _special_gol, dx=dx, dz=-0.3)
+    assert ac.symmetry is not None, dx
+    assert ac.symmetry.self_overlap is True
+    assert ac.symmetry.on_special_position is True, ac.symmetry.min_dist
+    assert approx_equal(ac.symmetry.min_dist, 0.0, eps=0.001)
+    assert '-x,y,-z' in ac.symmetry.sym_ops, ac.symmetry.sym_ops
+    assert 'on special position (-x,y,-z)' in ac.reason, ac.reason
+    assert ac.flag == 'inspect', ac.flag
+  # azide with its three atoms on the axis: no atom has a pair with a mate
+  ac = _special_alt_conf('AZI', _special_azi)
+  assert ac.symmetry is not None
+  assert ac.symmetry.self_overlap is True
+  assert ac.symmetry.on_special_position is True, ac.symmetry.min_dist
+  assert approx_equal(ac.symmetry.min_dist, 0.0, eps=0.001)
+  assert '-x,y,-z' in ac.symmetry.sym_ops, ac.symmetry.sym_ops
+  assert ac.flag == 'inspect', ac.flag
+  # C2 0.3 A off the axis, 0.60 A from its mate: not on the special position
+  ac = _special_alt_conf('GOL', _special_gol, dx=0.0, dz=-0.3)
+  assert ac.symmetry.self_overlap is True
+  assert ac.symmetry.on_special_position is False
+  assert approx_equal(ac.symmetry.min_dist, 0.60, eps=0.01)
+  # two halves related by the axis, no atom on it: C1 is on the mate of C2
+  ac = _special_alt_conf('EDO', _special_edo)
+  assert ac.symmetry.on_special_position is True, ac.symmetry.min_dist
+  assert approx_equal(ac.symmetry.min_dist, 0.0, eps=0.001)
+  # P 2 2 2: N1 on the axis along a; N3 is 1.10 A from its mate under -x,y,-z.
+  # The reason names only the operator of the special position.
+  lr = _special_lr('AZI', [('N1', 2.11, 0.0, 0.0), ('N2', 1.33, 0.87, 0.0),
+    ('N3', 0.55, 1.74, 0.0)], space_group='P 2 2 2')
+  ac = lr.get_alt_conf()
+  assert ac.symmetry.on_special_position is True, ac.symmetry.min_dist
+  assert approx_equal(ac.symmetry.min_dist, 0.0, eps=0.001)
+  assert ac.symmetry.sym_ops == ['-x,y,-z', 'x,-y,-z'], ac.symmetry.sym_ops
+  assert ac.symmetry.special_ops == ['x,-y,-z'], ac.symmetry.special_ops
+  assert 'on special position (x,-y,-z)' in ac.reason, ac.reason
+  # the picklable snapshot has the same fields
+  snap = lr.as_picklable_snapshot().alt_conf.symmetry
+  assert snap.sym_ops == ac.symmetry.sym_ops, snap.sym_ops
+  assert snap.special_ops == ac.symmetry.special_ops, snap.special_ops
+  assert snap.on_special_position is True
+  assert approx_equal(snap.min_dist, ac.symmetry.min_dist, eps=1.e-6)
+  # P 4: N1 is on the symmetry mate of N3 under one quarter turn, N3 on that of
+  # N1 under the other. The pair generator gives this pair once; both operators
+  # are named.
+  ac = _special_alt_conf('AZI', [('N1', 1.320, 0.990, 10.0),
+    ('N2', 0.165, 1.155, 10.0), ('N3', -0.990, 1.320, 10.0)], space_group='P 4')
+  assert ac.symmetry.on_special_position is True, ac.symmetry.min_dist
+  assert ac.symmetry.sym_ops == ['-y,x,z', 'y,-x,z'], ac.symmetry.sym_ops
+  assert ac.symmetry.special_ops == ['-y,x,z', 'y,-x,z'], ac.symmetry.special_ops
+  assert 'on special position (-y,x,z, y,-x,z)' in ac.reason, ac.reason
+  # C2 written 0.2 A off the axis at occupancy 0.50: the atom is not moved
+  ac = _special_alt_conf('GOL', _special_gol, dx=-0.1, dz=-0.3, occ=0.5)
+  assert ac.symmetry.self_overlap is True
+  assert ac.symmetry.on_special_position is False
+  assert approx_equal(ac.symmetry.min_dist, 0.40, eps=0.01)
 
 _altconf_hetero_pdb_str = '''
 CRYST1   50.000   20.000   20.000  90.00  90.00  90.00 P 1
