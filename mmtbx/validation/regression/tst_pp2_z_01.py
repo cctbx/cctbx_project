@@ -7,7 +7,7 @@ import iotbx.pdb
 import libtbx.load_env
 import mmtbx
 import mmtbx.model
-from libtbx import easy_run
+from libtbx import easy_run, group_args
 from mmtbx.validation import pp2_z, pp2_z_density
 from mmtbx.validation.regression import tst_pp2_z_pairs as tp
 
@@ -100,30 +100,79 @@ def exercise_helix_vs_mixed(tmp):
   assert zh.std is not None
 
 def exercise_as_string(tmp):
+  """The verdict box is last, with one headline value; the rest is above."""
   ref = _ref(tmp)
   r = pp2_z.score_pair_table(_table([(AA[0], AA[1], AA[0], AA[1])] * 30), ref)
   s = r.as_string()
-  assert "  joint   : " in s and "  coupling: " in s
-  assert s.index("  coupling: ") < s.index("  joint   : ")
-  assert "(secondary)" in s
-  assert "(phi,psi)2-Z values with (uncertainties):" in s
-  assert ("poor |(phi,psi)2-Z| > 3; suspicious 2 < |(phi,psi)2-Z| < 3; "
-          "good |(phi,psi)2-Z| < 2.") in s
   lines = s.splitlines()
-  i = [k for k, l in enumerate(lines) if "Interpretation:" in l][0]
-  assert lines[i + 1] == (
-    "Negative coupling: neighbouring conformations less coupled than in "
-    "reference structures; seen in poorly built and in over-restrained "
-    "models (compare the sign of Rama-Z)."), lines[i + 1]
-  assert ADJUST_NOTE in s
-  assert s.count("[fixed scale: ") == 2, s
+  box = [i for i, l in enumerate(lines) if l == "*" * 79]
+  assert len(box) == 2 and box[1] == len(lines) - 1, s
+  above, inside = lines[:box[0]], lines[box[0] + 1:box[1]]
+  value = "%.2f (%.2f)" % (r.coupling.value, r.coupling.std)
+  assert inside[0].startswith("(phi,psi)2-Z = %s" % value), inside[0]
+  assert "30 residue pairs" in inside[0], inside[0]
+  assert any(l.startswith("VERDICT: ") for l in inside), s
+  assert "Joint score" not in "".join(inside), s
+  assert any("Joint score" in l for l in above), s
+  assert any("Coupling, fixed scale" in l for l in above), s
   r = pp2_z.score_pair_table(_table([(AA[0], AA[1], AA[0], AA[1])] * 3), ref)
   s = r.as_string()
-  assert "  coupling: None (fewer than 10 pairs)" in s, s
-  assert "  joint   : None (fewer than 10 pairs)" in s, s
+  assert "(phi,psi)2-Z = None" in s and "VERDICT: NONE" in s, s
+  assert "Fewer than 10 residue pairs can be scored." in s, s
 
-ADJUST_NOTE = ("Adjusted for secondary structure and model size; [fixed "
-  "scale] = same value with one Rama-Z-style divisor, for comparison.")
+def exercise_verdict():
+  """The verdict follows the thresholds, with Rama-Z beside a low score."""
+  def word(z): return pp2_z.verdict(z, 0.01)[0]
+  assert [word(z) for z in (-9., -3., -2.9, -2., -1.9, 0., 1.9, 2., 9.)] == [
+    "POOR", "POOR", "SUSPICIOUS", "SUSPICIOUS", "GOOD", "GOOD", "GOOD",
+    "UNUSUAL", "UNUSUAL"]
+  assert word(None) == "NONE"
+  def text(*args): return " ".join(pp2_z.verdict(*args)[1])
+  assert "Rama-Z" not in text(-6., 0.1)
+  assert "Rama-Z (-1.55) does not show this." in text(-6., 0.1, -1.55)
+  assert "Rama-Z (-4.26) is low as well." in text(-6., 0.1, -4.26)
+  assert "Rama-Z (2.39) is high" in text(-6., 0.1, 2.39)
+  assert "over-restrained" in text(-6., 0.1, 2.39)
+  assert "over-restrained" not in text(-6., 0.1, -1.55)
+  assert "Rama-Z (-4.26) is not good" in text(0., 0.1, -4.26)
+  assert "Rama-Z" not in text(0., 0.1, -1.)
+  # close to a threshold compared with the uncertainty
+  assert "close to the limit for POOR" in text(-2.9, 0.4)
+  assert "close to the limit for SUSPICIOUS" in text(-3.1, 0.4)
+  assert "close to the limit for SUSPICIOUS" in text(-1.8, 0.4)
+  assert "close to the limit for GOOD" in text(-2.1, 0.4)
+  assert "close to the limit for GOOD" in text(2.1, 0.4)
+  assert "close to the limit" not in text(-6., 0.9)
+  assert "close to the limit" not in text(0., 0.9)
+
+def exercise_scale_bar():
+  bar, labels, words = pp2_z.scale_bar(-6.)
+  assert labels[bar.index("X") - 1:bar.index("X") + 1] == "-6", (bar, labels)
+  assert pp2_z.scale_bar(0.)[0].index("X") == labels.index(" 0") + 1
+  # beyond the ends
+  assert "<" in pp2_z.scale_bar(-20.)[0] and ">" in pp2_z.scale_bar(9.)[0]
+
+def exercise_width(tmp):
+  """No line is longer than 79 characters, also with long names."""
+  payload, chains = _typical_ref(tmp)
+  ref = pp2_z.reference(payload)
+  t = _chain_copy_table(np.random.RandomState(5), 80, ['AAAA', 'B'],
+                        {'B': 2.0})
+  t['chain_id'][:] = 'AAAA'
+  t['chain_copy'] = np.repeat([0, 12], 80)
+  for k in ('resid1', 'resid2'):
+    t[k] = np.array(['-%dA' % (int(x) + 100) for x in t[k]])
+  cis = [{'chain_id': 'AAAA', 'chain_copy': 0, 'resid1': str(i),
+          'resid2': str(i + 1), 'non_proline': True} for i in range(12345)]
+  r = pp2_z.score_pair_table(t, ref, cis_skipped=cis)
+  r.coupling.value, r.coupling.n = -12.34, 123456
+  s = r.details_as_string(n_worst=10) + "\n" + r.as_string(
+    rama_z=group_args(value=-12.34, std=0.12, n=123456))
+  assert "AAAA#12" in s and "repeat the residues" in s, s
+  for l in s.splitlines(): assert len(l) < 80, (len(l), l)
+  for z in (-9., -2.9, -2.1, 0., 2.1):
+    for rama in (None, -4., 0., 4.):
+      for l in pp2_z.verdict(z, 0.5, rama)[1]: assert len(l) < 80, l
 
 def exercise_bounds(tmp):
   ref = _ref(tmp)
@@ -295,6 +344,7 @@ def exercise_json(tmp):
                                    'std', 'value']
     assert d[k]['n_pairs'] == 30
   assert (d['n_chains'], d['n_unique_chains']) == (1, 1)
+  assert d['verdict'] == pp2_z.verdict(d['coupling']['value'], 1.)[0]
 
 def exercise_missing_class(tmp):
   """A reference without a class of the model is refused, not guessed at."""
@@ -477,7 +527,7 @@ def exercise_repeated_chain_id(tmp):
   # the pairs listed tell them apart
   assert set(x['chain_copy'] for x in r.worst_pairs(160)) == {0, 1}
   s = r.details_as_string(n_worst=160, histogram=False)
-  assert "  A   ALA" in s and "  A#1 ALA" in s, s
+  assert "  A      ALA" in s and "  A#1    ALA" in s, s
   # skipped pairs of a dropped copy are dropped by copy, not by id
   same = _chain_copy_table(np.random.RandomState(5), 80, ['A', 'A'])
   same['chain_copy'] = np.repeat([0, 1], 80)
@@ -595,10 +645,10 @@ def exercise_offset_copies(tmp):
   assert pp2_z.score_pair_table(gap, ref).n_unique_chains == 2
 
 def exercise_high_coupling_note(tmp):
-  """The output says that a value above 3 need not mean a poor model."""
+  """The output says that a high value need not mean a poor model."""
   r = pp2_z.score_pair_table(
     _chain_copy_table(np.random.RandomState(5), 80, ['A']), _ref(tmp))
-  for value, expected in ((3.1, True), (2.9, False), (-3.1, False),
+  for value, expected in ((3.1, True), (2.0, True), (1.9, False), (-3.1, False),
                           (None, False)):
     r.coupling.value = value
     assert ("short sequence repeats" in r.as_string()) == expected, value
@@ -615,7 +665,7 @@ def exercise_cis_skipped(tmp):
   # not given (a bare pair table): unknown, nothing printed
   assert base.n_skipped_cis is None
   assert base.n_skipped_cis_non_proline is None
-  assert "skipped" not in base.as_string()
+  assert "Skipped" not in base.as_string()
   # a dropped copy's skipped pairs are dropped with it
   r = pp2_z.score_pair_table(t, ref,
                              cis_skipped=sk('A', 14, 6) + sk('B', 14, 6))
@@ -623,18 +673,19 @@ def exercise_cis_skipped(tmp):
   assert (r.n_skipped_cis, r.n_skipped_cis_non_proline) == (20, 14)
   assert r.coupling.n == 80 and r.coupling.value == base.coupling.value
   # 20 of 80 + 20
-  assert ("20 of 100 pairs (20%) skipped for cis peptides, 14 of them for "
-          "cis non-proline") in r.as_string(), r.as_string()
+  s = r.as_string()
+  assert "Skipped, cis peptides  : 20 of 100 pairs (20%)" in s, s
+  assert "Skipped, cis non-Pro   : 14 pairs" in s, s
   d = json.loads(r.as_json())
   assert d['n_skipped_cis'] == 20 and d['n_skipped_cis_non_proline'] == 14
   # only ordinary cis prolines
   r = pp2_z.score_pair_table(t, ref, cis_skipped=sk('A', 0, 3))
-  assert "3 of 83 pairs (4%) skipped for cis peptides" in r.as_string()
-  assert "non-proline" not in r.as_string()
+  assert "Skipped, cis peptides  : 3 of 83 pairs (4%)" in r.as_string()
+  assert "non-Pro" not in r.as_string()
   # none skipped: said in JSON, not printed
   r = pp2_z.score_pair_table(t, ref, cis_skipped=[])
   assert r.n_skipped_cis == 0 and r.n_skipped_cis_non_proline == 0
-  assert "skipped" not in r.as_string()
+  assert "Skipped" not in r.as_string()
   assert json.loads(r.as_json())['n_skipped_cis'] == 0
   # a chain with no scored pair at all still counts
   r = pp2_z.score_pair_table(t, ref, cis_skipped=sk('C', 2, 0))
@@ -643,7 +694,7 @@ def exercise_cis_skipped(tmp):
   few = {k: v[:5] for k, v in t.items()}
   r = pp2_z.score_pair_table(few, ref, cis_skipped=sk('A', 15, 0))
   assert r.coupling.value is None
-  assert "15 of 20 pairs (75%) skipped" in r.as_string()
+  assert "15 of 20 pairs (75%)" in r.as_string()
 
 def exercise_worst_pairs(tmp):
   """Largest contributors: ranked, adding up to the whole-model Z."""
@@ -769,7 +820,17 @@ def exercise_typical_output(tmp):
   assert abs(total - r.coupling.value) < 1e-9
   assert w['typical_low'] < w['typical'] < w['typical_high']
   s = r.details_as_string(n_worst=10)
-  assert "typical" in s and "Relative to typical" in s
+  assert "typical" in s
+  # says whether the lowest pairs explain a low score
+  few = "Much of the low score comes from these few pairs."
+  many = "The low score comes from the whole model, not from these few pairs."
+  assert few not in s and many not in s, s  # not low
+  low = pp2_z.score_pair_table(t, ref)
+  low.coupling.value = -4.
+  low.worst_summary = lambda n: dict(w, worst_vs_typical=-3.)
+  assert few in low.details_as_string(n_worst=10)
+  low.worst_summary = lambda n: dict(w, worst_vs_typical=-1.)
+  assert many in low.details_as_string(n_worst=10)
   d = json.loads(r.as_json(n_worst=10, histogram=True))
   assert d['worst_pairs_summary']['typical'] == w['typical']
   total = sum(b['typical_fraction'] for b in d['residue_histogram'])
@@ -847,17 +908,19 @@ def exercise_cmd_line():
   r = easy_run.fully_buffered("phenix.phi_psi_2_Z %s" % P9)
   assert r.return_code == 0, r.stderr_lines
   out = "\n".join(r.stdout_lines)
-  assert "  joint   :" in out and "  coupling:" in out
-  assert "  whole: " in out
-  assert out.index("  whole: ") < out.index("  coupling:")
+  assert "  Rama-Z " in out and "VERDICT: GOOD" in out, out
+  assert out.index("  Rama-Z ") < out.index("(phi,psi)2-Z = ")
 
 def exercise_program_details():
   out = _run(P9)[0]
   assert "Largest contributors" in out and "Per-residue coupling" in out
-  assert "Relative to typical" in out
+  assert out.index("Per-residue coupling") < out.index("VERDICT: "), out
+  assert "  Rama-Z " in out
+  body = out[out.index("Largest contributors"):]
+  assert max(len(l) for l in body.splitlines()) < 80, body
   out = _run(P9, "n_worst=0", "histogram=False", "show_rama_z=False")[0]
   assert "Largest contributors" not in out and "Per-residue" not in out
-  assert "Rama-Z whole-model" not in out
+  assert "Rama-Z" not in out[out.index("Other values"):], out
   d = _json(_run(P9, "json=True", "n_worst=3")[0])
   assert d['coupling']['n_pairs'] == 133
   assert len(d['worst_pairs']) == 3 and len(d['residue_histogram']) > 0
@@ -890,6 +953,9 @@ def run():
     exercise_tiny(tmp)
     exercise_helix_vs_mixed(tmp)
     exercise_as_string(tmp)
+    exercise_verdict()
+    exercise_scale_bar()
+    exercise_width(tmp)
     exercise_json(tmp)
     exercise_missing_class(tmp)
     exercise_bounds(tmp)

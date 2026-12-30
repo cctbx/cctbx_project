@@ -72,11 +72,6 @@ SOFT_COUNT = 0.5     # added to the observed and to the expected pair count
 BOUND_PERCENTILES = (0.1, 99.9)
 NORM_KEYS = ("mean_joint", "sd_joint", "mean_pairing", "sd_pairing")
 BOUND_KEYS = ("joint_lo", "joint_hi", "pairing_lo", "pairing_hi")
-SIGN_NOTE = ("Negative coupling: neighbouring conformations less coupled than "
-  "in reference structures; seen in poorly built and in over-restrained "
-  "models (compare the sign of Rama-Z).")
-ADJUST_NOTE = ("Adjusted for secondary structure and model size; [fixed "
-  "scale] = same value with one Rama-Z-style divisor, for comparison.")
 PAIR_SS = ('H', 'S', 'L')
 SS_MIN_PAIRS = 50          # min training pairs for a (class, SS) constant
 SIZE_CLAMP = (50, 1000)    # chain pair count range used in the size term;
@@ -91,6 +86,10 @@ TYPICAL_PROB = np.concatenate([[0.], np.logspace(-5, -2, 61)[:-1],
   np.linspace(0.01, 1.0, 397)])          # where the pair-score spread is stored
 TYPICAL_DRAWS = 2000
 HIST_WIDTH = 40            # characters of the longest histogram bar
+LIMITS = ((-3., "POOR", "SUSPICIOUS"), (-2., "SUSPICIOUS", "GOOD"),
+          (2., "GOOD", "UNUSUAL"))       # headline Z, verdicts on either side
+BOX_WIDTH = 79
+SCALE_RANGE = (-8, 4)      # ends of the drawn scale, 5 characters per unit
 
 
 def null_calibration():
@@ -914,6 +913,89 @@ def score_pair_table(pairs, reference, min_pairs=10, cis_skipped=None):
                 n_similar_chains=count_similar_chains(pairs))
 
 
+def verdict(value, std, rama_z=None):
+  """
+  Verdict on a headline Z. The limits are those of Rama-Z.
+
+  Parameters
+  ----------
+  value, std : float or None
+      Coupling Z and its uncertainty.
+  rama_z : float, optional
+      Whole-model Rama-Z, which helps to explain a low value.
+
+  Returns
+  -------
+  tuple of (str, list of str)
+      GOOD, SUSPICIOUS, POOR, UNUSUAL (high) or NONE, and lines that explain
+      it.
+  """
+  if value is None:
+    return "NONE", ["Too few residue pairs can be scored."]
+  word = ("POOR" if value <= -3 else "SUSPICIOUS" if value <= -2 else
+          "GOOD" if value < 2 else "UNUSUAL")
+  out = {
+    "POOR": [
+      "Neighbouring residues do not fit together as in good structures.",
+      "At 3 A or worse the backbone is likely to have errors in many places.",
+      "At better resolution this is uncommon: inspect the backbone."],
+    "SUSPICIOUS": [
+      "Neighbouring residues fit together less well than in good structures.",
+      "Inspect the backbone."],
+    "GOOD": [
+      "Neighbouring residues fit together as they do in good structures."],
+    "UNUSUAL": [
+      "Neighbouring residues are coupled more than in good structures.",
+      "A protein made of short sequence repeats can score this high without",
+      "being poorly built."]}[word]
+  if rama_z is not None:
+    if word in ("POOR", "SUSPICIOUS"):
+      out.append("Rama-Z (%.2f) %s" % (rama_z,
+        "is high: the model may be over-restrained." if rama_z >= 2 else
+        "is low as well." if rama_z <= -2 else "does not show this."))
+    elif abs(rama_z) >= 2:
+      out.append("Rama-Z (%.2f) is not good: check the Ramachandran plot."
+                 % rama_z)
+  limit, below, above = min(LIMITS, key=lambda l: abs(value - l[0]))
+  if abs(value - limit) <= std:
+    out.append("The score is close to the limit for %s." %
+               (below if word == above else above))
+  return word, out
+
+
+def scale_bar(value):
+  """
+  Drawing of a headline Z on a scale with the ranges of the verdicts.
+
+  Parameters
+  ----------
+  value : float
+      Beyond the ends of the scale it is drawn as < or >.
+
+  Returns
+  -------
+  tuple of str
+      The scale, its numbers and the verdicts.
+  """
+  lo, hi = SCALE_RANGE
+  def column(z): return 4 + int(round(5 * (z - lo)))
+  bar = [" "] * 4 + ["-"] * (column(hi) - 3) + [" "]
+  labels, words = [[" "] * BOX_WIDTH for i in range(2)]
+  def put(line, end, text): line[end - len(text) + 1:end + 1] = text
+  bar[column(-3):column(-2)] = "~" * 5
+  bar[column(-2):column(2)] = "=" * 20
+  for z in (-8, -6, -4, -3, -2, 0, 2, 4):
+    bar[column(z)] = "|"
+    put(labels, column(z), "%2d" % z)
+  for z, word in ((-5.5, "POOR"), (-2.5, "SUSPICIOUS"), (0, "GOOD"),
+                  (3, "UNUSUAL")):
+    put(words, column(z) + len(word) // 2, word)
+  if value < lo: bar[column(lo) - 1] = "<"
+  elif value > hi: bar[column(hi) + 1] = ">"
+  else: bar[column(value)] = "X"
+  return tuple("".join(l).rstrip() for l in (bar, labels, words))
+
+
 class result(object):
   """Whole-model values, and the per-pair coupling scores behind them (pairs
   as scored, i.e. without identical copies)."""
@@ -1037,94 +1119,103 @@ class result(object):
     out = []
     worst = self.worst_pairs(n_worst)
     if worst:
-      out.append("Largest contributors to coupling (z of the pair; share of "
-                 "the whole-model Z; * at the floor score):")
+      out.append("Largest contributors to the coupling score (share: part of "
+                 "the score)")
+      out.append("  chain  residue 1  residue 2   phi1  psi1   phi2  psi2"
+                 "       z    share")
       for w in worst:
-        out.append("  %-3s %3s %5s - %3s %5s  (%4.0f,%4.0f) -> (%4.0f,%4.0f)"
-                   "  z %6.2f%s  share %6.2f" % (
+        out.append("  %-6s %3s %5s  %3s %5s  %5.0f %5.0f  %5.0f %5.0f  %6.2f%s"
+                   "  %6.2f" % (
           _chain_label(w['chain_id'], w['chain_copy']), w['resname1'],
           w['resid1'], w['resname2'], w['resid2'], w['phi1'], w['psi1'],
           w['phi2'], w['psi2'], w['z'], "*" if w['at_floor'] else " ",
           w['contribution']))
       w = self.worst_summary(n_worst)
-      out.append("  These %d of %d pairs: %.2f of %.2f; pairs at the floor: %d"
-                 % (w['n_worst'], len(self.coupling_scores), w['share'],
-                    self.coupling.value, w['n_at_floor']))
-      out.append("  A typical model of this size has %.2f (%.2f to %.2f) in "
-                 "its worst %d." % (w['typical'], w['typical_low'],
-                                    w['typical_high'], w['n_worst']))
-      out.append("  Relative to typical: worst %d %.2f, all other pairs %.2f "
-                 "(sum %.2f)" % (w['n_worst'], w['worst_vs_typical'],
-                 w['rest_vs_typical'], self.coupling.value))
+      if w['n_at_floor']:
+        out.append("  * lowest possible value; %d pairs in all have it" %
+                   w['n_at_floor'])
+      out.append("  These %d of %d pairs give %.2f of the score of %.2f." % (
+        w['n_worst'], len(self.coupling_scores), w['share'],
+        self.coupling.value))
+      out.append("  In a good model of this size they typically give %.2f "
+                 "(%.2f to %.2f)." % (w['typical'], w['typical_low'],
+                                      w['typical_high']))
+      if self.coupling.value <= -2:
+        few = w['worst_vs_typical'] < 0.5 * self.coupling.value
+        out.append("  Much of the low score comes from these few pairs." if few
+          else "  The low score comes from the whole model, not from these few "
+          "pairs.")
     hist = self.residue_histogram() if histogram else []
     if hist:
       total = sum(n for lo, hi, n in hist)
       top = max(n for lo, hi, n in hist)
-      out.append("Per-residue coupling scores (mean z of the pairs a residue "
-                 "is in; %d residues; last column: typical model):" % total)
+      if out: out.append("")
+      out.append("Per-residue coupling scores (mean of the pairs of a residue; "
+                 "%d residues)" % total)
+      out.append("            residues   model  typical")
       for b, (lo, hi, n) in enumerate(hist):
-        label = ("     < %2d" % hi if lo is None else
-                 "    >= %2d" % lo if hi is None else
+        label = ("    < %2d" % hi if lo is None else
+                 "   >= %2d" % lo if hi is None else
                  "%2d to %2d" % (lo, hi))
         bar = "#" * int(round(HIST_WIDTH * n / top))
-        out.append("  %8s %6d %5.1f%%  %-*s  %5.1f%%" % (
-          label, n, 100. * n / total, HIST_WIDTH, bar,
-          100. * self.typical["residue_fraction"][b]))
+        out.append(("  %8s  %8d  %5.1f%%   %5.1f%%  %s" % (
+          label, n, 100. * n / total,
+          100. * self.typical["residue_fraction"][b], bar)).rstrip())
     return "\n".join(prefix + l for l in out)
 
-  def as_string(self, prefix=''):
+  def as_string(self, prefix='', rama_z=None):
     """
-    Whole-model values as text.
+    Whole-model values as text: secondary values, then a box with the headline
+    value and the verdict.
 
     Parameters
     ----------
     prefix : str, optional
         Put before each line.
+    rama_z : libtbx.group_args, optional
+        Whole-model Rama-Z with value, std and n (rama_z.result.whole).
 
     Returns
     -------
     str
-        Values, how to read them, and warnings.
     """
-    f = format_value
-    p = prefix
-    def line(label, r, tail=""):
-      if r.value is None:
-        v = "None (fewer than %d pairs)" % r.min_pairs
-        fx = ""
-      else:
-        v = "%s (%s)" % (f("%5.2f", r.value), f("%5.2f", r.std).strip())
-        fx = "  [fixed scale: %s (%s)]" % (f("%5.2f", r.fixed_value).strip(),
-                                          f("%5.2f", r.fixed_std).strip())
-      return "%s  %s: %s, pairs: %s%s%s" % (p, label, v, f("%d", r.n), fx,
-                                            tail)
-    strs = [
-      "\n%s(phi,psi)2-Z values with (uncertainties):" % p,
-      ("%sInterpretation: poor |(phi,psi)2-Z| > 3; "
-       "suspicious 2 < |(phi,psi)2-Z| < 3; good |(phi,psi)2-Z| < 2.") % p,
-      "%s%s" % (p, SIGN_NOTE),
-      "%s%s" % (p, ADJUST_NOTE),
-      line("coupling", self.coupling),
-      line("joint   ", self.joint, "  (secondary)"),
-    ]
-    if self.coupling.value is not None and self.coupling.value > 3:
-      strs.append("%s  Coupling above 3: a protein made of short sequence "
-        "repeats can score this\n%s  high without being poorly built" % (p, p))
+    def number(value, std):
+      if value is None: return "None"
+      return "%s (%s)" % (format_value("%5.2f", value),
+                          format_value("%5.2f", std).strip())
+    c = self.coupling
+    out = ["Other values"]
+    def row(label, text): out.append("  %-23s: %s" % (label, text))
+    if rama_z is not None:
+      row("Rama-Z", "%s   %s residues" % (number(rama_z.value, rama_z.std),
+                                          format_value("%d", rama_z.n)))
+    row("Joint score", number(self.joint.value, self.joint.std))
+    row("Coupling, fixed scale", number(c.fixed_value, c.fixed_std))
     if self.n_unique_chains < self.n_chains:
-      strs.append("%s  %d chains, %d unique: identical copies are counted "
-                  "once" % (p, self.n_chains, self.n_unique_chains))
-    if self.n_similar_chains:
-      strs.append("%s  %d of %d chains repeat the residues of another: if they "
-        "are NCS copies,\n%s  |Z| may be too large and the uncertainty too "
-        "small" % (p, self.n_similar_chains, self.n_unique_chains, p))
+      row("Identical copies", "%d chains, %d unique; copies are counted once"
+          % (self.n_chains, self.n_unique_chains))
     if self.n_skipped_cis:
-      total = self.n_skipped_cis + self.coupling.n
-      s = "%s  %d of %d pairs (%.0f%%) skipped for cis peptides" % (
-        p, self.n_skipped_cis, total, 100. * self.n_skipped_cis / total)
+      total = self.n_skipped_cis + c.n
+      row("Skipped, cis peptides", "%d of %d pairs (%.0f%%)" % (
+        self.n_skipped_cis, total, 100. * self.n_skipped_cis / total))
       if self.n_skipped_cis_non_proline:
-        s += ", %d of them for cis non-proline" % self.n_skipped_cis_non_proline
-      strs.append(s)
-    return "\n".join(strs)
+        row("Skipped, cis non-Pro", "%d pairs" % self.n_skipped_cis_non_proline)
+    word, lines = verdict(c.value, c.std,
+                          None if rama_z is None else rama_z.value)
+    if c.value is None:
+      lines = ["Fewer than %d residue pairs can be scored." % c.min_pairs]
+    out += ["", "*" * BOX_WIDTH, "(phi,psi)2-Z = %s    %d residue pairs" % (
+      number(c.value, c.std).strip(), c.n), ""]
+    if c.value is not None:
+      out += list(scale_bar(c.value)) + [""]
+    out += ["VERDICT: " + word] + lines
+    if self.n_similar_chains and c.value is not None:
+      out += ["", "Note: %d of %d chains repeat the residues of another. If "
+              "they are NCS" % (self.n_similar_chains, self.n_unique_chains),
+              "copies, the score may be exaggerated and its uncertainty too "
+              "small."]
+    out.append("*" * BOX_WIDTH)
+    return "\n".join(prefix + l for l in out)
 
   def as_json(self, n_worst=0, histogram=False):
     """
@@ -1152,6 +1243,7 @@ class result(object):
       data[name] = {'value': obj.value, 'std': obj.std, 'n_pairs': obj.n,
                     'fixed_value': obj.fixed_value,
                     'fixed_std': obj.fixed_std}
+    data['verdict'] = verdict(self.coupling.value, self.coupling.std)[0]
     if n_worst > 0:
       data['worst_pairs'] = self.worst_pairs(n_worst)
       data['worst_pairs_summary'] = self.worst_summary(n_worst)

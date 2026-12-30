@@ -1,7 +1,6 @@
 """(phi,psi)2-Z score: validation of the (phi,psi) of consecutive residues"""
 
 from libtbx.program_template import ProgramTemplate
-from libtbx.str_utils import format_value
 from libtbx.utils import null_out, Sorry
 
 from mmtbx.validation import pp2_z
@@ -14,18 +13,22 @@ class Program(ProgramTemplate):
   description = '''
 phenix.phi_psi_2_Z: Tool to calculate the (phi,psi)2-Z score, a whole-model
 validation of the joint distribution of (phi,psi) of consecutive residue pairs.
-The coupling score is the headline value; the joint score is secondary.
 
-Negative coupling: neighbouring conformations less coupled than in
-reference structures; seen in poorly built and in over-restrained models
-(compare the sign of Rama-Z).
+The score to look at is (phi,psi)2-Z in the box at the end, with a verdict:
+  GOOD        between -2 and 2
+  SUSPICIOUS  -2 or below
+  POOR        -3 or below
+  UNUSUAL     2 or above
+A low score is seen in poorly built and in over-restrained models; Rama-Z is
+high in the second case. A protein made of short sequence repeats can score far
+above 3 without being poorly built. The verdict is about the whole model: a good
+score does not exclude local errors.
 
-Positive coupling: neighbouring conformations more coupled than in reference
-structures. A protein made of short sequence repeats can score far above 3
-without being poorly built; the output says so for such values.
-
-(phi,psi)2-Z is adjusted for secondary structure and model size; the
-[fixed scale] value uses one Rama-Z-style divisor, for comparison.
+The score measures the coupling of neighbouring residues: how well their
+conformations fit together, given each on its own. It is adjusted for secondary
+structure and model size. Other values are secondary: the joint score (how
+common the pairs are as a whole) and the coupling score on a fixed scale (one
+divisor for all models, as in Rama-Z, for comparison).
 
 Where a chain has alternate conformations, only its first one is scored,
 whatever its occupancy.
@@ -49,8 +52,8 @@ Usage examples:
             header (the option --json writes a file with the JSON alone)
   show_rama_z = True
     .type = bool
-    .help = Print the Rama-Z whole-model value above the (phi,psi)2-Z values, \
-            in text mode only (not included in json=True output)
+    .help = Print the Rama-Z whole-model value and use it to explain the \
+            verdict, in text mode only (not included in json=True output)
   n_worst = 10
     .type = int(value_min=0)
     .help = Number of lowest-scoring pairs to list, with their share of the \
@@ -77,17 +80,14 @@ Usage examples:
     if self.params.json:
       print(self.get_results_as_JSON(), file=self.logger)
       return
+    rama = None
     if self.params.show_rama_z:
-      w = rama_z.rama_z(models=[model], log=null_out()).get_result().whole
-      print("\nRama-Z whole-model value with (uncertainty):", file=self.logger)
-      print("  whole: %s (%s), residues: %s" % (
-        format_value("%5.2f", w.value), format_value("%5.2f", w.std).strip(),
-        format_value("%d", w.n)), file=self.logger)
-    print(self.result.as_string(prefix=""), file=self.logger)
+      rama = rama_z.rama_z(models=[model], log=null_out()).get_result().whole
     details = self.result.details_as_string(
       n_worst=self.params.n_worst or 0, histogram=self.params.histogram)
     if details:
       print("\n" + details, file=self.logger)
+    print("\n" + self.result.as_string(rama_z=rama), file=self.logger)
 
   def get_results(self):
     return self.result
