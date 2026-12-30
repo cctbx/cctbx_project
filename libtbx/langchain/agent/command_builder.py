@@ -20,6 +20,7 @@ Pipeline:
 from __future__ import absolute_import, division, print_function
 
 import fnmatch
+import ntpath
 import os
 import re
 import shlex
@@ -771,6 +772,127 @@ def _is_data_label_key(key):
     if not scope or scope[-1] in DATA_LABEL_SCOPES:
       return True
   return False
+
+
+# The entries of the client's best files that give a file as a ligand
+# (workflow_state.ligand_hints_of reads the same three for the file
+# categories, by the name without folders).
+_LIGAND_BEST_FILE_KEYS = ("ligand", "ligand_cif", "ligand_pdb")
+
+
+def _ligand_hint_paths(best_files):
+  """
+  Return the paths that the client's best files give as ligands.
+
+  Parameters
+  ----------
+  best_files : dict or None
+      Category -> path, or list of paths.
+
+  Returns
+  -------
+  list of str
+      The paths as the client gave them; empty with no best files.
+  """
+  paths = []
+  for key in _LIGAND_BEST_FILE_KEYS:
+    value = (best_files or {}).get(key)
+    if isinstance(value, (list, tuple)):
+      paths.extend(v for v in value if v)
+    elif value:
+      paths.append(value)
+  return paths
+
+
+def _path_parts(path):
+  """The folders and the name of a path, with "/" or "\\" between
+  them (ntpath: it reads both on every platform).  Empty parts and
+  "." are left out and "x/.." is taken out; a ".." that has no folder
+  before it is dropped (the folder it stands for is not known here).
+  A drive is a part of its own, in lower case."""
+  drive, rest = ntpath.splitdrive(ntpath.normpath(path or ""))
+  parts = [part for part in rest.split("\\")
+           if part not in ("", ".", "..")]
+  return ([drive.lower()] if drive else []) + parts
+
+
+def _path_is_absolute(path):
+  """Say whether a path starts at a root ("/", "\\" or a drive)."""
+  return bool(re.match(r"[/\\]|[A-Za-z]:", path or ""))
+
+
+def _hint_names_file(hint, path):
+  """
+  Say whether a best-files entry stands for a file of the session.
+
+  Two paths that both start at a root must be the same path.  If one
+  of them does not (an entry, or a file of the session, may come
+  without its first folders), one must be the end of the other from
+  a folder boundary on.  The name alone is not enough when both come
+  with different folders: /ligands/NAD.pdb does not stand for
+  /models/NAD.pdb.
+
+  Parameters
+  ----------
+  hint : str or None
+      A path from the client's best files.
+  path : str
+      A file of the session.
+
+  Returns
+  -------
+  bool
+  """
+  a, b = _path_parts(hint), _path_parts(path)
+  if not a or not b:
+    return False
+  if _path_is_absolute(hint) and _path_is_absolute(path):
+    return a == b
+  n = min(len(a), len(b))
+  return a[-n:] == b[-n:]
+
+
+def _misled_by_hint_name(path, hints, files):
+  """
+  Say whether a file has only the NAME of a file that the client's
+  best files give as a ligand: an entry has its name, no entry
+  stands for it, and an entry of that name does stand for another
+  file of the session.  The file categories take the
+  client's hint by the name without folders, so such a file is in the
+  category "ligand" without being one.
+
+  If no entry of that name stands for a file of the session by its
+  path (the hinted file is not there, or its path is spelled in a way
+  that _hint_names_file does not follow), nothing is said against the
+  file: the name decides, as it did before.  An entry without folders
+  stands for every file of that name, so it says nothing against any
+  of them.
+
+  Parameters
+  ----------
+  path : str
+      A file of the session.
+  hints : list of str
+      The paths from _ligand_hint_paths.
+  files : list of str
+      The files of the session.
+
+  Returns
+  -------
+  bool
+  """
+  name = (_path_parts(path) or [""])[-1]
+  same_name = [hint for hint in hints
+               if (_path_parts(hint) or [None])[-1] == name]
+  if not same_name:
+    return False
+  if any(_hint_names_file(hint, path) for hint in same_name):
+    return False
+  # (the name is looked at first: the comparison of the paths costs
+  # more, and a session can have many files)
+  return any(_hint_names_file(hint, f)
+             for f in files or () if ntpath.basename(f) == name
+             for hint in same_name)
 
 
 class CommandBuilder:
@@ -2816,6 +2938,17 @@ class CommandBuilder:
         if any(os.path.basename(e).lower() == fbn for e in user_excl):
           self._log(context, "BUILD: file_preference exclude removed (cat): %s" % os.path.basename(f))
           return True
+      # On the server a PDB file that has only the name of a file the
+      # client gives as a ligand is in the category "ligand" (the
+      # categories take the hint by the name without folders): it is
+      # not taken for the ligand slot.
+      if (input_name == "ligand" and not context.files_local
+          and f.lower().endswith('.pdb')
+          and _misled_by_hint_name(
+            f, _ligand_hint_paths(context.best_files), available_files)):
+        self._log(context, "BUILD: Left out of the ligand slot (it has "
+            "only the name of the client's ligand file): %s" % f)
+        return True
       return False
 
     def find_in_categories(categories, prefer_subs=None):
@@ -3065,27 +3198,28 @@ class CommandBuilder:
     # On the server the client's files cannot be read, so the guard
     # above cannot run.  There a PDB file goes into the ligand slot only
     # if it is known to be a ligand: it is in the category "ligand" (by
-    # its name; a fitted ligand is there too), or the client's best
-    # files give it as a ligand (ligand_hints_of: by the name without
-    # folders, as for the categories, which take the hint only for a
-    # file that has no other category).  Any other PDB file is left
-    # out (the input model was given to phenix.ligandfit as the ligand
-    # when a fit was asked for and no ligand file was there).
+    # its name; a fitted ligand is there too), or an entry of the
+    # client's best files has its name.  A file that has only the name
+    # of another file that the best files give is not known by either
+    # when that other file is among the session's files
+    # (_misled_by_hint_name).
+    # Any other PDB file is left out (the input model was given to
+    # phenix.ligandfit as the ligand when a fit was asked for and no
+    # ligand file was there).
     if (input_name == "ligand" and '.pdb' in extensions
         and not context.files_local):
-      try:
-        from libtbx.langchain.agent.workflow_state import ligand_hints_of
-      except ImportError:
-        from agent.workflow_state import ligand_hints_of
       known_ligands = set(
         (context.categorized_files or {}).get("ligand") or [])
-      hinted = ligand_hints_of(context.best_files) or ()
+      hints = _ligand_hint_paths(context.best_files)
       filtered = []
       for f in candidates:
-        if (f.lower().endswith('.pdb') and f not in known_ligands
-            and os.path.basename(f) not in hinted):
+        known = ((f in known_ligands
+                  or any(os.path.basename(hint) == os.path.basename(f)
+                         for hint in hints))
+                 and not _misled_by_hint_name(f, hints, available_files))
+        if f.lower().endswith('.pdb') and not known:
           self._log(context, "BUILD: Left out of the ligand slot (not "
-              "known to be a ligand): %s" % os.path.basename(f))
+              "known to be a ligand): %s" % f)
           continue
         filtered.append(f)
       candidates = filtered

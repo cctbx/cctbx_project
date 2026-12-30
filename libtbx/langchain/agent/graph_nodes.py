@@ -4213,6 +4213,35 @@ def _build_with_new_builder(state):
             "BUILD: Extracted ligand code '%s'"
             " from user advice" % _lig_code)
 
+    # === A FILE THAT HAS ONLY THE NAME OF THE CLIENT'S LIGAND FILE ===
+    # The reply and the advice name a file by a name that is looked up
+    # without its folders, which cannot tell two files of one name
+    # apart.  On the server, a PDB file so named for the ligand slot
+    # that has only the name of the client's ligand file
+    # (command_builder._misled_by_hint_name) is not passed on: the
+    # builder then fills the slot itself.  A file that the advice
+    # names with a folder is the one the user means, and stays,
+    # whether the advice step or the reply put it in the slot.
+    _lig_file = corrected_files.get("ligand")
+    if (isinstance(_lig_file, str)
+        and _lig_file.lower().endswith(".pdb")
+        and not state.get("files_local", True)
+        and not _named_with_a_folder(
+          state.get("user_advice", ""), _lig_file)):
+      try:
+        from libtbx.langchain.agent.command_builder import (
+          _misled_by_hint_name, _ligand_hint_paths)
+      except ImportError:
+        from agent.command_builder import (
+          _misled_by_hint_name, _ligand_hint_paths)
+      if _misled_by_hint_name(
+          _lig_file, _ligand_hint_paths(session_info.get("best_files", {})),
+          state.get("available_files", [])):
+        del corrected_files["ligand"]
+        state = _log(state,
+          "BUILD: Left out of the ligand slot (it has only the name "
+          "of the client's ligand file): %s" % _lig_file)
+
     # === OVERRIDE MODEL FOR REFINEMENT ===
     # The LLM often picks the original (unrefined) model
     # for subsequent refinement cycles.  Override with
@@ -4755,6 +4784,18 @@ def _ligand_named_in_advice(user_advice, ligand_files):
             if code and code not in _NO_CODE_BUT_MAY_BEGIN_A_FILE:
                 return None, code
     return None, None
+
+
+def _named_with_a_folder(user_advice, path):
+    """Whether the advice has the file's name with the folder it is
+    in before it ("fit lig/ATP.pdb", "fit /w/lig/ATP.pdb"): the user
+    then said which of several files of that name is meant.  "\\" and
+    "/" are the same, and so are upper and lower case."""
+    parts = [part for part in path.replace("\\", "/").split("/") if part]
+    if len(parts) < 2 or not isinstance(user_advice, str):
+        return False
+    return ("/".join(parts[-2:]).lower()
+            in user_advice.replace("\\", "/").lower())
 
 
 def _ligand_file_named_at(user_advice, start, ligand_files):

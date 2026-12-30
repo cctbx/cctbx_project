@@ -87,6 +87,7 @@ tst_list = [
   "$D/langchain/tests/tst_validation_cleared_by_later_model.py",
   "$D/langchain/tests/tst_wait_for_refine_after_ligandfit.py",
   "$D/langchain/tests/tst_ligand_in_input_model.py",
+  "$D/langchain/tests/tst_ligand_slot_hint_path.py",
   "$D/langchain/tests/tst_workflow_state.py",
   "$D/langchain/tests/tst_stop_only_state.py",
   "$D/langchain/tests/tst_validation_inspector_peaks_rscc.py",
