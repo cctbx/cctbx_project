@@ -519,7 +519,8 @@ def exercise_shrinkage(tmp):
   payload["classes"]["general|general"] = small["classes"]["general|general"]
   p = {}
   for kappa in (0., 100., 1e12):
-    ref = pp2_z.reference(dict(payload, kappa=kappa))
+    # identical pairs have no spread, so there are no constants to check
+    ref = pp2_z.reference(dict(payload, kappa=kappa), check_constants=False)
     p[kappa] = float(ref.class_density("general|general")[0].mass(
       *[np.array([v]) for v in AA + AA])[0])
   assert p[0.] > 1.5 * p[1e12], p
