@@ -149,6 +149,12 @@ def exercise_cb_on_ca():
   sites[' CB '].xyz = sites[' CA '].xyz
   (r,) = [r for r in run_cbetadev(h).results if r.resseq == '  13']
   assert r.dihedral_NABB == 0. and r.deviation > 1.5, r.deviation
+  # nor has one that is off the CA by no more than rounding
+  xyz = sites[' CB '].xyz
+  sites[' CB '].xyz = (xyz[0] + 1e-9, xyz[1], xyz[2])
+  (near,) = [x for x in run_cbetadev(h).results if x.resseq == '  13']
+  assert near.dihedral_NABB == 0., near.dihedral_NABB
+  sites[' CB '].xyz = xyz
   # with no direction it is neither corrected nor fitted
   c = run_cbetadev(h, apply_phi_psi_correction=True,
                    phi_psi_correction_strength=1.)

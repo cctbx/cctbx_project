@@ -737,8 +737,11 @@ class calculate_ideal_and_deviation(object):
         self.deviation = abs(col(resCB.xyz) - betaxyz)
         self.dihedral = dihedral_angle(
           sites=[resN.xyz,resCA.xyz,betaxyz.elems,resCB.xyz], deg=True)
-        # undefined for a CB on its ideal site or on the CA
-        if self.dihedral is None:
+        # undefined for a CB on its ideal site or on the CA; with rounding the
+        # cross product of parallel vectors may be small instead of zero
+        axis = betaxyz - col(resCA.xyz)
+        off_axis = abs(axis.cross(betaxyz - col(resCB.xyz))) / abs(axis)
+        if self.dihedral is None or off_axis < 1e-6:
           self.dihedral = 0.
           # on the ideal site the deviation is a zero vector, otherwise its
           # direction is unknown
