@@ -2814,7 +2814,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 
 | File | Tests | Description |
 |------|-------|-------------|
-| `tst_directive_extractor.py` | 93 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation; the space group read from a text (setting written onto the symbol, words after a symbol, no symbol) |
+| `tst_directive_extractor.py` | 94 | Directive extraction and validation; a program list with a list inside it; crystal symmetry (unit_cell/space_group) extraction and normalisation; the space group read from a text (setting written onto the symbol, words after a symbol, no symbol) |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_run_outcome_words.py` | 12 | A history entry whose result has the client's status `IGNORED` is a failed run (`_is_failed_result`); no other word is a status; an ignored analysis of the data is passed and not offered again (ARCHITECTURE.md, "A result with the client's status") |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
