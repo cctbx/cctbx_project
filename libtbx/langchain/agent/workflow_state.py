@@ -2210,7 +2210,9 @@ def _program_identity(program, command):
         first word (a file or folder named after a program, anywhere in
         the command's arguments, is not part of it)
     """
-    command = (command or "").strip().replace("\\", "/")
+    # a backslash before a blank keeps the blank in the word
+    # ("/opt/My\ Tools/phenix.refine"); any other divides folders
+    command = re.sub(r"\\(?! )", "/", (command or "").strip())
     # the first word as a shell reads it: all or part of it can be
     # quoted ("tool dir/phenix.refine", "bin"/phenix.refine)
     first = ""

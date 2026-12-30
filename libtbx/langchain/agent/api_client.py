@@ -309,20 +309,30 @@ def history_command_for_transport(command):
     max_len = _history_command_max_length()
     if max_len is None or len(text) <= max_len:
         return text
-    text = text.strip()
+    # from the first argument to the last: only separators are dropped,
+    # not a blank that belongs to an argument
+    spans = [found.span() for found in _COMMAND_ARGUMENT.finditer(text)]
+    if not spans:
+        return ""
+    first = spans[0][0]
+    text = text[first:spans[-1][1]]
     if len(text) <= max_len:
         return text
     budget = max_len - len(COMMAND_CUT_MARKER)
     if budget <= 0:
         return ""
+    spans = [(start - first, end - first) for start, end in spans]
     head_len = budget // 2
     tail_start = len(text) - (budget - head_len)
-    spans = [found.span() for found in _COMMAND_ARGUMENT.finditer(text)]
     head_end = max([end for start, end in spans if end <= head_len] + [0])
     tail_begin = min([start for start, end in spans
                       if start >= tail_start] + [len(text)])
-    return (text[:head_end] + COMMAND_CUT_MARKER
-            + text[tail_begin:]).strip()
+    marker = COMMAND_CUT_MARKER
+    if not head_end:
+        marker = marker.lstrip()
+    if tail_begin == len(text):
+        marker = marker.rstrip()
+    return text[:head_end] + marker + text[tail_begin:]
 
 
 def build_request_v2(

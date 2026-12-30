@@ -260,6 +260,27 @@ def test_blanks_at_the_end_do_not_take_the_place_of_the_last_argument():
   print("  PASSED")
 
 
+def test_blanks_that_belong_to_an_argument_are_kept():
+  """Only the separators around a command are dropped.  A blank after
+  a backslash at the end is part of the last argument, and a no-break
+  space is no separator: with it the last word is not the stop
+  argument, and it must not become that argument on the way."""
+  print("Test: blanks_that_belong_to_an_argument_are_kept")
+  import shlex
+  long_word = "x" * (_limit() + 100)
+  sent = _sent("  phenix.refine %s model.pdb\\   " % long_word)
+  assert_true(len(sent) <= _limit(), len(sent))
+  assert_equal(shlex.split(sent)[-1], "model.pdb ")
+  assert_equal(shlex.split(sent)[0], "phenix.refine")
+  command = _predict_command(_limit() + 500) + "\u00a0"
+  assert_true(not _prediction_alone(command.lower()))
+  assert_true(not _prediction_alone(_sent(command).lower()), _sent(command))
+  assert_true(len(_sent(command)) <= _limit())
+  # blanks alone are nothing to send
+  assert_equal(_sent(" " * (_limit() + 10)), "")
+  print("  PASSED")
+
+
 def test_a_command_of_short_words_stays_within_the_limit():
   """The marker counts in the length: a command of short words has
   nothing to spare at the cut."""
@@ -325,6 +346,12 @@ def test_a_program_named_in_a_path_has_not_run():
   # a cycle recorded with its command only, or with the program only
   for entry in ({"program": "unknown",
                  "command": "/opt/bin/phenix.ligandfit model.pdb"},
+                {"program": "unknown",
+                 "command": "/opt/My\\ Tools/phenix.ligandfit model.pdb"},
+                {"program": "unknown",
+                 "command": '"/opt/My Tools/phenix.ligandfit" model.pdb'},
+                {"program": "unknown",
+                 "command": "C:\\phenix\\bin\\phenix.ligandfit model.pdb"},
                 {"program": "", "command": "phenix.ligandfit model.pdb"},
                 {"program": "phenix.ligandfit", "command": ""},
                 {"program": "PHENIX.LigandFit"}):
