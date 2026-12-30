@@ -513,9 +513,12 @@ class WorkflowEngine:
             # The model holds a ligand: one fitted in this session, or
             # one that came with an input file (the client found a
             # HETATM residue, input_has_ligand).  For programs that need
-            # a ligand in the model (phenix.polder) and for nothing else:
-            # a ligand in an input file says nothing about what has been
-            # run.
+            # a ligand in the model (phenix.polder), and for the
+            # automatic ligand fit, which is not offered for such a
+            # model (the phenix.ligandfit rule of X-ray, and the wait
+            # for it in the refinement step); for nothing else: a
+            # ligand in an input file says nothing about what has
+            # been run.
             "has_ligand_in_model": (
               bool(files.get("ligand_fit_output"))
               or history_info.get("ligandfit_done", False)
@@ -1721,10 +1724,13 @@ class WorkflowEngine:
                         "User requested ligand fitting — staying in refine step")
 
         # Also stay in refine for automatic ligandfit when a ligand file is present
+        # (not for a model that holds its ligand: no automatic fit is
+        # offered for it, and the validation follows)
         if (context.get("has_ligand_file") and
             not _wants_ligandfit and
             not context.get("ligandfit_done") and
             not context.get("has_ligand_fit") and
+            not context.get("has_ligand_in_model") and
             context.get("refine_count", 0) > 0):
             r_free = context.get("r_free")
             if r_free is None or r_free < 0.35:
