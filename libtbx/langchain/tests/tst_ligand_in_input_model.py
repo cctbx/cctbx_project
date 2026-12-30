@@ -149,12 +149,24 @@ def test_a_ligand_in_the_input_changes_only_polder():
   request for a ligand fit.)"""
   print("Test: a_ligand_in_the_input_changes_only_polder")
   polder_offered = 0
+  waits = 0
   for inputs in (INPUTS, INPUTS + [LIGAND]):
     for directives in DIRECTIVES:
       for name, history, outputs in STEPS:
         tag = "%s, %d input files, %s" % (name, len(inputs), directives)
         plain = _state(history, inputs + outputs, False, directives)
         state = _state(history, inputs + outputs, True, directives)
+        # (one more difference: without the report the workflow waits
+        # in the refinement step for the automatic fit of a ligand
+        # file; with it no such fit is offered, and the next step
+        # follows)
+        if "ligand fitting available" in plain["reason"]:
+          assert_true(not directives and LIGAND in inputs, tag)
+          assert_true("ligand fitting available" not in state["reason"],
+                      tag)
+          assert_not_in("phenix.ligandfit", state["valid_programs"], tag)
+          waits += 1
+          continue
         assert_equal(state["state"], plain["state"], tag)
         # Where nothing else can be offered, the reason without the
         # report is marked as stuck (STUCK_PREFIX before it, STUCK_ADVICE
@@ -176,6 +188,7 @@ def test_a_ligand_in_the_input_changes_only_polder():
         assert_equal(rest, expected, tag)
         polder_offered += "phenix.polder" in state["valid_programs"]
   assert_true(polder_offered > 0, "phenix.polder is never offered")
+  assert_true(waits > 0, "the wait for an automatic fit is never seen")
   # the analysis comes first, as for any model
   state = _state([], INPUTS, True)
   assert_equal(state["valid_programs"], ["phenix.xtriage"], "first step")
@@ -202,6 +215,19 @@ def test_a_ligand_in_the_input_changes_only_polder():
       assert_not_in("phenix.ligandfit", state["valid_programs"], cif)
       state = _state(history, files, False)
       assert_in("phenix.ligandfit", state["valid_programs"], cif)
+  # ... and the workflow does not wait in the refinement step for
+  # that fit: the validation follows, and the ligand file is not
+  # joined to the model at the end (it was, with the input model)
+  for cif in (LIGAND, "/w/LIG.cif"):
+    files = INPUTS + [cif] + REFINED
+    state = _state([XTRIAGE, REFINE], files, True)
+    assert_equal(state["state"], "xray_refined", cif)
+    assert_true("ligand fitting available" not in state["reason"],
+                state["reason"])
+    assert_in("phenix.molprobity", state["valid_programs"], cif)
+    state = _state([XTRIAGE, REFINE, MOLPROBITY], files, True)
+    assert_not_in("phenix.pdbtools", state["valid_programs"], cif)
+    assert_true(state["state"] != "xray_combined", state["state"])
   # phenix.polder for the ligand that came with the model
   state = _state([XTRIAGE, REFINE], INPUTS + REFINED, True)
   assert_in("phenix.polder", state["valid_programs"], "after a refinement")
@@ -282,6 +308,15 @@ def test_the_two_context_keys():
     ("refine", "phenix.ligandfit", "not_has", "ligand_in_model"),
     ("refine", "phenix.polder", "has", "ligand_in_model"),
     ("validate", "phenix.polder", "has", "ligand_in_model")], "conditions")
+  # in cryo-EM the automatic fit is offered as before (the report is
+  # of any residue that is no water, an ion too, and the ligand file
+  # that came with such a model was fitted)
+  for name, step in get_workflow_steps("cryoem").items():
+    for entry in step.get("programs", []):
+      if isinstance(entry, dict) and entry.get(
+          "program") == "phenix.ligandfit":
+        for cond in entry.get("conditions", []):
+          assert_not_in("ligand_in_model", list(cond.values()), name)
   print("  PASSED")
 
 
@@ -1020,6 +1055,22 @@ def test_a_cif_hint_and_a_parameter_value_leave_the_pdb_ligand():
       command, error, log = _built(
         "Fit the ligand.", [named_as_model], inputs=inputs)
       assert_equal(command, "", named_as_model)
+  # ... also where the builder itself finds the model of the command
+  # (no plan and no best files name it)
+  from agent.command_builder import CommandBuilder, CommandContext
+  for named_as_model in ("/w/predicted_ATP.pdb", "/w/placed_ATP.pdb",
+                         "/w/ATP_search.pdb"):
+    files = [INPUTS[1]] + REFINED + [named_as_model]
+    context = CommandContext.from_state({
+      "session_info": {"experiment_type": "xray"}, "directives": {},
+      "files_local": False, "history": [REFINE],
+      "workflow_state": {"categorized_files":
+        workflow_state._categorize_files(files, files_local=False)}})
+    context.log = lambda line: None
+    with contextlib.redirect_stdout(io.StringIO()):
+      command = CommandBuilder().build("phenix.ligandfit", files, context)
+    assert_in("ligand=" + named_as_model, (command or "").split())
+    assert_in("model=" + REFINED[0], (command or "").split())
   # (with no such file at all there is still no command)
   for inputs in (INPUTS, INPUTS[1:]):
     command, error, log = _built("Fit the ligand.", [], inputs=inputs)

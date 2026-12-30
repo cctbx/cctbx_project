@@ -696,8 +696,13 @@ the same thing:
   `combine_ligand` (`phenix.pdbtools`) until the
   ligand is joined to the model.
 - `has_ligand_in_model`: the above, or
-  `input_has_ligand`. Only `phenix.polder` asks for it
-  (`has: ligand_in_model` in `workflows.yaml`).
+  `input_has_ligand`. `phenix.polder` asks for it
+  (`has: ligand_in_model` in `workflows.yaml`); the
+  automatic `phenix.ligandfit` of X-ray is not offered
+  with it (`not_has: ligand_in_model`), and the X-ray
+  workflow then does not wait in the refine step for
+  that fit (`workflow_engine.py`). In cryo-EM the
+  automatic fit is offered as before.
 
 `input_has_ligand` must not set `has_ligand_fit`: a
 HETATM residue in an input file (an ion, a modified

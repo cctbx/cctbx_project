@@ -603,7 +603,6 @@ cryoem:
         - program: phenix.ligandfit
           conditions:
             - has: ligand_file
-            - not_has: ligand_in_model
             - not_done: ligandfit
             - map_cc: "> 0.6"
             - rsr_count: "> 0"  # Requires RSR first (ligandfit needs refined model)

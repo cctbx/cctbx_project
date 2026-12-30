@@ -2046,6 +2046,13 @@ class CommandBuilder:
 
       if file_found:
         selected_files[input_name] = file_found
+        # (recorded now, not after all the slots: a later slot of
+        # this command asks what the earlier ones took)
+        if input_name not in self._selection_details:
+          self._record_selection(
+            input_name,
+            file_found[0] if isinstance(file_found, list) else file_found,
+            "auto_selected")
         # Handle both single files and lists of files
         if isinstance(file_found, list):
           basenames = [os.path.basename(f) for f in file_found]
