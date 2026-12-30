@@ -4871,11 +4871,30 @@ _SPEAKS_OF_RFREE_FLAGS = re.compile(
 # The setting written in the advice as true, with a PHIL path that a
 # later step (command_postprocessor.inject_user_params) puts on the
 # command unless the command already makes flags: one that starts with
-# data_manager or with the program's own scope.
+# data_manager or with the program's own scope.  The value is read as
+# the other boolean words of this module are (_bool_from_text), with
+# or without quotes; None is no request either.
 _RFREE_FLAGS_PATH_IN_ADVICE = re.compile(
     r"(?<![\w.])(?:data_manager|refine\w*)\.(?:\w+\.)*"
-    r"r_free_flags\.generate\s*=(?!\s*(?:false|no|0|none)\b)",
+    r"r_free_flags\.generate\s*=\s*[\"']?(\w*)",
     re.IGNORECASE)
+_PHIL_NONE = "none"
+
+
+def _rfree_flags_path_asks_for_flags(advice):
+    """Say whether the advice holds the setting with a PHIL path of
+    _RFREE_FLAGS_PATH_IN_ADVICE and a value that is not false.  A
+    value that is no boolean word counts as asked, as before."""
+    for found in _RFREE_FLAGS_PATH_IN_ADVICE.finditer(advice):
+        value = found.group(1)
+        if value.lower() == _PHIL_NONE:
+            continue
+        try:
+            if _bool_from_text(value):
+                return True
+        except ValueError:
+            return True
+    return False
 
 
 def _drop_unasked_rfree_flags(directives, text, log, advice=None):
@@ -4909,7 +4928,7 @@ def _drop_unasked_rfree_flags(directives, text, log, advice=None):
             or _SPEAKS_OF_RFREE_FLAGS.search(
                 without_file_names(text).lower())
             or (isinstance(advice, str)
-                and _RFREE_FLAGS_PATH_IN_ADVICE.search(advice))):
+                and _rfree_flags_path_asks_for_flags(advice))):
         return
     for program in list(settings):
         of_program = settings[program]
