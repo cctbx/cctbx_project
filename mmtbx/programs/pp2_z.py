@@ -19,8 +19,8 @@ The score to look at is (phi,psi)2-Z in the box at the end, with a verdict:
   SUSPICIOUS  -2 or below
   POOR        -3 or below
   UNUSUAL     2 or above
-A low score is seen in poorly built and in over-restrained models; Rama-Z is
-high in the second case. A protein made of short sequence repeats can score far
+A low score is seen in poorly built models as well as in over-restrained ones,
+where Rama-Z is high. A protein made of short sequence repeats can score far
 above 3 without being poorly built. The verdict is about the whole model: a good
 score does not exclude local errors.
 
@@ -52,8 +52,8 @@ Usage examples:
             header (the option --json writes a file with the JSON alone)
   show_rama_z = True
     .type = bool
-    .help = Print the Rama-Z whole-model value and use it to explain the \
-            verdict, in text mode only (not included in json=True output)
+    .help = Print the Rama-Z whole-model value, which also helps to explain \
+            the verdict, in text mode only (not included in json=True output)
   n_worst = 10
     .type = int(value_min=0)
     .help = Number of lowest-scoring pairs to list, with their share of the \
