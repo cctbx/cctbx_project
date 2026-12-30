@@ -14,6 +14,7 @@ http://www.ncbi.nlm.nih.gov/pubmed/12557186
 
 from __future__ import absolute_import, division, print_function
 from mmtbx.validation import residue, validation
+from scitbx.math import line_given_points
 from scitbx.matrix import col, dihedral_angle, rotate_point_around_axis
 import sys
 from scitbx.array_family import flex
@@ -74,12 +75,23 @@ def classify_ca_chirality(resname, chiral_volume):
   if res_class == "d_amino_acid" and chiral_volume < 0: return "inverted"
   return None
 
-def get_phi_psi_dict(pdb_hierarchy):
-  return dict((k, v[0]) for k, v in get_phi_psi_next_dict(pdb_hierarchy).items())
-
 def get_phi_psi_next_dict(pdb_hierarchy):
-  """{id_str: (phi_psi, next_resname)}; the next residue picks the pre-PRO
-  correction tables."""
+  """Collect phi/psi and the next residue name for each protein residue.
+
+  Modified and D-amino acids are included so their neighbours get phi/psi.
+  A residue without altlocs next to a split one takes the first conformer.
+
+  Parameters
+  ----------
+  pdb_hierarchy : iotbx.pdb.hierarchy.root
+    Model to analyse.
+
+  Returns
+  -------
+  dict
+    {'|<residue id_str>:<altloc or blank>|': (phi_psi, next_resname)}; the
+    next residue name picks the pre-PRO correction tables.
+  """
   rc = {}
   # include modified and D-amino acids so their neighbours get phi/psi;
   # modified residues are only corrected themselves with
@@ -97,6 +109,9 @@ def get_phi_psi_next_dict(pdb_hierarchy):
           is_alt_conf = atom.parent().altloc
           break
     id_str = '|%s:%s|' % (three[1].id_str(), is_alt_conf)
+    # a residue without altlocs next to a split one is in a three for each
+    # conformer; keep the first, the conformer its deviation comes from
+    if id_str in rc: continue
     rc[id_str] = (phi_psi_angles, three[2].resname)
   return rc
 
@@ -180,8 +195,8 @@ class cbeta(residue):
 class cbetadev(validation):
   __slots__ = validation.__slots__ + ["beta_ideal","_outlier_i_seqs","stats",
                                       'percent_outliers', 'new_outliers', 'outliers_removed',
-                                      'deviations', 'mahalanobis', 'ca_chirality',
-                                      'phi_psi_correction',
+                                      'deviations', 'mahalanobis',
+                                      'ca_chirality', 'phi_psi_correction',
                                       'phi_psi_correction_region']
   program_description = "Analyze protein sidechain C-beta deviation"
   output_header = "pdb:alt:res:chainID:resnum:dev:dihedralNABB:Occ:ALT:"
@@ -210,6 +225,17 @@ class cbetadev(validation):
     if phi_psi_correction_region not in ('all', 'positive'):
       raise Sorry('phi_psi_correction_region must be all or positive, not %s'
                   % phi_psi_correction_region)
+    if not apply_phi_psi_correction:
+      if phi_psi_correction_strength is not None:
+        raise Sorry('phi_psi_correction_strength requires '
+                    'apply_phi_psi_correction')
+      if phi_psi_correction_region != 'all':
+        raise Sorry('phi_psi_correction_region requires '
+                    'apply_phi_psi_correction')
+    if (phi_psi_correction_strength is not None and
+        not 0 <= phi_psi_correction_strength <= 1):
+      raise Sorry('phi_psi_correction_strength must be between 0 and 1, '
+                  'not %s' % phi_psi_correction_strength)
     self.phi_psi_correction_region = phi_psi_correction_region
     positive_only = (phi_psi_correction_region == 'positive')
     self._outlier_i_seqs = flex.size_t()
@@ -235,6 +261,7 @@ class cbetadev(validation):
     self.phi_psi_correction = None
     if apply_phi_psi_correction:
       self.phi_psi_correction = {}
+    multi_model = (pdb_hierarchy.models_size() > 1)
     for model in pdb_hierarchy.models():
       if model.id not in self.n_total_by_model:
         self.n_total_by_model[model.id] = 0
@@ -298,6 +325,7 @@ class cbetadev(validation):
                         use_parent_for_modified_residues),
                     phi_psi, dev, dihedralNABB)
                 if (apply_phi_psi_correction and phi_psi and
+                    result.has_direction and
                     (not positive_only or
                      cbd_utils.in_positive_phi_region(phi_psi[0]))):
                   correction = cbd_utils.get_correction_vector(
@@ -309,7 +337,7 @@ class cbetadev(validation):
                                           residue=residue,
                                           relevant_atoms=relevant_atoms,
                                           resCB=resCB,
-                                          i_seq=atom.i_seq,
+                                          i_seq=resCB.i_seq,
                                           altchar=altchar,
                                           result=result,
                                           phi_psi=phi_psi,
@@ -350,10 +378,14 @@ class cbetadev(validation):
           conformer_id = r.rg.id_str()
           if altchar.strip():
             conformer_id = '%s %s' % (conformer_id.rstrip(), altchar)
+          # named as in flat_results
+          ids = dict(model_id=model.id, chain_id=r.chain_id,
+                     resname=residue.resname, resseq=residue.resseq,
+                     icode=residue.icode, altloc=altchar)
           if start and not finish:
-            outliers_removed.append([conformer_id, r.phi_psi])
+            outliers_removed.append([conformer_id, r.phi_psi, ids])
           elif not start and finish:
-            new_outliers.append([conformer_id, r.phi_psi])
+            new_outliers.append([conformer_id, r.phi_psi, ids])
           if display_phi_psi_correction and (start or finish):
             c = r.correction
             cbd_utils.show_phi_psi_correction(residue, r.phi_psi,
@@ -394,23 +426,22 @@ class cbetadev(validation):
           if (collect_ideal):
             self.beta_ideal[key] = betaxyz
     if apply_phi_psi_correction and not quiet:
-      outln = '  '
-      for rg_id_str, phi_psi in new_outliers:
-        outln += '%s, ' % rg_id_str.strip()
-      outlo = '  '
-      for rg_id_str, phi_psi in outliers_removed:
-        outlo += '%s, ' % rg_id_str.strip()
+      def outlier_list(entries):
+        rc = '  '
+        for conformer_id, phi_psi, ids in entries:
+          if multi_model: rc += 'model "%s" ' % ids['model_id'].strip()
+          rc += '%s, ' % conformer_id.strip()
+        return rc[:-2]
       print('''
   Outliers removed : %5d %s
   New outliers     : %5d %s
   Num. of outliers : %5d
   Num. of residues : %5d
-  ''' % (len(outliers_removed), outlo[:-2],
-         len(new_outliers), outln[:-2],
+  ''' % (len(outliers_removed), outlier_list(outliers_removed),
+         len(new_outliers), outlier_list(new_outliers),
          self.n_outliers,
          total_residues,
         ), file=out)
-      multi_model = (len(self.phi_psi_correction) > 1)
       for model_id, s in self.phi_psi_correction.items():
         model_label = ''
         if multi_model: model_label = ' model "%s"' % model_id.strip()
@@ -447,7 +478,8 @@ class cbetadev(validation):
       self.percent_outliers = None
 
     if show_deviation_stats and not self.deviations:
-      print('\n  No C-beta deviations for statistics\n', file=out)
+      if not quiet:
+        print('\n  No C-beta deviations for statistics\n', file=out)
     elif show_deviation_stats:
       from mmtbx.validation.describe import describe, print_stats
       print('\n  Projected C-beta deviation statistics (Angstrom)\n', file=out)
@@ -467,7 +499,8 @@ class cbetadev(validation):
         title = 'C-beta deviations'
         xlabel = 'Deviation (Angstrom)'
       if not values:
-        print('\n  No values for the histogram\n', file=out)
+        if not quiet:
+          print('\n  No values for the histogram\n', file=out)
       else:
         from mmtbx.validation.describe import plot_histogram
         plot_histogram(values, bins=20, title=title, xlabel=xlabel)
@@ -625,8 +658,10 @@ class cbetadev(validation):
           })
         s = (getattr(self, 'phi_psi_correction', None) or {}).get(model_id)
         if s is not None:
+          # results pickled before n_fit counted only the fitted residues
           summary_results[model_id].update({
             "phi_psi_correction_residues" : s.n,
+            "phi_psi_correction_fit_residues" : getattr(s, 'n_fit', s.n),
             "phi_psi_correction_fitted_strength" : s.fitted,
             "phi_psi_correction_applied_strength" : s.applied,
             "phi_psi_correction_user_set" : s.user_set,
@@ -634,6 +669,13 @@ class cbetadev(validation):
             "phi_psi_correction_region" :
               getattr(self, 'phi_psi_correction_region', 'all'),
           })
+          for key, entries in [
+              ("phi_psi_correction_outliers_removed", self.outliers_removed),
+              ("phi_psi_correction_new_outliers", self.new_outliers)]:
+            # older pickles have entries without the residue
+            if all(len(e) == 3 for e in entries):
+              summary_results[model_id][key] = [
+                e[2] for e in entries if e[2]["model_id"] == model_id]
     data['summary_results'] = summary_results
     return json.dumps(data, indent=2)
 
@@ -646,11 +688,13 @@ class cbetadev(validation):
     return data
 
 class calculate_ideal_and_deviation(object):
-  __slots__ = ["deviation", "ideal", "dihedral", "chiral_volume"]
+  __slots__ = ["deviation", "ideal", "dihedral", "chiral_volume",
+               "has_direction"]
   def __init__(self, relevant_atoms, resname):
     assert (resname != "GLY")
     from cctbx.geometry_restraints import chirality
     self.deviation = None
+    self.has_direction = True
     self.ideal = None
     self.dihedral = None
     self.chiral_volume = None
@@ -694,11 +738,32 @@ class calculate_ideal_and_deviation(object):
         self.deviation = abs(col(resCB.xyz) - betaxyz)
         self.dihedral = dihedral_angle(
           sites=[resN.xyz,resCA.xyz,betaxyz.elems,resCB.xyz], deg=True)
+        # undefined for a CB on its ideal site or on the CA; with rounding the
+        # cross product of parallel vectors may be small instead of zero
+        off_axis_sq = line_given_points(
+          points=(resCA.xyz, betaxyz)).distance_sq(point=col(resCB.xyz))
+        if self.dihedral is None or off_axis_sq < 1e-12:
+          self.dihedral = 0.
+          # on the ideal site the deviation is a zero vector, otherwise its
+          # direction is unknown
+          self.has_direction = (self.deviation < 1e-6)
         self.ideal = betaxyz.elems
 
 def format_correction_summary(model_label, s):
-  """Summary lines for one model's phi/psi correction strength s, from
-  cbd_utils.choose_strength."""
+  """Format the phi/psi correction strength of one model for the summary.
+
+  Parameters
+  ----------
+  model_label : str
+    Text after "Correction strength", such as ' model "2"', or ''.
+  s : libtbx.group_args
+    Strength record from cbd_utils.choose_strength.
+
+  Returns
+  -------
+  list of str
+    The strength line, then any warning or not-applied lines.
+  """
   head = '  Correction strength%s : ' % model_label
   if not s.n:
     return [head + 'no residues with a correction']
@@ -706,8 +771,12 @@ def format_correction_summary(model_label, s):
   if s.user_set: user = ' (user set)'
   if s.fitted is None: fitted = 'n/a'
   else: fitted = '%.2f' % s.fitted
-  rc = [head + 'fitted %s, applied %.2f%s (%d residues)' % (
-    fitted, s.applied, user, s.n)]
+  not_fitted = ''
+  if s.n_fit < s.n:
+    not_fitted = (', %d with a deviation of %g Angstrom or more not in the fit'
+                  % (s.n - s.n_fit, cbd_utils.max_fit_deviation))
+  rc = [head + 'fitted %s, applied %.2f%s (%d residues%s)' % (
+    fitted, s.applied, user, s.n, not_fitted)]
   if s.fitted is not None and s.fitted < 0:
     rc.append('  WARNING%s: fitted strength %.2f is below 0; the C-beta '
               'offsets in this model run against the high-resolution '

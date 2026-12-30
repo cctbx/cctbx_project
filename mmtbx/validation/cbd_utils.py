@@ -1,6 +1,5 @@
 from __future__ import division
-import math
-from math import pi, sin, cos, atan2, sqrt
+from math import pi, sin, cos, atan2, sqrt, radians, degrees
 
 from mmtbx.conformation_dependent_library.cdl_utils import round_to_ten
 from mmtbx.validation import mean_devs_PRO_phi_psi
@@ -19,64 +18,18 @@ tables = {
   }
 
 class radial_deviation:
-  def __init__(self, r, t, input_in_radians=False, input_in_cartesian=False):
+  def __init__(self, r, t, input_in_cartesian=False):
     if input_in_cartesian:
       # r, t are x, y
       r, t = sqrt(r*r + t*t), atan2(t, r)
-      input_in_radians=True
+    else:
+      t = radians(t)
     self.r = r
     self.t = t
-    if not input_in_radians: self.t *= pi/180
 
   def __repr__(self):
     #return u'%0.2f \u2220 %6.1f' % (self.r, self.t/pi*180)
     return "'%4.1f/_%6.1f'" % (self.r*100, self.t/pi*180)
-
-  def __add__(self, other):
-    r = sqrt(self.r**2 + other.r**2 + 2*self.r*other.r*cos(other.t-self.t))
-    numer = other.r * sin(other.t-self.t)
-    denom = self.r + other.r * cos(other.t-self.t)
-    t = self.t + atan2(numer, denom)
-    t = atan2(sin(t), cos(t)) # wrap to (-pi, pi] to match dihedral_angle
-    new = radial_deviation(0,0)
-    new.r = r
-    new.t = t
-    return new
-
-  def __sub__(self, other):
-    new = radial_deviation(0,0)
-    new.r = other.r
-    new.t = other.t + pi
-    return self.__add__(new)
-
-  def __truediv__(self, other):
-    if type(other)==type(1):
-      self.r/=other
-      return self
-    else:
-      assert 0
-
-  def __cmp__(self, other):
-    if self.r<other.r: return -1
-    return 1
-
-  def __eq__(self, other):
-    return self.r == other.r
-
-  def __ne__(self, other):
-    return self.r != other.r
-
-  def __lt__(self, other):
-    return self.r < other.r
-
-  def __le__(self, other):
-    return self.r <= other.r
-
-  def __gt__ (self, other):
-    return self.r > other.r
-
-  def __ge__(self, other):
-    return self.r >= other.r
 
 def get_table_resname(resname, use_parent_for_modified_residues=False):
   """Residue name used to choose the phi/psi table: the name itself for
@@ -91,8 +44,23 @@ def get_table_resname(resname, use_parent_for_modified_residues=False):
   return get_aa_parent(resname)
 
 def get_correction_table(table_resname, next_resname):
-  """The table for a residue: PRO whatever follows, otherwise VAL/THR/ILE or
-  the others, each split by whether the next residue is PRO."""
+  """Choose the mean deviation table for a residue.
+
+  PRO has one table whatever follows; other residues use the VAL/THR/ILE or
+  the others table, each split by whether the next residue is PRO.
+
+  Parameters
+  ----------
+  table_resname : str
+    Residue name from get_table_resname.
+  next_resname : str or None
+    Name of the following residue.
+
+  Returns
+  -------
+  dict
+    {(phi, psi): (r in Angstrom, t in radians)} for 10 degree bins.
+  """
   if table_resname == 'PRO': return tables['PRO']
   if table_resname in ['VAL', 'THR', 'ILE']: name = 'VAL_THR_ILE'
   else: name = 'others'
@@ -103,9 +71,26 @@ def get_correction_vector(resname,
                           next_resname,
                           phi_psi,
                           use_parent_for_modified_residues=False):
-  """Mean deviation vector (x, y) in Angstrom for the residue's (phi, psi)
-  bin, in the (deviation, dihedral_NABB) polar plane, or None if the residue
-  isn't corrected or its bin has no entry."""
+  """Look up the mean C-beta deviation for a residue's (phi, psi) bin.
+
+  Parameters
+  ----------
+  resname : str
+    Residue name.
+  next_resname : str or None
+    Name of the following residue, which selects the pre-PRO tables.
+  phi_psi : tuple of float
+    (phi, psi) in degrees.
+  use_parent_for_modified_residues : bool
+    Use the parent amino acid's table for a modified residue.
+
+  Returns
+  -------
+  tuple of float or None
+    Mean deviation (x, y) in Angstrom in the (deviation, dihedral_NABB)
+    polar plane, or None if the residue isn't corrected or its bin has no
+    entry.
+  """
   resname = get_table_resname(resname,
     use_parent_for_modified_residues=use_parent_for_modified_residues)
   if resname is None: return None
@@ -128,25 +113,77 @@ positive_phi_bins = (0, 150)
 positive_prior_weight = 10
 
 def in_positive_phi_region(phi):
-  """True if phi falls in a table bin of the positive phi region."""
+  """Test whether phi falls in a table bin of the positive phi region.
+
+  Parameters
+  ----------
+  phi : float
+    Phi in degrees.
+
+  Returns
+  -------
+  bool
+    True for the bins from positive_phi_bins[0] to positive_phi_bins[1].
+  """
   return positive_phi_bins[0] <= round_to_ten(phi) <= positive_phi_bins[1]
 
 def apply_correction(deviation, dihedral, correction, strength):
-  """(deviation, dihedral in degrees) of v - strength*c, where v is the
-  deviation vector and c the correction (x, y) in Angstrom."""
-  t = math.radians(dihedral)
+  """Subtract a scaled correction from a C-beta deviation vector.
+
+  Parameters
+  ----------
+  deviation : float
+    Deviation in Angstrom.
+  dihedral : float
+    dihedral_NABB in degrees.
+  correction : tuple of float
+    Correction (x, y) in Angstrom, from get_correction_vector.
+  strength : float
+    Scale applied to the correction.
+
+  Returns
+  -------
+  tuple of float
+    (deviation in Angstrom, dihedral in degrees) of v - strength*c, where v
+    is the deviation vector and c the correction.
+  """
+  t = radians(dihedral)
   x = deviation*cos(t) - strength*correction[0]
   y = deviation*sin(t) - strength*correction[1]
-  return sqrt(x*x + y*y), math.degrees(atan2(y, x))
+  return sqrt(x*x + y*y), degrees(atan2(y, x))
 
 def choose_strength(deviations, dihedrals, corrections, user_strength=None,
                     prior_weight=prior_weight):
-  """Correction strength for one model from its residues that have a
-  correction. fitted is the least-squares strength sum(v.c)/sum(|c|**2),
-  pulled the same with the prior; applied is pulled limited to 0..1, or 0 if
-  that would raise the mean deviation, or user_strength if given. Residues
-  with a deviation of max_fit_deviation or more are left out."""
+  """Fit the correction strength for one model.
+
+  fitted is the least-squares strength sum(v.c)/sum(|c|**2), and pulled the
+  same with the prior. applied is pulled limited to 0..1, or 0 if that would
+  raise the mean deviation, or user_strength if given. Residues with a
+  deviation of max_fit_deviation or more are left out of the fit and the
+  check.
+
+  Parameters
+  ----------
+  deviations : list of float
+    Deviations in Angstrom of the model's residues that have a correction.
+  dihedrals : list of float
+    Their dihedral_NABB in degrees.
+  corrections : list of tuple of float
+    Their corrections (x, y) in Angstrom.
+  user_strength : float or None
+    Strength to apply instead of the fitted one.
+  prior_weight : float
+    Number of residues the prior counts as.
+
+  Returns
+  -------
+  libtbx.group_args
+    n (residues corrected), n_fit (residues fitted), fitted, pulled,
+    applied, user_set, check_failed, mean_uncorrected and mean_corrected
+    (over the fitted residues, in Angstrom).
+  """
   from libtbx import group_args
+  n_corrected = len(corrections)
   keep = [i for i, d in enumerate(deviations) if d < max_fit_deviation]
   deviations = [deviations[i] for i in keep]
   dihedrals = [dihedrals[i] for i in keep]
@@ -154,7 +191,7 @@ def choose_strength(deviations, dihedrals, corrections, user_strength=None,
   n = len(corrections)
   svc = scc = 0.
   for d, t, c in zip(deviations, dihedrals, corrections):
-    t = math.radians(t)
+    t = radians(t)
     svc += d*cos(t)*c[0] + d*sin(t)*c[1]
     scc += c[0]*c[0] + c[1]*c[1]
   fitted = pulled = None
@@ -162,7 +199,8 @@ def choose_strength(deviations, dihedrals, corrections, user_strength=None,
     fitted = svc/scc
     m = scc/n
     pulled = (svc + prior_weight*prior_strength*m)/(scc + prior_weight*m)
-  rc = group_args(n=n,
+  rc = group_args(n=n_corrected,
+                  n_fit=n,
                   fitted=fitted,
                   pulled=pulled,
                   applied=0.,
@@ -209,16 +247,3 @@ def show_phi_psi_correction(residue, phi_psi, current, correction, rc, units=100
    )
   )
   plt.show()
-
-if __name__ == '__main__':
-  # tests
-  v1 = radial_deviation(1,0)
-  v2 = radial_deviation(-1,0)
-  print(v1,v2)
-  print(v1-v2)
-  v1 = radial_deviation(1,1)
-  print(v1)
-  v1 = radial_deviation(1,1, input_in_radians=True)
-  print(v1)
-  v1 = radial_deviation(1,1, input_in_cartesian=True)
-  print(v1)

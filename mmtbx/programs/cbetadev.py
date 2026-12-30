@@ -23,6 +23,7 @@ Options:
   model=input_file      input PDB file
   output=text, kin, or bullseye    select type of output
   json=False            Outputs results as JSON compatible dictionary
+                        (with output=text only)
   outliers_only=False   suppress non-outlier results
 
 Example:
@@ -34,7 +35,8 @@ Example:
   include scope mmtbx.validation.molprobity_cmdline_phil_str
     json = False
       .type = bool
-      .help = Prints results as JSON format dictionary
+      .help = Prints results as JSON format dictionary instead of text. Has \
+              no effect with output=kin or bullseye.
     cbetadev {
       output = *text kin bullseye
         .type = choice
@@ -47,11 +49,11 @@ Example:
                 VAL/THR/ILE and other residues, with VAL/THR/ILE and others \
                 split by whether a PRO follows.
       phi_psi_correction_strength = None
-        .type = float(value_min=0)
-        .help = Strength of the phi/psi correction, 1 = full. If not set, a \
-                strength between 0 and 1 is fitted for each model, and no \
-                correction is applied to a model whose mean deviation it \
-                would raise. Requires apply_phi_psi_correction.
+        .type = float
+        .help = Strength of the phi/psi correction, 0 to 1, 1 = full. If \
+                not set, a strength between 0 and 1 is fitted for each \
+                model, and no correction is applied to a model whose mean \
+                deviation it would raise. Requires apply_phi_psi_correction.
       phi_psi_correction_region = *all positive
         .type = choice
         .help = Residues the phi/psi correction applies to. all corrects every \
@@ -110,15 +112,13 @@ Example:
 
   def validate(self):
     self.data_manager.has_models(raise_sorry=True)
-    if (self.params.cbetadev.phi_psi_correction_strength is not None and
-        not self.params.cbetadev.apply_phi_psi_correction):
-      raise Sorry('phi_psi_correction_strength requires apply_phi_psi_correction')
-    if (self.params.cbetadev.phi_psi_correction_region != 'all' and
-        not self.params.cbetadev.apply_phi_psi_correction):
-      raise Sorry('phi_psi_correction_region requires apply_phi_psi_correction')
     if (self.params.cbetadev.display_phi_psi_correction and
         not self.params.cbetadev.apply_phi_psi_correction):
       raise Sorry('display_phi_psi_correction requires apply_phi_psi_correction')
+    if (self.params.json and self.params.cbetadev.output == 'text' and
+        self.params.cbetadev.show_deviation_stats):
+      raise Sorry('show_deviation_stats prints text, so it cannot be used '
+                  'with json')
     if (self.params.cbetadev.use_parent_for_modified_residues and
         not (self.params.cbetadev.apply_phi_psi_correction or
              self.params.cbetadev.mahalanobis_z_score)):
@@ -139,7 +139,8 @@ Example:
       pdb_hierarchy=hierarchy,
       outliers_only=self.params.outliers_only,
       apply_phi_psi_correction=self.params.cbetadev.apply_phi_psi_correction,
-      phi_psi_correction_strength=self.params.cbetadev.phi_psi_correction_strength,
+      phi_psi_correction_strength=
+        self.params.cbetadev.phi_psi_correction_strength,
       phi_psi_correction_region=self.params.cbetadev.phi_psi_correction_region,
       display_phi_psi_correction=self.params.cbetadev.display_phi_psi_correction,
       use_parent_for_modified_residues=self.params.cbetadev.use_parent_for_modified_residues,
@@ -149,7 +150,8 @@ Example:
       show_deviation_stats=self.params.cbetadev.show_deviation_stats,
       plot_deviation_histogram=self.params.cbetadev.plot_deviation_histogram,
       out=self.logger,
-      quiet=False)
+      # json replaces only the text output
+      quiet=(self.params.json and self.params.cbetadev.output == 'text'))
     if self.params.cbetadev.output == "kin":
       self.logger.write(self.results.as_kinemage())
     elif self.params.cbetadev.output == "bullseye":
