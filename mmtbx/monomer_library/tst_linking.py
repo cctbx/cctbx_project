@@ -2761,6 +2761,186 @@ def nag_asn_link_conformers():
           (a.name.strip() + " " + a.parent().altloc).strip() for a in group)))
       assert sorted(found) == sorted(expected), (split, found)
 
+def glyco_link_conformers():
+  """
+  A link between two sugars, made by glyco_utils and not from the library, has
+  its bond, angles and chirality in every conformer when atoms of the link or
+  a whole sugar are split. No restraint has the link's origin id otherwise.
+  Also with the FUC first and an O1 on the NAG, so that both C1 have two O, and
+  with the same residue number for both sugars.
+  """
+  from cctbx import geometry_restraints
+  import iotbx.pdb
+  import mmtbx.model
+  from mmtbx.regression.tst_reduce2_schiff_base_h import (
+    geostd_is_there, model_of)
+  from mmtbx.regression.tst_reduce2_schiff_base_h_2 import in_conformers
+  if not geostd_is_there():
+    print("no geostd dictionaries, skipping glyco_link_conformers")
+    return
+  pdb_str = pdbs["linking_test_3gmq_NAG-FUC.pdb"]
+  rows = pdb_str.splitlines()
+  fuc_first = "\n".join(
+    [""] + [row for row in rows if row[17:20] == "FUC"] +
+    [row for row in rows if row[17:20] == "NAG"] + [
+"HETATM 3122  O1  NAG A 294       6.000 -22.217  20.149  1.00 36.07           O"])
+  same_number = pdb_str.replace("FUC A 299", "FUC A 294")
+  bond, angle, chirality = [["NAG O6", "FUC C1"]], [
+    ["NAG C6", "NAG O6", "FUC C1"], ["NAG O6", "FUC C1", "FUC O5"],
+    ["NAG O6", "FUC C1", "FUC C2"]], [["FUC C1", "NAG O6", "FUC O5", "FUC C2"]]
+  # in_conformers splits an atom name in both sugars, but only one of the two
+  # atoms is in the link. The letters are those of the FUC.
+  for text, split, letters in [
+      (pdb_str, (), "AB"), (pdb_str, ("C6",), "AB"), (pdb_str, ("O6",), "AB"),
+      (pdb_str, ("C1",), "AB"), (pdb_str, ("O5",), "AB"),
+      (pdb_str, ("C2",), "AB"), (pdb_str, ("C6", "C2"), "AB"),
+      (pdb_str, ("C6", "C2"), "CD"), (pdb_str, ("C6", "O5"), "CD"),
+      (pdb_str, ("NAG",), "AB"), (pdb_str, ("FUC",), "AB"),
+      (pdb_str, ("NAG", "FUC"), "AB"), (fuc_first, ("O1",), "AB"),
+      (same_number, (), "AB"), (same_number, ("C1",), "AB"),
+      (fuc_first.replace("FUC A 299", "FUC A 294"), (), "AB")]:
+    rows = in_conformers(text, split).splitlines()
+    for i, row in enumerate(rows):
+      if row[17:20] == "FUC" and row[16] != " ":
+        rows[i] = row[:16] + letters["AB".index(row[16])] + row[17:]
+    model = model_of("\n".join(rows))
+    model.process(make_restraints=True)
+    atoms = model.get_hierarchy().atoms()
+    grm = model.get_restraints_manager().geometry
+    simple, asu = grm.get_all_bond_proxies(sites_cart=model.get_sites_cart())
+    for proxies, restraints in [(simple, bond), (grm.angle_proxies, angle),
+                                (grm.chirality_proxies, chirality)]:
+      expected = []
+      for names in restraints:
+        for i in range(2):
+          labels = []
+          for name in names:
+            if name[:3] in split or name[4:] in split:
+              name += (letters if name[:3] == "FUC" else "AB")[i]
+            labels.append(name)
+          if sorted(labels) not in expected: expected.append(sorted(labels))
+      found = [sorted(atoms[i].parent().resname + " " + atoms[i].name.strip() +
+                      atoms[i].parent().altloc.strip() for i in p.i_seqs)
+               for p in proxies if p.origin_id != 0]
+      assert sorted(found) == sorted(expected), (split, letters, found)
+    for p in grm.chirality_proxies:
+      if p.origin_id == 0: continue
+      volume = geometry_restraints.chirality(
+        sites_cart=model.get_sites_cart(), proxy=p).volume_model
+      assert volume * p.volume_ideal > 0, (split, letters, volume)
+  # without O5 of the FUC its C1 is not known by its two O
+  text = "\n".join(row for row in fuc_first.splitlines()
+                   if row[12:20] != " O5  FUC")
+  model = model_of(in_conformers(text, ("O6", "C3")))
+  model.process(make_restraints=True)
+  atoms = model.get_hierarchy().atoms()
+  simple, asu = model.get_restraints_manager().geometry.get_all_bond_proxies(
+    sites_cart=model.get_sites_cart())
+  found = [sorted(atoms[i].name.strip() + atoms[i].parent().altloc.strip()
+                  for i in p.i_seqs) for p in simple if p.origin_id != 0]
+  assert sorted(found) == [["C1", "O6A"], ["C1", "O6B"]], found
+  # C2 of the FUC missing: the log names every conformer without chirality
+  for split, missing, conformers in [
+      (("FUC",), " C2 BFUC", "conformer B"),
+      (("C6",), " C2  FUC", "conformers A, B")]:
+    text = "\n".join(row for row in in_conformers(pdb_str, split).splitlines()
+                     if row[12:20] != missing)
+    log = StringIO()
+    model = mmtbx.model.manager(log=log,
+      model_input=iotbx.pdb.input(source_info=None, lines=text.splitlines()))
+    model.process(make_restraints=True)
+    assert "link chirality not restrained in %s: ring carbon bonded to C1 " \
+      "missing" % conformers in log.getvalue(), (split, log.getvalue())
+
+def glyco_link_conformers_h():
+  """
+  reduce2 places H1 of a sugar linked to another one in both conformers when C1
+  or its neighbour C2 is split, and the link has the angle to each H1. With H in
+  the model both conformers of the other sugar are linked: the atoms of A are
+  not neighbours of O6 in B.
+  """
+  from mmtbx.regression.tst_reduce2_schiff_base_h import (
+    geostd_is_there, model_of, place)
+  from mmtbx.regression.tst_reduce2_schiff_base_h_2 import in_conformers
+  if not geostd_is_there():
+    print("no geostd dictionaries, skipping glyco_link_conformers_h")
+    return
+  from mmtbx.monomer_library import linking_utils
+  for split, expected in [
+      ("C1", [["FUC C1A", "FUC H1A", "NAG O6"],
+              ["FUC C1B", "FUC H1B", "NAG O6"]]),
+      ("C2", [["FUC C1", "FUC H1A", "NAG O6"],
+              ["FUC C1", "FUC H1B", "NAG O6"]]),
+      ("NAG", [["FUC C1", "FUC H1", "NAG O6A"],
+               ["FUC C1", "FUC H1", "NAG O6B"]])]:
+    placed = place(in_conformers(
+      pdbs["linking_test_3gmq_NAG-FUC.pdb"], (split,))).get_model()
+    model = model_of(placed.model_as_pdb())
+    model.process(make_restraints=True)
+    atoms = model.get_hierarchy().atoms()
+    assert "HO6" not in [a.name.strip() for a in atoms], split
+    grm = model.get_restraints_manager().geometry
+    found = []
+    for p in grm.angle_proxies:
+      group = [atoms[i] for i in p.i_seqs]
+      if p.origin_id == 0 or "H1" not in [a.name.strip() for a in group]:
+        continue
+      found.append(sorted(a.parent().resname + " " + a.name.strip() +
+                          a.parent().altloc.strip() for a in group))
+    assert sorted(found) == expected, (split, found)
+  # other letters in the FUC: its H1 is used in its first conformer, as C2 is
+  rows = place(in_conformers(pdbs["linking_test_3gmq_NAG-FUC.pdb"],
+    ("O6", "C2"))).get_model().model_as_pdb().splitlines()
+  for i, row in enumerate(rows):
+    if row[17:20] == "FUC" and row[16] in "AB":
+      rows[i] = row[:16] + "CD"["AB".index(row[16])] + row[17:]
+  model = model_of("\n".join(rows))
+  model.process(make_restraints=True)
+  atoms = model.get_hierarchy().atoms()
+  found = []
+  for p in model.get_restraints_manager().geometry.angle_proxies:
+    names = sorted(atoms[i].name.strip() + atoms[i].parent().altloc.strip()
+                   for i in p.i_seqs)
+    if p.origin_id != 0 and "C1" in names and "H1C" in names:
+      found.append(names)
+  assert sorted(found) == [["C1", "H1C", "O6A"], ["C1", "H1C", "O6B"]], found
+  # H1 in A and D1 in B on a C1 in no conformer
+  rows = []
+  for row in place(pdbs["linking_test_3gmq_NAG-FUC.pdb"]
+      ).get_model().model_as_pdb().splitlines():
+    if row[12:20] == " H1  FUC":
+      rows.append(row[:16] + "A" + row[17:])
+      row = row[:12] + " D1 B" + row[17:76] + " D" + row[78:]
+    rows.append(row)
+  model = model_of("\n".join(rows))
+  model.process(make_restraints=True)
+  atoms = model.get_hierarchy().atoms()
+  found = []
+  for p in model.get_restraints_manager().geometry.angle_proxies:
+    names = sorted(atoms[i].name.strip() + atoms[i].parent().altloc.strip()
+                   for i in p.i_seqs)
+    if p.origin_id != 0 and ("H1A" in names or "D1B" in names):
+      found.append(names)
+  assert sorted(found) == [["C1", "D1B", "O6"], ["C1", "H1A", "O6"]], found
+  # neighbours of O6 in B: C6 in no conformer, or C6 in B
+  for split, expected in [(("O6",), ["C6"]), (("O6", "C6"), ["C6B"])]:
+    hierarchy = model_of(in_conformers(
+      pdbs["linking_test_3gmq_NAG-FUC.pdb"], split)).get_hierarchy()
+    o6 = [a for a in hierarchy.atoms()
+          if a.name.strip() == "O6" and a.parent().altloc == "B"][0]
+    found = [a.name.strip() + a.parent().altloc.strip()
+             for a in linking_utils.get_bonded(o6, bond_cutoff=1.8)]
+    assert found == expected, (split, found)
+  # a residue with an insertion code after one of the same name and number
+  nag = [row for row in pdbs["linking_test_3gmq_NAG-FUC.pdb"].splitlines()
+         if row[17:20] == "NAG"]
+  moved = [row[:26] + "A" + row[27:30] + "%8.3f" % (float(row[30:38]) + 20) +
+           row[38:] for row in nag]
+  hierarchy = model_of("\n".join(nag + moved)).get_hierarchy()
+  o6 = [a for a in hierarchy.atoms() if a.name.strip() == "O6"][1]
+  found = linking_utils.get_bonded(o6, bond_cutoff=1.8)
+  assert [a.name.strip() for a in found] == ["C6"], found
+
 def cyclic_peptide_with_split_n():
   """
   The first N of a cyclic peptide in two conformers. Automatic linking does not
@@ -2825,6 +3005,8 @@ def run(cases=None):
     lys_plp_link_conformers()
     lys_plp_link_files()
     nag_asn_link_conformers()
+    glyco_link_conformers()
+    glyco_link_conformers_h()
     cyclic_peptide_with_split_n()
   #
   cifs = ""
@@ -2841,7 +3023,6 @@ def run(cases=None):
     if pdb.endswith(".phil"): continue
     if pdb in longer_tests: continue
     if pdb.find("CD_GHE")>-1: continue
-    if pdb.find("partial")>-1: continue
     #if pdb.find('SO4')==-1: continue
     if pdb in ['linking_test_exclusion_SO4.pdb']: continue
     print('pdb '*10,k-10,pdb)
