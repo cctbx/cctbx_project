@@ -18,14 +18,14 @@ tables = {
   }
 
 class radial_deviation:
-  def __init__(self, r, t, input_in_radians=False, input_in_cartesian=False):
+  def __init__(self, r, t, input_in_cartesian=False):
     if input_in_cartesian:
       # r, t are x, y
       r, t = sqrt(r*r + t*t), atan2(t, r)
-      input_in_radians=True
+    else:
+      t = radians(t)
     self.r = r
     self.t = t
-    if not input_in_radians: self.t *= pi/180
 
   def __repr__(self):
     #return u'%0.2f \u2220 %6.1f' % (self.r, self.t/pi*180)

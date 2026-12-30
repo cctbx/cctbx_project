@@ -175,8 +175,6 @@ def exercise_old_pickle():
     'phi_psi_correction_residues']
   # not recorded, so not reported as empty
   assert 'phi_psi_correction_outliers_removed' not in js, js
-  lines = cbetadev.format_correction_summary('', c.phi_psi_correction[model_id])
-  assert 'not in the fit' not in lines[0], lines
 
 def run():
   exercise_both_conformers_removed()

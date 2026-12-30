@@ -14,6 +14,7 @@ http://www.ncbi.nlm.nih.gov/pubmed/12557186
 
 from __future__ import absolute_import, division, print_function
 from mmtbx.validation import residue, validation
+from scitbx.math import line_given_points
 from scitbx.matrix import col, dihedral_angle, rotate_point_around_axis
 import sys
 from scitbx.array_family import flex
@@ -739,9 +740,9 @@ class calculate_ideal_and_deviation(object):
           sites=[resN.xyz,resCA.xyz,betaxyz.elems,resCB.xyz], deg=True)
         # undefined for a CB on its ideal site or on the CA; with rounding the
         # cross product of parallel vectors may be small instead of zero
-        axis = betaxyz - col(resCA.xyz)
-        off_axis = abs(axis.cross(betaxyz - col(resCB.xyz))) / abs(axis)
-        if self.dihedral is None or off_axis < 1e-6:
+        off_axis_sq = line_given_points(
+          points=(resCA.xyz, betaxyz)).distance_sq(point=col(resCB.xyz))
+        if self.dihedral is None or off_axis_sq < 1e-12:
           self.dihedral = 0.
           # on the ideal site the deviation is a zero vector, otherwise its
           # direction is unknown
@@ -771,11 +772,9 @@ def format_correction_summary(model_label, s):
   if s.fitted is None: fitted = 'n/a'
   else: fitted = '%.2f' % s.fitted
   not_fitted = ''
-  # records pickled before n_fit counted only the fitted residues
-  n_fit = getattr(s, 'n_fit', s.n)
-  if n_fit < s.n:
+  if s.n_fit < s.n:
     not_fitted = (', %d with a deviation of %g Angstrom or more not in the fit'
-                  % (s.n - n_fit, cbd_utils.max_fit_deviation))
+                  % (s.n - s.n_fit, cbd_utils.max_fit_deviation))
   rc = [head + 'fitted %s, applied %.2f%s (%d residues%s)' % (
     fitted, s.applied, user, s.n, not_fitted)]
   if s.fitted is not None and s.fitted < 0:
