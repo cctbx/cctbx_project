@@ -318,6 +318,44 @@ def stand_in_form():
             + plain + r'|' + packed + r')')
 
 
+# The extensions of a map
+_MAP_EXTENSIONS = ('ccp4', 'mrc', 'map')
+
+
+def map_file_names(text):
+    """Return the names of the map files that a text names, without
+    their folders: "half_map_1.mrc" of "refine into run/half_map_1.mrc".
+
+    For the reader of the kind of experiment: the name of a map may
+    say cryo-EM ("cryoem_map.ccp4") where the text is read without
+    the names of files (without_file_names).  The name of a model or
+    of a folder says nothing of it: a name with "/" or "\\" right
+    after it is a folder.  Never raises.
+
+    Parameters
+    ----------
+    text : str
+        The advice.
+
+    Returns
+    -------
+    list of str
+        The names as they are written, in the order of the text.
+    """
+    names = []
+    if not isinstance(text, str) or not text:
+        return names
+    for match in _FILE_NAME_WITH_FOLDERS.finditer(text):
+        # (the extension that says what the file is: "mrc" of
+        # "x.mrc.gz")
+        kind = _stand_in(match).split('.')[1]
+        if text[match.end():match.end() + 1] in ('/', '\\'):
+            continue
+        if kind.lower() in _MAP_EXTENSIONS:
+            names.append(re.split(r'[/\\]', match.group(0))[-1])
+    return names
+
+
 def without_file_names(text):
     """Return text with the name of each file replaced by a stand-in
     that says nothing: "refine PHASER.1.pdb" becomes "refine x.pdb".

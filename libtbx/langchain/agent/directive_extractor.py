@@ -86,9 +86,10 @@ except ImportError:
         rejected_at)
 try:
     from libtbx.langchain.agent.raw_advice_scanner import (
-        without_file_names)
+        map_file_names, without_file_names)
 except ImportError:
-    from agent.raw_advice_scanner import without_file_names
+    from agent.raw_advice_scanner import (
+        map_file_names, without_file_names)
 
 
 # =============================================================================
@@ -862,8 +863,15 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
                 # _resolve_after_program callsite (the other two
                 # were already H18-aware via _apply_workflow_intent_fallback).
                 # The AF_7mjs production failure path.
-                _resolve_after_program(directives, _v172_source.lower(),
-                                       original_files=original_files)
+                # (the cryo-EM words are read in the names of the
+                # map files too, as without a language model)
+                _resolve_after_program(
+                    directives, _v172_source.lower(),
+                    original_files=original_files,
+                    experiment_text=" ; ".join(
+                        [_v172_source] + map_file_names(
+                            raw_advice if raw_advice
+                            else user_advice)).lower())
                 _sc_v172_after = directives.get("stop_conditions") or {}
                 if _sc_v172_after.get("after_program"):
                     log("DIRECTIVES: Filled in after_program=%s from raw "
@@ -990,10 +998,15 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # preventing it from reverting H18's earlier correction.
         # (without the names of files, as the reading without a
         # language model)
+        # (... and with the names of the map files for the words
+        # that say cryo-EM)
         _advice_for_intent = advice_no_names.lower()
         _apply_workflow_intent_fallback(
             directives, _advice_for_intent,
-            original_files=original_files)
+            original_files=original_files,
+            experiment_text=" ; ".join(
+                [_advice_for_intent]
+                + map_file_names(user_advice)).lower())
         _strike_rejected_programs(
             directives, _advice_for_intent,
             rejected_too=_skip_a_declined_ligand_fit(
@@ -4567,7 +4580,8 @@ def _is_stop_after_requested(advice):
     return False
 
 
-def _resolve_after_program(directives, advice_lower, original_files=None):
+def _resolve_after_program(directives, advice_lower, original_files=None,
+                           experiment_text=None):
     """General after_program resolver.
 
     Corrects after_program based on how many workflow actions the
@@ -4593,6 +4607,11 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
     terse advice with no experiment-type tokens, causing it to
     silently revert a correct H18 correction.  When None or empty,
     falls back to the pre-H18 text-only heuristic (backward compat).
+
+    Optional ``experiment_text``: the text in which that heuristic
+    looks for the cryo-EM words (the advice with the names of its
+    map files, where advice_lower is without the names of files).
+    When None, advice_lower.
     """
     # If this is preprocessed text (has "Primary Goal:" header),
     # extract just that line for action detection.  The full
@@ -4644,13 +4663,20 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
 
     # FALLBACK signal — text heuristic.  Used only when files
     # weren't supplied OR are mixed (helper returned None).
+    # The cryo-EM words are read in experiment_text where that is
+    # given: the text with the names of its map files, in which a
+    # name may say cryo-EM ("cryoem_map.ccp4") where advice_lower is
+    # without the names.  The X-ray words are names of programs and
+    # methods, and are not read in the name of a file.
     if _exp is None:
+        if experiment_text is None:
+            experiment_text = advice_lower
         _is_cryoem = bool(re.search(
             r'cryo-?em|half.?map|\.mrc|\.map|full.?map|mtriage'
             r'|sharpen|map.sharpening|auto.sharpen'
             r'|resolve.cryo|dock.in.map|map.to.model'
             r'|density.modif\w*\s+map',
-            advice_lower))
+            experiment_text))
         _is_xray = bool(re.search(
             r'x-?ray|\.mtz|\.hkl|xtriage|phaser|autosol|'
             r'sad|mad|molecular.?replacement',
@@ -5029,7 +5055,8 @@ def _strike_rejected_programs(directives, advice_lower, found_by=None,
 
 
 def _apply_workflow_intent_fallback(directives, advice_lower,
-                                    original_files=None):
+                                    original_files=None,
+                                    experiment_text=None):
     """Apply deterministic workflow intent patterns to directives.
 
     v115.09: Shared by both LLM and rules-based paths.  When the LLM
@@ -5052,6 +5079,9 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
             as the primary signal (v119.H18 files-win policy).
             Backward-compat: defaults to None for callsites that
             don't have file information.
+        experiment_text: optional str, passed on to
+            ``_resolve_after_program`` (the text its heuristic reads
+            the cryo-EM words in).
     """
     # Validation-only intent.
     # NOTE: "analysis only" deliberately omitted — it matches
@@ -5117,7 +5147,8 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
     # v119.H18: pass original_files so files-win experiment-type
     # detection extends here too.
     _resolve_after_program(directives, advice_lower,
-                           original_files=original_files)
+                           original_files=original_files,
+                           experiment_text=experiment_text)
 
 
 # Lowest resolution (A) that the rules-only reader takes from a text
@@ -5198,8 +5229,16 @@ def extract_directives_simple(
     # or a setting word reads advice_lower, which is without the
     # names of files (refine PHASER.1.pdb is not Phaser; the
     # extension stays, so ".mrc" still says cryo-EM).  The readers
-    # of values read user_advice as it is.
+    # of values read user_advice as it is.  The words that say
+    # cryo-EM are read in advice_with_maps, which has the names of
+    # the map files after the text: the name of a map may tell what
+    # the file is ("cryoem_map.ccp4", "half_map_1.ccp4"); the name
+    # of a model or of a folder does not.  Each name stands by
+    # itself (" ; " between: no pattern of those words reads across
+    # it, so a name makes no phrase with the text or another name).
     advice_lower = without_file_names(user_advice).lower()
+    advice_with_maps = " ; ".join(
+        [advice_lower] + map_file_names(user_advice)).lower()
 
     # Extract resolution: the first number that the text gives as a
     # resolution (wordings in the order of _RESOLUTION_TEXT_PATTERNS, and
@@ -5501,7 +5540,7 @@ def extract_directives_simple(
             del directives["stop_conditions"]
 
     # Detect experiment type from context to help with density modification
-    is_cryoem = bool(re.search(r'cryo-?em|half.?map|\.mrc|\.map|full.?map|mtriage', advice_lower))
+    is_cryoem = bool(re.search(r'cryo-?em|half.?map|\.mrc|\.map|full.?map|mtriage', advice_with_maps))
     is_xray = bool(re.search(r'x-?ray|\.mtz|\.hkl|xtriage|phaser|autosol|sad|mad|molecular.?replacement', advice_lower))
 
     # NOTE (Fix 2, v115): Removed "Stop Condition:" parser that used to
@@ -5731,7 +5770,8 @@ def extract_directives_simple(
 
     # v115.09 Fix 3+4: Detect validation-only and MR-SAD intent
     # Calls shared helper (also used as post-LLM overlay).
-    _apply_workflow_intent_fallback(directives, advice_lower)
+    _apply_workflow_intent_fallback(
+        directives, advice_lower, experiment_text=advice_with_maps)
     _strike_rejected_programs(
         directives, advice_lower, _found_by,
         _skip_a_declined_ligand_fit(directives, advice_lower))

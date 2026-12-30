@@ -8763,7 +8763,16 @@ before, so `continue with refine_001.pdb` names a refined model and
 the model is taken as placed (in the plan context the rebuild words
 count there too: `autobuild_1.pdb`). This holds for the name of any
 file, as before, not only for a model's: `refine_001.mtz`, the map
-coefficients of a refinement, says so too. A request for MR in the user's
+coefficients of a refinement, says so too. In the same way the name of
+a map file may say cryo-EM: `extract_directives_simple` and
+`_resolve_after_program` look for the cryo-EM words in the text
+without file names and in the names of its map files
+(`map_file_names`: `.ccp4`, `.mrc`, `.map`, without folders), so
+`refine the model into cryoem_map.ccp4 and stop` stops after
+`phenix.real_space_refine`; the name of a model or of a folder
+(`half_map_model.pdb`, `cryoem/model.pdb`) does not say it, and the
+X-ray words, which are names of programs, are not read in any name.
+A request for MR in the user's
 own words stands against that, as it always did; a word for MR in a
 name does not (`refine PHASER.1.pdb, then validate`). So a name asks
 for nothing and takes no placement away, except one that came from a
@@ -8780,8 +8789,11 @@ name ("skip xtriage", "no autobuild", "without phaser", "avoid",
 not run MR or autobuilding"), at every place where the text names it.
 A denied rejection is not one: a word that says "not" right before the
 rejecting word, with small words between them or none ("do not skip
-xtriage", "do not ever skip xtriage", "not without rebuilding"). It
-is no order either (`NO_ORDER`): the text says how the work is to be
+xtriage", "do not ever skip xtriage", "not without rebuilding"). The
+word "not" right after "if" does not deny: "if not skip autobuild" is
+"if that is not so, skip autobuild", and autobuild is rejected (only
+that word: "if cannot skip xtriage" is a denied rejection). A denied
+rejection is no order either (`NO_ORDER`): the text says how the work is to be
 done, so what it names is neither left out nor all there is to do,
 and the workflow runs as with nothing said of it ("Do not skip
 xtriage." gives no skip and no stop after xtriage). A

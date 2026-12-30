@@ -500,6 +500,11 @@ _WORD_AT = re.compile(r"\w")
 _DENIED_BEFORE = re.compile(
     r"\b" + any_of(NOT_WORD, NO_NEED)
     + r"\s+(?:" + any_of(*SMALL_WORDS) + r"\s+)*$")
+# (For a rejecting word, reading_at: the word "not" right after "if"
+# denies nothing.  "If not skip autobuild" is "if that is not so,
+# skip autobuild".  Only that word: "if cannot skip xtriage" and "if
+# no need to skip xtriage" deny as anywhere.)
+_IF_NOT_BEFORE = re.compile(r"\bif\s+not\s+$")
 # (A stated limit: only a word right before it denies a rejecting
 # word.  "Not without rebuilding" asks for the rebuilding, but an
 # order not to come to an end without something, "do not stop
@@ -825,7 +830,8 @@ def reading_at(advice_lower, position, things=None):
             if not (by_or or _or_joins_after(
                     advice_lower, position, after, things)):
                 continue
-        if (_DENIED_BEFORE.search(before[:start])
+        if ((_DENIED_BEFORE.search(before[:start])
+             and not _IF_NOT_BEFORE.search(before[:start]))
                 or _limited_at(advice_lower, position, after)):
             return NO_ORDER
         if more and _DENIES.fullmatch(word.group()):
