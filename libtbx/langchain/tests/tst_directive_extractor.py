@@ -1356,6 +1356,151 @@ def test_unit_cell_in_valid_settings():
     assert_equal(VALID_SETTINGS["unit_cell"], str)
     assert_equal(VALID_SETTINGS["space_group"], str)
 
+def _skips_and_stop(advice):
+    """The skip list and the stop conditions the rules read."""
+    result = extract_directives_simple(advice, raw_advice=advice)
+    return (
+        result.get("workflow_preferences", {}).get("skip_programs", []),
+        result.get("stop_conditions", {}))
+
+
+def test_a_denied_skip_of_the_validation_skips_nothing():
+    """ "Never skip validation" does not ask to leave the validation
+    out; "skip validation" does."""
+    for advice in (
+            "Never skip validation.",
+            "Do not skip validation.",
+            "Don't skip validation.",
+            "We cannot skip validation.",
+            "There is no need to skip validation.",
+            "Do not skip the validation.",
+            # (the stop after the one task of a text sets the skip)
+            "Refine the model. Never skip validation.",
+            "Run xtriage. Do not skip validation.",
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_true(not stop.get("skip_validation"), advice)
+        assert_equal(skips, [], advice)
+    # (the stop after the one task stays)
+    skips, stop = _skips_and_stop("Refine the model. Never skip validation.")
+    assert_equal(stop.get("after_program"), "phenix.refine")
+    for advice in (
+            "Skip validation.",
+            "Refine the model, no validation.",
+            "Don't validate.",
+            "Do one refinement, skip validation",
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_true(stop.get("skip_validation") is True, advice)
+
+
+def test_a_denied_stop_sets_no_stop():
+    """ "Do not stop after xtriage" asks the agent to go on: no
+    stop is set, and no limit of one refinement."""
+    for advice in (
+            "Do not stop after xtriage.",
+            "Don't stop after refinement.",
+            "Never stop after the first refinement.",
+            "Do not stop after the first refinement, go on.",
+            # (each word for one refinement that the stop rule reads)
+            "Do not stop after one refinement.",
+            "Do not stop after 1 refinement.",
+            "Do not stop after a single refinement.",
+            # (the "refine" inside the longer name is no task)
+            "Do not stop after real space refine.",
+            "Don't stop after real-space refinement.",
+            ):
+        skips, stop = _skips_and_stop(advice)
+        for key in ("after_program", "stop_after_requested",
+                    "max_refine_cycles"):
+            assert_true(key not in stop, "%s: %s" % (advice, key))
+    for advice, program in (
+            ("Stop after xtriage.", "phenix.xtriage"),
+            ("Stop after refinement.", "phenix.refine"),
+            ("Please stop after the first refinement.",
+             "phenix.refine"),
+            ("Stop after phenix.refine, not real-space refinement.",
+             "phenix.refine"),
+            # (a text that names another program too, or says how a
+            # program is to run, is read as before)
+            ("Do not stop after sharpening the map, refine the model.",
+             "phenix.refine"),
+            ("Do not stop after fitting the ligand, refine the model.",
+             "phenix.refine"),
+            ("Refine only. Do not stop refinement early.",
+             "phenix.refine"),
+            ("Stop after autobuild. Do not stop autobuild early.",
+             "phenix.autobuild"),
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_equal(stop.get("after_program"), program, advice)
+        assert_true(stop.get("stop_after_requested") is True, advice)
+    skips, stop = _skips_and_stop(
+        "Please stop after the first refinement.")
+    assert_equal(stop.get("max_refine_cycles"), 1)
+    # a denial of another stop does not undo this one
+    skips, stop = _skips_and_stop(
+        "Do not stop early; stop after refinement.")
+    assert_equal(stop, {"after_program": "phenix.refine",
+                        "stop_after_requested": True,
+                        "skip_validation": True})
+
+
+def test_a_denied_skip_of_the_validation_holds_after_the_model():
+    """With a language model too: its reply is followed by the rule
+    that a stop after the one task of a text skips the validation,
+    and "never skip validation" still has the last word."""
+    import json
+    from agent import directive_extractor as _directive_extractor
+    saved = _directive_extractor._call_llm
+    reply = {"stop_conditions": {"after_program": "phenix.refine",
+                                 "stop_after_requested": True,
+                                 "skip_validation": True}}
+    _directive_extractor._call_llm = lambda *a, **k: json.dumps(reply)
+    try:
+        for advice, skipped in (
+                ("Refine the model and stop. Never skip validation.",
+                 False),
+                ("Stop after refinement. Do not skip validation.",
+                 False),
+                ("Refine the model and stop. Skip validation.", True),
+                ("Refine the model and stop.", True),
+                ):
+            directives = _directive_extractor.extract_directives(
+                advice, provider="openai", log_func=lambda m: None,
+                raw_advice=advice)
+            stop = directives.get("stop_conditions", {})
+            assert_equal(bool(stop.get("skip_validation")), skipped,
+                         advice)
+            assert_equal(stop.get("after_program"), "phenix.refine",
+                         advice)
+        # the user's own text denies the skip and the prepared advice
+        # has lost that sentence: the user's text is still read, by
+        # both readers; and the emptied section is not left behind
+        raw = "Refine the model and stop. Never skip validation."
+        prepared = "Refine the model and stop."
+        for directives in (
+                _directive_extractor.extract_directives(
+                    prepared, provider="openai",
+                    log_func=lambda m: None, raw_advice=raw),
+                extract_directives_simple(prepared, raw_advice=raw)):
+            assert_true("skip_validation" not in directives.get(
+                "stop_conditions", {}), directives)
+        reply = {"stop_conditions": {"skip_validation": True}}
+        directives = _directive_extractor.extract_directives(
+            "Solve it. Never skip validation.", provider="openai",
+            log_func=lambda m: None,
+            raw_advice="Solve it. Never skip validation.")
+        assert_true("stop_conditions" not in directives, directives)
+        # (the rules reader as its other callers use it, with the
+        # advice alone)
+        directives = extract_directives_simple(
+            "Refine the model. Never skip validation.")
+        assert_true("skip_validation" not in directives.get(
+            "stop_conditions", {}), directives)
+    finally:
+        _directive_extractor._call_llm = saved
+
 
 def test_validate_program_lists_with_lists_inside():
     """A list of programs from a language model that has a list
