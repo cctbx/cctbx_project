@@ -3886,10 +3886,10 @@ class CommandBuilder:
   # refine_001_data.mtz).  AutoBuild takes no original data from such
   # a file unless it has a record of them, and stops if asked to
   # refine against them (phenix/autosol/original_data.py has the rule
-  # for the name)
+  # for the name, in these letters: a name in another case is not
+  # such a file there, and its original data are taken)
   _NO_ORIGINAL_DATA = re.compile(
-    r"(?:.*_refine_data|exptl_fobs_phases_freeR_flags_.*)\.mtz\Z",
-    re.IGNORECASE)
+    r"(?:.*_refine_data|exptl_fobs_phases_freeR_flags_.*)\.mtz\Z")
 
   def _settings_with_locked_rfree_data(self, program):
     """The settings a program gets with the session's locked R-free

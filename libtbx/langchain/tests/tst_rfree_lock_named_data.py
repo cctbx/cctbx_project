@@ -1549,7 +1549,6 @@ def test_the_original_observations_go_with_the_locked_file():
   # file of phenix.predict_and_build too; the user is then told of
   # the R-free flags only)
   for own in ("overall_best_refine_data.mtz",
-              "Overall_Best_refine_data.mtz",
               "PredictAndBuild_0_refine_data.mtz",
               "exptl_fobs_phases_freeR_flags_1.mtz"):
     lock = ROOT + "/run/AutoBuild_run_1_/" + own
@@ -1558,8 +1557,12 @@ def test_the_original_observations_go_with_the_locked_file():
     assert_equal(_flag_files(command), [lock], command)
     assert_true(WORD not in _words(command), command)
     assert_equal(notes, [FLAGS_ONLY_NOTE % (AUTO, BETA, lock)], notes)
-  # ... and a file that phenix.refine wrote is given with it
-  for refined in ("refine_001_data.mtz", "model_refine_001_data.mtz"):
+  # ... and a file that phenix.refine wrote is given with it; so is
+  # a name that differs in its case (AutoBuild's rule is for the exact
+  # letters, and it takes the original data of such a file)
+  for refined in ("refine_001_data.mtz", "model_refine_001_data.mtz",
+                  "Model_Refine_data.mtz", "x_refine_data.MTZ",
+                  "Exptl_fobs_phases_freeR_flags_1.mtz"):
     lock = ROOT + "/run/sub_03_refine/" + refined
     command = _built(AUTO, [BETA, lock, MODEL, SEQ], named, lock=lock)[0]
     assert_equal(_flag_files(command), [lock], command)
