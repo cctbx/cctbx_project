@@ -47,10 +47,10 @@ TRANSPORT_AVAILABLE = True
 COMMAND_CUT_MARKER = " [cut] "
 # One argument of a command, as shlex divides it: text in quotes may
 # hold blanks, a backslash keeps the character after it (also a quote
-# character inside double quotes), and only a blank, a tab or a line
-# end separates two arguments.
+# character inside double quotes, and a line end), and only a blank, a
+# tab or a line end with no backslash before it separates two arguments.
 _COMMAND_ARGUMENT = re.compile(
-  r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^ \t\r\n])+""")
+  r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^ \t\r\n])+""", re.DOTALL)
 
 # Silence unused import warnings - these are used conditionally
 assert sanitize_request is not None

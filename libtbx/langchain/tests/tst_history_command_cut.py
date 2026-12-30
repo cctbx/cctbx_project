@@ -212,8 +212,9 @@ def test_an_argument_in_quotes_is_kept_whole_or_left_out():
   sent, wherever the cut falls.  A full run whose file name holds the
   words of the stop argument is still a full run (a part of that name
   was read as the argument): in quotes of either kind, with a quote
-  character after a backslash inside it, and with a no-break space,
-  which is no separator, before the words."""
+  character after a backslash inside it, with a no-break space, which
+  is no separator, before the words, and with a line end after a
+  backslash, bare or inside double quotes."""
   print("Test: an_argument_in_quotes_is_kept_whole_or_left_out")
   import shlex
   marker = api_client.COMMAND_CUT_MARKER.strip()
@@ -239,7 +240,9 @@ def test_an_argument_in_quotes_is_kept_whole_or_left_out():
   for name in ('"/data/%sa stop_after_predict=True b/input.fa"',
                "'/data/%sa stop_after_predict=True b/input.fa'",
                '"/data/%sa\\" stop_after_predict=True b/input.fa"',
-               "/data/%sa\u00a0stop_after_predict=True"):
+               "/data/%sa\u00a0stop_after_predict=True",
+               "/data/%sa\\\nstop_after_predict=True",
+               '"/data/%sa\\\nstop_after_predict=True b/input.fa"'):
     full = start + name % folders
     assert_true(len(full) > _limit())
     assert_true(not _prediction_alone(full.lower()))
@@ -291,6 +294,44 @@ def test_the_limit_is_the_one_of_the_configuration():
       assert_equal(_sent(command), "")
   finally:
     api_client.get_transport_config = real
+  print("  PASSED")
+
+
+def test_a_program_named_in_a_path_has_not_run():
+  """The check that the program of a stop request has run
+  (graph_nodes._program_ran_in_history) reads the program of each
+  cycle and the first word of its command.  A folder named after the
+  awaited program is no run of it, wherever it stands in the command: a
+  command of 1001 to 2000 characters is now sent whole, so such a name
+  after character 1000 reaches the check."""
+  print("Test: a_program_named_in_a_path_has_not_run")
+  from agent.graph_nodes import _program_ran_in_history
+  for depth in (2, 240):
+    command = ("phenix.refine " + "/deep" * depth
+               + "/ligandfit_reference/model.pdb data.mtz"
+               " output.prefix=refine_003")
+    assert_true(len(command) <= _limit())
+    request = api_client.build_request_v2(
+      files=[], cycle_number=2, log_content="",
+      history=[{"cycle_number": 1, "program": "phenix.refine",
+        "command": command, "result": OK}],
+      session_state={})
+    history = request["history"]
+    assert_true("ligandfit" in history[0]["command"])
+    assert_true(not _program_ran_in_history("phenix.ligandfit", history))
+    assert_true(not _program_ran_in_history("ligandfit", history))
+    assert_true(_program_ran_in_history("phenix.refine", history))
+    assert_true(_program_ran_in_history("refine", history))
+  # a cycle recorded with its command only, or with the program only
+  for entry in ({"program": "unknown",
+                 "command": "/opt/bin/phenix.ligandfit model.pdb"},
+                {"program": "", "command": "phenix.ligandfit model.pdb"},
+                {"program": "phenix.ligandfit", "command": ""},
+                {"program": "PHENIX.LigandFit"}):
+    assert_true(_program_ran_in_history("phenix.ligandfit", [entry]), entry)
+  assert_true(not _program_ran_in_history("phenix.ligandfit", []))
+  assert_true(not _program_ran_in_history(
+    "phenix.ligandfit", ["phenix.ligandfit", None, {}]))
   print("  PASSED")
 
 

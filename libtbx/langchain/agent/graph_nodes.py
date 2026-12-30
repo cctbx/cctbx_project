@@ -35,7 +35,8 @@ from libtbx.langchain.utils.run_utils import _coerce_resolution
 
 from libtbx.langchain.agent.workflow_state import (
     detect_workflow_state,
-    validate_program_choice
+    validate_program_choice,
+    _program_identity
 )
 
 from libtbx.langchain.knowledge.prompts_hybrid import get_planning_prompt
@@ -2108,6 +2109,35 @@ def stop_stands_for_user(chosen_program, session_info, valid_programs):
                 and session_info.get("user_requested_stop", False))
 
 
+def _program_ran_in_history(program, history):
+    """
+    Whether a cycle of the history ran a program.
+
+    The program of a cycle is its recorded name and the first word of
+    its command (workflow_state._program_identity).  The rest of the
+    command is not read: a file or folder named after a program is no
+    run of it.
+
+    Args:
+        program: Program name, with or without "phenix."
+        history: History entries of the request (dicts; others skipped)
+
+    Returns:
+        bool
+    """
+    wanted = (program or "").lower().replace("phenix.", "")
+    if not wanted:
+        return False
+    for entry in history or []:
+        if not isinstance(entry, dict):
+            continue
+        ran = _program_identity(
+            entry.get("program", ""), entry.get("command", ""))
+        if wanted in ran.replace("phenix.", ""):
+            return True
+    return False
+
+
 def plan(state):
     """
     Node B: Decide Intent (LLM), with auto-stop on plateau.
@@ -2192,11 +2222,8 @@ def plan(state):
         elif after_program := state.get("directives", {}).get("stop_conditions", {}).get("after_program"):
             # Check if the after_program has been run in history
             history = state.get("history", [])
-            after_program_done = any(
-                after_program.replace("phenix.", "") in
-                (h.get("program", "") + h.get("command", "")).lower().replace("phenix.", "")
-                for h in history if isinstance(h, dict)
-            )
+            after_program_done = _program_ran_in_history(
+                after_program, history)
 
             if not after_program_done:
                 # Suppress AUTO-STOP — user wants a specific program to run first.

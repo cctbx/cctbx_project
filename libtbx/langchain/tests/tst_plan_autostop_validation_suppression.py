@@ -88,6 +88,11 @@ if "libtbx" not in sys.modules:
     ws = sys.modules["libtbx.langchain.agent.workflow_state"]
     ws.detect_workflow_state = lambda **k: {"state": "test", "step_info": {"step": ""}, "context": {}, "valid_programs": []}
     ws.validate_program_choice = lambda *a, **k: (True, "")
+    # PLAN's check that the program of a stop request has run reads the
+    # program of a history entry with this
+    ws._program_identity = lambda program, command: (
+        "%s %s" % (program or "", (command or "").split(" ")[0])
+        ).strip().lower()
 
     ph = sys.modules["libtbx.langchain.knowledge.prompts_hybrid"]
     ph.get_planning_prompt = lambda *a, **k: ("", "")
