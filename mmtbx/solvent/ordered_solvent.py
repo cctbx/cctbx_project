@@ -947,11 +947,42 @@ class maps(object):
 
         self.difference_map = self.difference_map * mask_p1
 
-  def _get_real_map(self, map_type):
+  def _work_coefficients(self, map_type):
+    """
+    Map coefficients of working reflections only.
+
+    Free reflections are in no map of water update: these maps decide where
+    water is added and which water stays, and a model changed to fit the
+    free reflections has R-free that is biased low. This is for all map
+    types (model map included: maps that are compared are from the same
+    reflections). With anomalous data a reflection is left out if it or
+    its Friedel mate is free. With twinned data the free reflections are
+    left out of the detwinned coefficients.
+
+    Parameters
+    ----------
+    map_type : str
+        Map type, like "mFobs-DFmodel".
+
+    Returns
+    -------
+    cctbx.miller.array
+        Map coefficients without free reflections.
+    """
     coeffs = self.e_map.map_coefficients(
       map_type     = map_type,
       fill_missing = False,
       isotropize   = True)
+    flags = self.fmodel.r_free_flags()
+    free = flags.select(flags.data()).set()
+    if(free.anomalous_flag()):
+      free = free.as_non_anomalous_set().unique_under_symmetry()
+      if(coeffs.anomalous_flag()):
+        free = free.generate_bivoet_mates().map_to_asu()
+    return coeffs.lone_set(other = free)
+
+  def _get_real_map(self, map_type):
+    coeffs = self._work_coefficients(map_type = map_type)
     fft_map = coeffs.fft_map(crystal_gridding = self.crystal_gridding)
     sigma = fft_map.statistics().sigma() # before scaling
     fft_map.apply_sigma_scaling()
