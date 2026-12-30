@@ -47,6 +47,9 @@ def run():
   run_test50()
   run_test51()
   run_test52()
+  run_test53()
+  run_test54()
+  run_test55()
 
 # ------------------------------------------------------------------------------
 
@@ -448,13 +451,14 @@ _icode_gol = [('C1', 6.578,  9.079, 4.959), ('C2', 6.404, 10.193, 5.989),
               ('C3', 5.003, 10.183, 6.608), ('O1', 6.482,  7.794, 5.563),
               ('O2', 6.628, 11.463, 5.370), ('O3', 4.905, 11.289, 7.512)]
 
-def _icode_gol_lines(chain, resid, dx=0.0, occ=1.0, b=20.0, n_atoms=6):
+def _icode_gol_lines(chain, resid, dx=0.0, occ=1.0, b=20.0, n_atoms=6,
+                     altloc=' '):
   '''
   A glycerol (its first n_atoms atoms) with the residue number and insertion
   code given (five characters), shifted by dx.
   '''
-  return ['HETATM%5d  %-3s GOL %s%s   %8.3f%8.3f%8.3f%6.2f%6.2f           %s'
-          % (i + 1, name, chain, resid, x + dx, y, z, occ, b, name[0])
+  return ['HETATM%5d  %-3s%sGOL %s%s   %8.3f%8.3f%8.3f%6.2f%6.2f           %s'
+          % (i + 1, name, altloc, chain, resid, x + dx, y, z, occ, b, name[0])
           for i, (name, x, y, z) in enumerate(_icode_gol[:n_atoms])]
 
 def _icode_ala_lines(chain, resid):
@@ -477,6 +481,13 @@ def _icode_two_gol(first, second):
   '''
   return ([_icode_cryst1] + _icode_gol_lines('A', first)
     + _icode_gol_lines('A', second, dx=15.0, occ=0.5, b=40.0, n_atoms=5))
+
+def _icode_gol_ab(resid, dx=0.0):
+  '''
+  A glycerol in conformers A and B, 0.3 A apart, occupancy 0.50 each.
+  '''
+  return (_icode_gol_lines('A', resid, dx=dx, occ=0.5, altloc='A')
+    + _icode_gol_lines('A', resid, dx=dx + 0.3, occ=0.5, altloc='B'))
 
 def _icode_manager(lines):
   '''
@@ -640,11 +651,62 @@ def run_test52():
   print('test52')
   msg = _icode_sorry([_icode_cryst1] + _icode_gol_lines('A', '0001 '))
   lines = msg.splitlines()
-  assert len(lines) == 4, msg
+  assert len(lines) == 5, msg
   assert lines[0] == ('Ligand GOL A 0001: neither of the two selection strings '
     'tried selects exactly its 6 atoms.'), msg
   assert msg.count(' selects 0 atoms: 0 are not atoms of this ligand, 6 atoms '
     'of the ligand are missed.') == 2, msg
+  assert lines[3] == ('The residue number field of the ligand is "0001"; the '
+    'selection strings write the number as "1". Writing the number without '
+    'leading zeros in the model file avoids this.'), msg
+  assert lines[4] == _icode_last_line, msg
+
+def run_test53():
+  '''
+  Two ligands that differ only in the insertion code, each in conformers A and
+  B: four ligands. Each string has resid and the altloc clause, and selects
+  exactly the atoms of its ligand.
+  '''
+  print('test53')
+  vl = _icode_manager([_icode_cryst1] + _icode_gol_ab('   1 ')
+    + _icode_gol_ab('   1A', dx=15.0))
+  assert [lr.sel_str for lr in vl] == [
+    'chain A and resseq 1 and resname GOL and resid %s  and (altloc %s or '
+    'altloc " ")' % x for x in (('1', 'A'), ('1', 'B'), ('1A', 'A'),
+    ('1A', 'B'))], [lr.sel_str for lr in vl]
+  for lr in vl:
+    assert len(lr.ligand_isel_noH) == 6, (lr.id_str, lr.altloc)
+    assert list(lr.model.iselection(lr.sel_str)) == list(lr.ligand_isel), \
+      (lr.id_str, lr.altloc)
+
+def run_test54():
+  '''
+  One ligand in conformers A and B: the strings are as they were, with the
+  altloc clause and without resid.
+  '''
+  print('test54')
+  vl = _icode_manager([_icode_cryst1] + _icode_gol_ab('   1 '))
+  assert [lr.sel_str for lr in vl] == [
+    'chain A and resseq 1 and resname GOL  and (altloc %s or altloc " ")' % x
+    for x in 'AB'], [lr.sel_str for lr in vl]
+
+def run_test55():
+  '''
+  Two ligands that differ only in an insertion code that the selection syntax
+  does not accept (GOL A 1 and GOL A 1(): the manager stops at the second; the
+  message says that the string with resid is not a valid selection.
+  '''
+  print('test55')
+  msg = _icode_sorry(_icode_two_gol('   1 ', '   1('))
+  lines = msg.splitlines()
+  assert len(lines) == 4, msg
+  assert lines[0] == ('Ligand GOL A 1(: neither of the two selection strings '
+    'tried selects exactly its 5 atoms.'), msg
+  assert lines[1] == ('  "chain A and resseq 1 and resname GOL" selects 11 '
+    'atoms: 6 are not atoms of this ligand, 0 atoms of the ligand are '
+    'missed.'), msg
+  assert lines[2].startswith('  "chain A and resseq 1 and resname GOL and '
+    'resid 1(" is not a valid selection: '), msg
   assert lines[3] == _icode_last_line, msg
 
 # ------------------------------------------------------------------------------

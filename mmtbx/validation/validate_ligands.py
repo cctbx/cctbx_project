@@ -491,6 +491,13 @@ class manager(list):
                   sel_str.strip(), len(selected), len(selected - ligand_atoms),
                   len(ligand_atoms - selected)))
               if not found:
+                # the strings write the number decoded: no leading zeros
+                stored = rg.resseq.strip()
+                if stored.isdigit() and stored != str(rg.resseq_as_int()):
+                  tried.append('The residue number field of the ligand is '
+                    '"%s"; the selection strings write the number as "%d". '
+                    'Writing the number without leading zeros in the model '
+                    'file avoids this.' % (stored, rg.resseq_as_int()))
                 raise Sorry('\n'.join([
                   'Ligand %s: neither of the two selection strings tried '
                   'selects exactly its %d atoms.' % (' '.join((resname + ' '
