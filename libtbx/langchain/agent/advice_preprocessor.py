@@ -388,14 +388,20 @@ Your response MUST include these sections:
    Good (bare keys):                 Bad (namespaced — DO NOT USE):
      resolution=2.0                    xray_data.high_resolution=2.0
      d_min=2.0                         refinement.target_weights.wxc=...
-     generate_rfree_flags=True         data_manager.r_free_flags.generate=True
+     nproc=4                           refinement.main.nproc=4
      number_of_macro_cycles=3          main.number_of_macro_cycles=3
      atom_type=Se                      autosol.atom_type=Se
      wavelength=0.9792                 phenix.autosol.input.wavelength=0.9792
 
    Even if the user's text contains a full PHIL path like
-   `data_manager.r_free_flags.generate=True`, you MUST emit only the bare
-   parameter name (e.g. `generate_rfree_flags=True`).
+   `main.number_of_macro_cycles=3`, you MUST emit only the bare
+   parameter name (e.g. `number_of_macro_cycles=3`).
+
+   Write ONLY settings that the user's text asks for.  Do NOT add a
+   setting of your own as a precaution, or under a condition of your
+   own ("if the file has no ..., then ..."), here or under Special
+   Instructions: the agent itself deals with what a file lacks.  A
+   setting or a condition that the user's text states is kept.
 
    Common translations:
    - "one macro-cycle" / "1 macro-cycle" / "run only N macro-cycle(s)" → `main.number_of_macro_cycles=1` (or N)
@@ -403,7 +409,8 @@ Your response MUST include these sections:
    - "superquick" refinement → `superquick=True`
    - "N cycles of real-space refinement" → `macro_cycles=N`
    - "resolution limit X Å" → `d_min=X`
-   - "generate R-free flags" / "create new R-free flags" → `generate_rfree_flags=True`
+   - "generate R-free flags" / "create new R-free flags" / the user's own `data_manager.r_free_flags.generate=True` → `generate_rfree_flags=True` (ONLY where the user's text asks for new flags)
+   - NEVER write this flags setting, or "generate R-free flags if the file has none", where the user's text does not ask for new flags.
    Format each as a bare `key=value` line (one per line). If none, write "None".
 
 6. **Special Instructions**: Any specific requirements like:
