@@ -1,4 +1,163 @@
-# CHANGELOG — v116 / v117 / v117.1 / v117.2 / v117.3 / v118 / v119 / v120 / v120.2 / v120.4 / v121 / v121.1 / v121.2 / v122
+# CHANGELOG — v116 / v117 / v117.1 / v117.2 / v117.3 / v118 / v119 / v120 / v120.2 / v120.4 / v121 / v121.1 / v121.2 / v122 / v123
+
+## Version 123 (agent clean-up: history, advice, R-free lock, ligands, server-mode results)
+
+### Summary
+
+One entry for the agent pull requests merged between 2026-12-21 and
+2026-12-30 (decision of 2026-12-23: one entry for a batch, and
+`VERSION` set to match).  Unused code is removed and tests that could
+not fail are repaired.  The agent reads its history as one run per
+entry, reads advice that rejects a step as a rejection, keeps the
+session's R-free flags in AutoBuild, tells a fitted ligand from one
+that came with the model, and keeps more of a cycle's results in
+server mode.  No request or response field is added or removed, and
+the protocol version stays 12 (12 came with #1456, for
+`user_requested_stop`).
+
+### History and stop decisions (#1565)
+
+- An entry of the history is one run of the program it names, with one
+  outcome.  The done-tracking markers are looked for in the program
+  name, not in the whole command, so MolProbity on `refine_001.pdb` is
+  no second refinement.
+- A run the client passed over (`IGNORED`) did not complete: it sets no
+  count, done flag or placement state.  An ignored xtriage or mtriage
+  is passed and not offered again, unless its text is that of a
+  failure.  After two failed runs of a program in a row its ignored
+  runs count as before.
+- A program on the skip list is not taken as run (`done_by_skip`,
+  `program_ran()`).  A skipped autosol offers AutoBuild only where
+  phases exist (`workflow_engine.phases_exist`).  A skip of a program
+  no longer passes over the data analysis.
+- The run the client names as the last one enters the metric history
+  once.
+- The twin law reaches phenix.refine as `xray_data.twin_law` (the older
+  name failed and the refinement was rerun untwinned).  The law the
+  agent applies by itself is decided in one place
+  (`twin_assessment()`), from the latest assessment that did not fail.
+
+### Advice (#1545, #1560, #1483, #1564, #1569, #1570)
+
+- New `agent/advice_words.py`: one table of words and one function,
+  `reading_at`, give the reading of a name at a place
+  (rejected, asked for with more, no order, nothing).  The intent
+  classifier, the directive extractor, the plan generator and the two
+  ligand readers use it.  "Don't run autosol" no longer makes autosol
+  the task; "Do not fit ADP. Fit ATP." fits ATP.
+- Requests are read from the advice without its file names
+  (`phaser_1.pdb` asks for no Phaser run).  The words that say cryo-EM
+  are still read in the name of a map file, so "Refine the model into
+  cryoem_map.ccp4 and stop" stops after phenix.real_space_refine.
+- "not" right after "if" denies nothing ("if not skip autobuild" puts
+  autobuild on the skip list).
+- "space group R3:R" keeps its setting; the text "false" for a boolean
+  setting is read as False.
+- A refusal is not taken for a request (#1570): "Never skip
+  validation" sets no skip, and "Do not stop after xtriage" or "Do
+  not stop after one refinement" sets no stop and names no task.  What
+  a denied stop names ends at its clause.  A stop put as a question
+  ("Why not stop after MR?") is read as denied too.
+- A true `generate_rfree_flags` from the language model is dropped
+  where the user's own text says nothing of R-free flags or a test
+  set, and the rewrite prompt no longer suggests the setting (#1569).
+- A list inside `prefer_programs` or `skip_programs` in the model's
+  reply is taken apart one level, and an entry that is no text is left
+  out with a log line; the whole reply was lost before (#1564).
+- Beside a locked R-free file, a request for new flags written as a
+  PHIL path in the advice, also `generate=Auto`, is taken out of the
+  phenix.refine command and the user is told.
+
+### R-free lock and AutoBuild (#1561)
+
+- New keys in `knowledge/programs.yaml`: `keep_locked_rfree_data`
+  (phenix.refine), `locked_rfree_data_as` and
+  `locked_rfree_data_settings` (phenix.autobuild).
+- A data file named for phenix.autobuild stays the data file, and the
+  locked file goes beside it as `refinement_file=`, with
+  `refinement_data=original`, so that AutoBuild refines against the
+  original observations with the session's R-free flags.  The setting
+  is left out for a locked file named `*_refine_data.mtz` or
+  `exptl_fobs_phases_freeR_flags_*.mtz` (in these letters, as
+  AutoBuild reads the name), from which AutoBuild refuses original
+  data without a record of them.
+- No command is built with a locked file that is seen to be gone;
+  phenix.autobuild with a named data file on disk runs on that file
+  alone.  A named data file that has the locked file's name is taken
+  for the locked file in a session folder that was moved.
+
+### Ligands (#1566)
+
+- `has_ligand_fit` means that a ligand was fitted in this session.  The
+  new context key `has_ligand_in_model` (fitted, or in an input model)
+  is what phenix.polder asks for.  A model that came with its ligand
+  no longer ends at the combine step after refinement.
+- In X-ray the rules offer phenix.ligandfit by themselves only for a
+  model that holds no ligand, and the workflow does not wait in the
+  refinement step for a fit that is not offered: the validation
+  follows, and the ligand file is not joined to the model.  A fit that
+  was asked for is offered either way.  The cryo-EM rule is unchanged.
+- On a session whose files the server cannot read, a PDB file that the
+  session shows to be something else (chosen for another slot, one of
+  the client's best files, an input of an earlier run) is not given as
+  `ligand=`.  A slot that the builder fills by itself is recorded when
+  it is filled.
+- Known limit: in X-ray a ligand file in PDB format beside a protein
+  model is not fitted unless a fit is asked for.  The client reports a
+  ligand in the input for any input PDB file with HETATM records, the
+  ligand file too.  Before, the unfitted file was joined to the model.
+
+### Server mode keeps a cycle's results (#1556, #1486)
+
+- `parse_response_v2` (`agent/api_client.py`) puts `strategy_memory`,
+  `expert_assessment`, `validation_history`, `think_stop_override` and
+  `asu_copies` into the client's history record, as local mode does,
+  and `abort_message` for every stop.
+- `files_local` and the key of the "LLM unavailable" notice are
+  declared in `AgentState`, so they reach the later graph nodes.
+  `files_local` is False only when no file that build may read is on
+  this machine.
+
+### Metrics and recovery (#1544, #1488)
+
+- The bond and angle RMSD of a phenix.refine run are read from the last
+  row of the log's table of refinement steps.  The general RMSD
+  patterns need the words "bonds RMSD" / "angles RMSD".
+- A recovery's data label reaches the command also over an earlier
+  value, and names one array where the inspection shows that it
+  selects one.
+
+### picard
+
+- `programs.yaml` asks for no refinement in picard with
+  `phasertng.macxref.protocol=off`.  `picard_llg`, `picard_r_factor`
+  and `space_group` are read from the client's last summary line, else
+  from picard's "Best Solution:" line (#1517 adds the test of a last
+  line without a space group).
+
+### Removed (#1537)
+
+- Ten modules that nothing imported, with their two data files and
+  tests; 17 `AgentSession` methods, six functions of
+  `program_registry.py`, two `BestFilesTracker` methods and
+  `TemplateBuilder.get_strategy_options`; two stops in the graph that
+  could not be reached (the stop reason `stuck_loop`), and
+  `invoke_agent`.
+- The directive validator keeps no program list: it is built at each
+  call from `ProgramRegistry`, so it follows `reload_all_configs()`.
+- The Cohere help page is no longer in the file listing.
+
+### Tests (#1537, #1485)
+
+- Fifteen test scripts exited 0 after a failure and three suites
+  dropped their result; both are repaired, and the new
+  `tst_test_files.py` fails on those forms and on a test name defined
+  twice.
+- Tests no longer write to the home folder or depend on the folder
+  they run in; five more test files are in `cctbx_test_list.py`.
+- New test files with these changes: `tst_advice_words.py`,
+  `tst_file_name_not_a_request.py`, `tst_rfree_lock_named_data.py`,
+  `tst_ligand_in_input_model.py`.
 
 ## Version 122 (molecular replacement with Voyager picard; protocol 11)
 
