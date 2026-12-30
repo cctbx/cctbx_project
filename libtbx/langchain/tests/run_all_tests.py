@@ -792,6 +792,16 @@ def main():
         print(f"⚠️  Could not import tst_history_analysis: {e}")
         results.append(("History Analysis", "tst_history_analysis", False, 0))
 
+    # --- The data array of a file with several, chosen before the run ---
+    try:
+        from tests.tst_data_array_choice_before_run import run_all_tests as run_data_array_choice_tests
+        success, elapsed = run_test_module(
+            "tst_data_array_choice_before_run", run_data_array_choice_tests, args.verbose)
+        results.append(("Data Array Choice Before Run", "tst_data_array_choice_before_run", success, elapsed))
+    except ImportError as e:
+        print(f"⚠️  Could not import tst_data_array_choice_before_run: {e}")
+        results.append(("Data Array Choice Before Run", "tst_data_array_choice_before_run", False, 0))
+
     # --- A long history command keeps its start and its end ---
     try:
         from tests.tst_history_command_cut import run_all_tests as run_history_command_cut_tests
@@ -2645,6 +2655,8 @@ def main():
              "tst_ligand_in_input_model"),
             ("Wait for a refinement after ligandfit",
              "tst_wait_for_refine_after_ligandfit"),
+            ("Ligand hint names one file",
+             "tst_ligand_slot_hint_path"),
             # Log analysis replacement (Steps 1-3).  Each of the next
             # four SKIPS rather than fails when its data directory is
             # absent, and says so on its own last line.  A skip is not a

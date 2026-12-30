@@ -5716,20 +5716,52 @@ combine step would have no command to build.
 **On the server, the builder by itself puts only a PDB file known to
 be a ligand into the ligand slot.** Where the files are the agent's
 own, the builder reads a PDB file and keeps a protein model out of the
-`ligand` slot. On the server it cannot read the client's files, so
-there, when it fills the slot by itself (a file that the reply names
-for the slot goes another way and is not held to this), a PDB file
-goes into that slot only if it is in the category `ligand` (by its
-name; a fitted ligand is in that category too) or the client's best
-files give it as
-a ligand (the `ligand` entries of `best_files`, which the client fills
-in from the files' content; `ligand_hints_of`, by the name without
-folders). Any other PDB file is left out, which is what keeps an input
-model out of the slot (a model that has the name of a ligand, or the
-same name as a hinted file in another folder, is still taken); a CIF
-file and a ligand code from the advice are taken as before. With a fit asked for and neither
-a known ligand file nor a code, no command is built and the build step
-reports `missing: ligand`.
+`ligand` slot. On the server it cannot read the client's files. There,
+when it fills the slot by itself, a PDB file goes into that slot only
+if it is in the category `ligand` (by its name; a fitted ligand is in
+that category too) or the client's best files give it as a ligand (the
+`ligand` entries of `best_files`, which the client fills in from the
+files' content). Any other PDB file is left out, which is what keeps an
+input model out of the slot. A file that the reply or the advice names
+for the slot is not held to this rule, only to the next one. A CIF file
+and a ligand code from the advice are taken as before. With a fit asked
+for and neither a known
+ligand file nor a code, no command is built and the build step reports
+`missing: ligand`.
+
+**A file that has only the name of the client's ligand file is not
+the ligand (server, PDB files).** The categories take the client's
+entry by the name without folders (`ligand_hints_of`), so with a ligand
+`/ligands/NAD.pdb` a model `/models/NAD.pdb` is in the category `ligand`
+too. A file named by the reply or the advice is also looked up by its
+name alone, and may be found as the model. The builder leaves
+such a file out of the ligand slot (`_misled_by_hint_name`) when all
+three hold:
+
+- an entry of the best files has the file's name;
+- no entry of that name stands for the file by its path;
+- an entry of that name stands, by its path, for another file that is
+  among the session's files.
+
+An entry stands for a file by its path (`_hint_names_file`) when two
+paths from a root are the same, or, if one of them comes without its
+first folders, one is the end of the other from a folder boundary on.
+The rule is applied where the slot is filled from the categories (the
+ligand of `phenix.pdbtools`), in the filter before the selection by
+file type, and to a file that the reply of the language model or the
+advice names for the slot. There a model that is named, also with its
+full path in the reply, is replaced by the client's ligand file; only
+the log says so. A file that the advice names with a folder
+(`b/NAD.pdb`) is the one the user means and is taken as it is. This
+third check is made in the build step (`graph_nodes.py`), before the
+builder is called.
+
+Otherwise the name decides as before: when the hinted file is not
+among the files, when its path is spelled in a way the comparison does
+not follow (another case on Windows), and for an entry without folders,
+which stands for every file of that name. So a model that has the name
+of a ligand is still taken, unless the client's best files give another
+file of that name that is among the files.
 
 **Pose file exclusion (v115.09b):** LigandFit produces individual
 pose files (`ligand_fit_1_pose_5.pdb`) alongside the final combined
@@ -6596,6 +6628,40 @@ Two logging points help diagnose map_coeffs_mtz failures:
    misclassification (e.g., `MTZ safety net: moved refine_001_001.mtz from
    data_mtz to refine_map_coeffs/map_coeffs_mtz`).
 
+### Intermediate files and the working folder (best-files tracker)
+
+`BestFilesTracker._is_intermediate_file()` keeps the files that
+programs leave on the way (`TEMP0/`, `run_mr/`, `EDITED_...`,
+`reference...`) out of the best files.  It looks for those words in the
+path.  They are meant for the folders and files that programs make
+inside the working folder, but the user's own folder can have them too.
+
+- **When the tracker has a working folder** (`tracker.working_dir`, from
+  the constructor or set as the attribute) and a file is below it, only
+  the part of the path below that folder is judged
+  (`path_below_folder`): a session in `/tmp/project` or
+  `~/EDITED_runs/a` then gets its refined models counted.
+- **Otherwise** (no working folder, or a file that is not below it) the
+  whole path is judged as before.  Nothing sets the working folder yet,
+  so this is every run today.
+- The folder and the path are compared as text, part by part: links,
+  `~` and `..` are not resolved, so the folder must be written as in the
+  files' paths.  A path with a `..` part is judged whole.  A folder that
+  starts with a drive letter or a network share is compared as a Windows
+  path, ignoring case.  The folder is not part of the tracker's saved
+  state.
+- `graph_nodes._filter_intermediate_files`, which removes files before
+  the workflow state is made, has markers of its own (next section).  It
+  looks for `/TEMP`, `/temp` and `/scratch/` in the whole path, so a
+  session below `/scratch/`, or below a folder whose name starts with
+  `TEMP` or `temp`, still loses its files there, whatever the tracker is
+  given.  Its `EDITED_` and `TEMP_` are looked for only at the start of
+  a file's name.
+- The client's `_track_output_files` (`phenix/programs/ai_agent.py`)
+  also looks for `/run_mr/`, `run_mr.`, `_mr.` and `/AutoBuild_run_` in
+  the whole path, so a session below a folder such as `my_mr.project`
+  still loses most of its output files there.
+
 ### Intermediate File Filtering
 
 `graph_nodes._filter_intermediate_files()` removes
@@ -6709,7 +6775,12 @@ Only runs when `files_local=True` (file content readable on disk).
 Two-tier detection:
 
 **Tier 1 — Exact match:** Compares normalized commands against all prior
-commands (both successful and failed). Catches verbatim retries.
+commands (both successful and failed). Catches verbatim retries.  For the
+failed ones the test is `command_builder.failed_before`, which the validation
+step and the fallback use too: the same command, or the same apart from the
+output prefix, unless the failure's message says that a file of that prefix
+exists already (`in_use_message` of the program's `output_prefix` entry in
+`programs.yaml`) and names the prefix.
 
 **Tier 2 — Overlap heuristic:** For same-program commands, computes
 basename-level token overlap. >80% overlap flags as duplicate. However, file
@@ -7272,6 +7343,44 @@ with patterns defined in `knowledge/recoverable_errors.yaml`.
 5. **Retry**: On the next cycle, `force_retry` bypasses the LLM's program choice,
    the command builder applies recovery flags, and the command is re-executed
 
+**The choice before the run.** For a data file with several equally
+suitable arrays the first program, `phenix.xtriage`, used to stop, and
+steps 1 to 5 then chose the array.  The client now asks the agent code
+about each command just before it records and runs it (`ai_agent.py`,
+`_label_command_before_run`, under `auto_recovery`, not in a dry run).
+`error_analyzer.label_command_before_run` acts only on a command that is
+certain to stop: a `phenix.xtriage` command of the plain form the agent
+builds (the MTZ file, which is there, by its absolute path, and beside
+it only the settings of the program's optional input files in
+`programs.yaml`, each with a file that is there as its whole value;
+every path one that PHIL reads as it is written, so none with `;`, a
+brace or `$`), for a file with no stored recovery, on which iotbx finds
+the tie (`mtz_inspector.ambiguous_data_message`:
+the file's symmetry and iotbx's own selection, as `phenix.xtriage` calls
+them).  The client gives the words of the command as it splits them to
+run it.  A path with a blank is left to the stop: the recovery cannot
+read its choices.  Any other word in the command (a label
+under any name, a parameter file, a second file, a space group) is not
+interpreted, and the command runs as it is.  For a command it acts on,
+it gives iotbx's text to `ErrorAnalyzer.analyze` (`choose_before_run`),
+stores the recovery (step 4) under the path as `phenix.xtriage` reads it
+and counts it as after a stop, and adds the
+label of `phenix.xtriage` to the command.  The stored recovery, its
+count and the recorded command are then those of the repeated run after
+a stop; the failed run and the forced retry are not there.  If the
+choice cannot be made (no cctbx, an older agent or client, any error,
+or the session's recoveries of this kind used up) the program stops as
+before and steps 1 to 5 apply.
+
+An older step with the same aim is in the BUILD node of
+`graph_nodes.py` ("MTZ LABEL INJECTION"): it adds a label from
+`categorized_files["mtz_array_info"]`.  That entry is filled only by
+`_categorize_files_hardcoded`, the fall-back used when the YAML rules
+cannot be loaded, so the step does not act in a normal session and did
+not prevent this stop.  It is left as it is; where it does act its
+label is in the command, and the choice before the run then leaves the
+command alone.
+
 **Choices read from the command's log.** For `ambiguous_data_labels` and
 `ambiguous_experimental_phases` the choices are read from the error text.
 For `ambiguous_data_labels`, when the error text has none (`phenix.refine`
@@ -7566,7 +7675,8 @@ only on positive evidence**, which is what prevents the overwrite; without that
 evidence we never omit generate on an unlocked refine, which is what keeps the MR
 workflow running even if the LLM forgets the flag.  Four cases generate in spite
 of a true entry while nothing is locked: a `generate_rfree_flags` setting of
-true in the directives (under phenix.refine, else under `default`); a
+true in the directives (under phenix.refine, else under `default`), unless
+the client sends `user_requested_new_rfree_flags` False (protocol 13, below); a
 session in which phenix.refine has stopped with `rfree_flags_missing`, or has
 failed in a way `recoverable_errors.yaml` does not know with one of the reader's
 messages about R-free flags (`graph_nodes.RFREE_FAILURE_PHRASES`); a client older than
@@ -7609,7 +7719,8 @@ reflections, two arrays of flags), so its map is not used and it gets the comman
 got before.  `input_mtz_has_rfree` is not passed: it is about the original
 inputs together, not about the file that is refined.  A user's
 `generate_rfree_flags` setting in the directives (by its name or as a PHIL
-path) is kept while nothing is locked.  An entry under a base name (the
+path) is kept while nothing is locked, unless the client sends
+`user_requested_new_rfree_flags` False (protocol 13, below).  An entry under a base name (the
 whole map of an older client; in a map keyed by paths,
 `mtz_inspector.rfree_map_is_by_path`, the older client's entry for the name)
 is not used when two files of the session have the name; perceive notes
@@ -7649,6 +7760,46 @@ that the guard performs no file reads) and
 the strip of the PHIL-path spellings by `tests/tst_rfree_lock_reconciliation.py`;
 and `tests/tst_rfree_first_refine.py` (the client's answer for a file, the map
 reaching the builder, the lock, failures, the user's request, older clients).
+
+**New flags only when the user's own words ask (protocol 13).**  The
+language model writes `generate_rfree_flags=True` into the directives also
+when the user said nothing of R-free flags (seen in live runs: "Refine it
+against the data in lyso2001_scala1.mtz. Then stop."), and the first
+refinement then replaced the flags of a data file that has them.
+
+- **The fact.** The client reads the user's own text (`raw_advice`,
+  without a README's part) with `command_builder.asks_for_new_rfree_flags`
+  and sends the answer as `session_info["user_requested_new_rfree_flags"]`
+  (False; nothing when there is no answer).  The server cannot
+  make it: it gets the rewritten advice.
+- **The reader** decides one thing only, with the pattern `topic` of
+  `knowledge/programs.yaml` (`phenix.refine`, `strategy_flags`,
+  `generate_rfree_flags`, `user_request`): a text that does not speak of
+  R-free flags or a test set at all asks for no new ones (the live case),
+  and the answer is "no".  A text that does speak of them gets no answer,
+  whatever it says: the directives then decide, as for a client that sends
+  nothing.  The reader never says yes, because what such a text wants
+  cannot be read reliably from its words.
+- **The decision** (`_apply_invariants`), for a data file known to have
+  flags while no file is locked: False, the file's flags are kept whatever the directives,
+  the plan or the strategy say, and the user is told when such a setting
+  was not used (`get_user_notes()`); the same for a setting that the
+  advice step adds after `build()` from the rewritten advice
+  (`without_removed_settings`); no answer, or any other value (an older
+  client), a directive decides as before.
+- **Unchanged.** A file without flags, or of unknown state, gets flags; a
+  locked file keeps its own; no run is stopped.
+- **Not covered.** A request that only a README makes is not followed
+  when the user also gave advice that does not speak of the flags ("no"
+  is sent); with no advice of the user's, no answer is sent and the
+  directives decide.  A text that speaks of the flags gets the
+  directive's reading, which can be the unasked setting.  A True is
+  read like no answer: a directive decides.
+- **Order of update.** The server first: a client that sends the fact to
+  an older server changes nothing.
+
+Tests: `tests/tst_rfree_first_refine.py` (the decision through BUILD,
+the fallback and the graph; the reader; the transport).
 
 ### Resolution kinds (v119.H17, extended v120)
 

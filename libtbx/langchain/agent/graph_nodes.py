@@ -4213,6 +4213,35 @@ def _build_with_new_builder(state):
             "BUILD: Extracted ligand code '%s'"
             " from user advice" % _lig_code)
 
+    # === A FILE THAT HAS ONLY THE NAME OF THE CLIENT'S LIGAND FILE ===
+    # The reply and the advice name a file by a name that is looked up
+    # without its folders, which cannot tell two files of one name
+    # apart.  On the server, a PDB file so named for the ligand slot
+    # that has only the name of the client's ligand file
+    # (command_builder._misled_by_hint_name) is not passed on: the
+    # builder then fills the slot itself.  A file that the advice
+    # names with a folder is the one the user means, and stays,
+    # whether the advice step or the reply put it in the slot.
+    _lig_file = corrected_files.get("ligand")
+    if (isinstance(_lig_file, str)
+        and _lig_file.lower().endswith(".pdb")
+        and not state.get("files_local", True)
+        and not _named_with_a_folder(
+          state.get("user_advice", ""), _lig_file)):
+      try:
+        from libtbx.langchain.agent.command_builder import (
+          _misled_by_hint_name, _ligand_hint_paths)
+      except ImportError:
+        from agent.command_builder import (
+          _misled_by_hint_name, _ligand_hint_paths)
+      if _misled_by_hint_name(
+          _lig_file, _ligand_hint_paths(session_info.get("best_files", {})),
+          state.get("available_files", [])):
+        del corrected_files["ligand"]
+        state = _log(state,
+          "BUILD: Left out of the ligand slot (it has only the name "
+          "of the client's ligand file): %s" % _lig_file)
+
     # === OVERRIDE MODEL FOR REFINEMENT ===
     # The LLM often picks the original (unrefined) model
     # for subsequent refinement cycles.  Override with
@@ -4358,6 +4387,8 @@ def _build_with_new_builder(state):
             session_info, state.get("history", []),
             state.get("available_files", []),
             state.get("names_of_several_files")),
+        user_requested_new_rfree_flags=session_info.get(
+            "user_requested_new_rfree_flags"),
         directives=state.get("directives", {}),
         log=log_wrapper,
         files_local=_files_local,
@@ -4755,6 +4786,18 @@ def _ligand_named_in_advice(user_advice, ligand_files):
     return None, None
 
 
+def _named_with_a_folder(user_advice, path):
+    """Whether the advice has the file's name with the folder it is
+    in before it ("fit lig/ATP.pdb", "fit /w/lig/ATP.pdb"): the user
+    then said which of several files of that name is meant.  "\\" and
+    "/" are the same, and so are upper and lower case."""
+    parts = [part for part in path.replace("\\", "/").split("/") if part]
+    if len(parts) < 2 or not isinstance(user_advice, str):
+        return False
+    return ("/".join(parts[-2:]).lower()
+            in user_advice.replace("\\", "/").lower())
+
+
 def _ligand_file_named_at(user_advice, start, ligand_files):
     """The ligand file whose name stands at start in the advice, or
     None.
@@ -4972,11 +5015,20 @@ def validate(state):
     recent = [h for h in state.get("history", [])
               if isinstance(h, dict)][-5:]
 
+    try:
+        from libtbx.langchain.agent.command_builder import failed_before
+    except ImportError:
+        from agent.command_builder import failed_before
+
     # Find ALL cycles that match this command
     matching = []
     for hist in recent:
         prev_command = hist.get("command", "")
-        if prev_command and prev_command == command:
+        # (a failed refinement that is built again has a new output
+        # prefix, and is the same failure again: failed_before)
+        if prev_command and (
+                prev_command == command
+                or failed_before(command, [hist]) is not None):
             prev_cycle = hist.get("cycle_number")
             if prev_cycle is None:
                 all_hist = state.get("history", [])
@@ -5072,6 +5124,12 @@ def _fallback_with_new_builder(state):
     for hist in state.get("history", []):
         if isinstance(hist, dict) and hist.get("command"):
             previous_commands.add(hist["command"])
+    # (a failed command that is built again unchanged has a new output
+    # prefix: it is still a repeat)
+    try:
+        from libtbx.langchain.agent.command_builder import failed_before
+    except ImportError:
+        from agent.command_builder import failed_before
 
     # Use workflow state to get valid programs
     workflow_state = state.get("workflow_state", {})
@@ -5138,6 +5196,8 @@ def _fallback_with_new_builder(state):
             session_info, state.get("history", []),
             state.get("available_files", []),
             state.get("names_of_several_files")),
+        user_requested_new_rfree_flags=session_info.get(
+            "user_requested_new_rfree_flags"),
         directives=state.get("directives", {}),
         log=_fallback_log,
         files_local=state.get("files_local", True),
@@ -5187,7 +5247,9 @@ def _fallback_with_new_builder(state):
             except Exception:
                 pass  # Non-fatal during shadow mode
 
-        if cmd and cmd not in previous_commands:
+        if (cmd and cmd not in previous_commands
+                and failed_before(
+                    cmd, state.get("history", [])) is None):
             state = _log(state, "FALLBACK: Built command for %s" % program)
             state = _builder_notes_to_warnings(state, builder)
 
@@ -5255,7 +5317,11 @@ def _fallback_with_new_builder(state):
                     # Try building the prerequisite with fresh builder
                     prereq_builder = CommandBuilder()
                     prereq_cmd = prereq_builder.build(prereq_program, available_files, context)
-                    if prereq_cmd and prereq_cmd not in previous_commands:
+                    if (prereq_cmd
+                            and prereq_cmd not in previous_commands
+                            and failed_before(
+                                prereq_cmd, state.get("history", []))
+                            is None):
                         state = _log(state, "FALLBACK: Running prerequisite %s for %s" % (
                             prereq_program, program))
                         return {

@@ -2516,13 +2516,9 @@ class AgentSession:
 
     def get_all_failed_commands(self):
         """
-        Get all commands that were attempted and FAILED (for exact-duplicate loop detection).
-
-        Only exact matches are meaningful here — we only want to catch the case where
-        the same command is retried verbatim after failing.  The 80%-overlap heuristic
-        is NOT applied to failed commands because partial similarity in failed attempts
-        is too noisy (e.g., two different recovery strategies that share the same data
-        file would incorrectly be flagged as duplicates).
+        Get all commands that were attempted and FAILED.  Used by tests only:
+        is_duplicate_command finds a repeated failure with
+        command_builder.failed_before, which counts the same records.
 
         Returns:
             list of tuples: [(cycle_number, normalized_command), ...]
@@ -2569,6 +2565,8 @@ class AgentSession:
         Two-tier check:
           1. Exact match against ALL previous commands — both successful AND failed.
              An exact repeated failure is always a loop; stop it immediately.
+             A failed command is also matched when only its output
+             prefix differs (the builder gives a retry a new one).
           2. 80%-token-overlap heuristic against SUCCESSFUL commands only.
              This catches semantically equivalent successful runs (same program,
              same core params, minor path differences) without generating false
@@ -2591,13 +2589,21 @@ class AgentSession:
         # ── Tier 1: exact match against ALL commands (success AND failure) ───
         # This catches the common loop pattern where the LLM retries an identical
         # command after a failure (e.g., missing required file, unrecognised param).
-        all_failed = self.get_all_failed_commands()
-        failed_nums = {cn for cn, _ in all_failed}
-        for cycle_num, norm_cmd in self.get_all_commands() + all_failed:
+        for cycle_num, norm_cmd in self.get_all_commands():
             if not norm_cmd:
                 continue
             if norm_cmd == norm_new:
-                return True, cycle_num, (cycle_num in failed_nums)
+                return True, cycle_num, False
+
+        # (the failed commands: the same command, or one that is built
+        # again unchanged and has a new output prefix)
+        try:
+            from libtbx.langchain.agent.command_builder import failed_before
+        except ImportError:
+            from agent.command_builder import failed_before
+        record = failed_before(norm_new, self.data["cycles"])
+        if record is not None:
+            return True, record.get("cycle_number", 0), True
 
         # ── Tier 2: 80%-overlap heuristic against SUCCESSFUL commands only ───
         # Extract program name from new command

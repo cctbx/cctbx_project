@@ -20,6 +20,7 @@ Pipeline:
 from __future__ import absolute_import, division, print_function
 
 import fnmatch
+import ntpath
 import os
 import re
 import shlex
@@ -44,6 +45,11 @@ assert Tuple is not None
 
 # Import registry for YAML access
 from libtbx.langchain.agent.program_registry import ProgramRegistry
+
+try:
+  from libtbx.langchain.agent.raw_advice_scanner import without_file_names
+except ImportError:
+  from agent.raw_advice_scanner import without_file_names
 
 
 # =============================================================================
@@ -330,6 +336,14 @@ class CommandContext:
   # that declared that capability.
   client_capabilities: Optional[List[str]] = None
 
+  # The client's answer to "do the user's own words ask for new R-free
+  # flags" (session_info, protocol 13; asks_for_new_rfree_flags(), which
+  # gives False or no answer).  True or False; None when the client did
+  # not send it.  The decision on new
+  # flags for a data file that has flags reads it (_apply_invariants).
+  # Appended at the END for positional-construction compatibility.
+  user_requested_new_rfree_flags: Optional[bool] = None
+
   @classmethod
   def from_state(cls, state: dict) -> 'CommandContext':
     """
@@ -423,6 +437,8 @@ class CommandContext:
       input_mtz_has_rfree=session_info.get("input_mtz_has_rfree"),
       # v120.2: per-file R-free map for the actually-selected data MTZ.
       mtz_rfree_map=session_info.get("mtz_rfree_map"),
+      user_requested_new_rfree_flags=session_info.get(
+        "user_requested_new_rfree_flags"),
     )
 
   def _log(self, msg: str):
@@ -489,6 +505,70 @@ def _phil_true(value):
   bool
   """
   return str(value).strip().lower() in ("true", "yes", "on", "1")
+
+
+def _file_of_the_data_slot(files):
+  """
+  Return the file in the data slot of a command's files: data_mtz,
+  else hkl_file, else data; the first of a list.
+
+  Parameters
+  ----------
+  files : dict
+      The files of the command by slot.
+
+  Returns
+  -------
+  str or None
+  """
+  selected = files.get("data_mtz") or files.get("hkl_file") or \
+    files.get("data")
+  if isinstance(selected, (list, tuple)):
+    selected = selected[0] if selected else None
+  return selected
+
+
+def asks_for_new_rfree_flags(text):
+  """Say whether a text leaves the R-free flags alone, as far as that
+  can be said without reading what it wants.
+
+  For the user's own words, as the client has them: the client sends
+  the answer to the server (session_info
+  "user_requested_new_rfree_flags").  The rewritten advice and the
+  directives are the language model's reading and are not for this
+  function.
+
+  Only one thing is decided here: a text that does not speak of R-free
+  flags or of a test set at all asks for no new ones.  A text that
+  does speak of them gets no answer, whatever it says of them: what
+  it wants is then left to the directives, as before.  The words that
+  count are the pattern "topic" of knowledge/programs.yaml
+  (phenix.refine, strategy_flags, generate_rfree_flags,
+  user_request), looked for in lower case outside the names of files.
+
+  Parameters
+  ----------
+  text : str
+    The user's own words.
+
+  Returns
+  -------
+  bool or None
+    False when the text does not speak of the flags (also for a text
+    that is empty or no string).  None when it does, and when the
+    pattern cannot be read: the caller then has no answer, and the
+    directives decide.  Never True.
+  """
+  if not isinstance(text, str) or not text.strip():
+    return False
+  try:
+    entry = (ProgramRegistry().get_strategy_flags("phenix.refine") or {}
+             ).get("generate_rfree_flags") or {}
+    topic = re.compile(entry["user_request"]["topic"])
+    words = " ".join(without_file_names(text).lower().split())
+    return None if topic.search(words) else False
+  except Exception:
+    return None
 
 
 def _whole_number(value):
@@ -694,6 +774,127 @@ def _is_data_label_key(key):
   return False
 
 
+# The entries of the client's best files that give a file as a ligand
+# (workflow_state.ligand_hints_of reads the same three for the file
+# categories, by the name without folders).
+_LIGAND_BEST_FILE_KEYS = ("ligand", "ligand_cif", "ligand_pdb")
+
+
+def _ligand_hint_paths(best_files):
+  """
+  Return the paths that the client's best files give as ligands.
+
+  Parameters
+  ----------
+  best_files : dict or None
+      Category -> path, or list of paths.
+
+  Returns
+  -------
+  list of str
+      The paths as the client gave them; empty with no best files.
+  """
+  paths = []
+  for key in _LIGAND_BEST_FILE_KEYS:
+    value = (best_files or {}).get(key)
+    if isinstance(value, (list, tuple)):
+      paths.extend(v for v in value if v)
+    elif value:
+      paths.append(value)
+  return paths
+
+
+def _path_parts(path):
+  """The folders and the name of a path, with "/" or "\\" between
+  them (ntpath: it reads both on every platform).  Empty parts and
+  "." are left out and "x/.." is taken out; a ".." that has no folder
+  before it is dropped (the folder it stands for is not known here).
+  A drive is a part of its own, in lower case."""
+  drive, rest = ntpath.splitdrive(ntpath.normpath(path or ""))
+  parts = [part for part in rest.split("\\")
+           if part not in ("", ".", "..")]
+  return ([drive.lower()] if drive else []) + parts
+
+
+def _path_is_absolute(path):
+  """Say whether a path starts at a root ("/", "\\" or a drive)."""
+  return bool(re.match(r"[/\\]|[A-Za-z]:", path or ""))
+
+
+def _hint_names_file(hint, path):
+  """
+  Say whether a best-files entry stands for a file of the session.
+
+  Two paths that both start at a root must be the same path.  If one
+  of them does not (an entry, or a file of the session, may come
+  without its first folders), one must be the end of the other from
+  a folder boundary on.  The name alone is not enough when both come
+  with different folders: /ligands/NAD.pdb does not stand for
+  /models/NAD.pdb.
+
+  Parameters
+  ----------
+  hint : str or None
+      A path from the client's best files.
+  path : str
+      A file of the session.
+
+  Returns
+  -------
+  bool
+  """
+  a, b = _path_parts(hint), _path_parts(path)
+  if not a or not b:
+    return False
+  if _path_is_absolute(hint) and _path_is_absolute(path):
+    return a == b
+  n = min(len(a), len(b))
+  return a[-n:] == b[-n:]
+
+
+def _misled_by_hint_name(path, hints, files):
+  """
+  Say whether a file has only the NAME of a file that the client's
+  best files give as a ligand: an entry has its name, no entry
+  stands for it, and an entry of that name does stand for another
+  file of the session.  The file categories take the
+  client's hint by the name without folders, so such a file is in the
+  category "ligand" without being one.
+
+  If no entry of that name stands for a file of the session by its
+  path (the hinted file is not there, or its path is spelled in a way
+  that _hint_names_file does not follow), nothing is said against the
+  file: the name decides, as it did before.  An entry without folders
+  stands for every file of that name, so it says nothing against any
+  of them.
+
+  Parameters
+  ----------
+  path : str
+      A file of the session.
+  hints : list of str
+      The paths from _ligand_hint_paths.
+  files : list of str
+      The files of the session.
+
+  Returns
+  -------
+  bool
+  """
+  name = (_path_parts(path) or [""])[-1]
+  same_name = [hint for hint in hints
+               if (_path_parts(hint) or [None])[-1] == name]
+  if not same_name:
+    return False
+  if any(_hint_names_file(hint, path) for hint in same_name):
+    return False
+  # (the name is looked at first: the comparison of the paths costs
+  # more, and a session can have many files)
+  return any(_hint_names_file(hint, f)
+             for f in files or () if ntpath.basename(f) == name
+             for hint in same_name)
+
+
 class CommandBuilder:
   """
     Single entry point for all command generation.
@@ -853,7 +1054,9 @@ class CommandBuilder:
     # What the last build() has to tell the user (get_user_notes())
     self._user_notes = []
     # The settings the last build() removed, as (kind, key, value), and
-    # ("generate", program, locked file) when it decided that no new
+    # ("generate", program, the file that has the flags: the locked
+    # file, or the data file when the user's own words do not ask for
+    # new ones) when it decided that no new
     # R-free flags are made (without_removed_settings())
     self._removed_settings = []
 
@@ -887,7 +1090,8 @@ class CommandBuilder:
     (a part of them: the advice step can keep only the first label of a
     list); a request for new R-free flags written as a PHIL path (the
     paths the registry matches to generate_rfree_flags, with a value
-    PHIL reads as true, or Auto), when build() decided for a locked file that
+    PHIL reads as true, or Auto), when build() decided for a locked file,
+    or for a data file with flags on the user's own "no", that
     none are made: the user is told (get_user_notes()).  Another value
     stays: it was not judged here.  What build() put in the command
     stays, also a label it filled in for the locked file.
@@ -921,7 +1125,11 @@ class CommandBuilder:
           note = ("%s=%s was not used: the R-free flags of this session "
                   "are in %s, and no new ones are made"
                   % (key, value, removed[2]))
-          if note not in self._user_notes:
+          # (build() may have told the user already that a setting
+          # for new flags was not used)
+          if note not in self._user_notes and not [
+              told for told in self._user_notes
+              if told.startswith("No new R-free flags are made")]:
             self._user_notes.append(note)
         return ""
       command = pattern.sub(repeat, command)
@@ -1250,10 +1458,7 @@ class CommandBuilder:
     def _data_file(_files):
       # the file the program reads its observations from: data_mtz, else
       # hkl_file, else data; the first of a list
-      _f = (_files.get("data_mtz") or _files.get("hkl_file")
-            or _files.get("data"))
-      if isinstance(_f, (list, tuple)):
-        _f = _f[0] if _f else None
+      _f = _file_of_the_data_slot(_files)
       return os.path.abspath(str(_f)) if _f else None
     # 1.4 Data a program wrote with the model stay with the model.
     # Observation labels in the strategy were made for the file first
@@ -2733,6 +2938,17 @@ class CommandBuilder:
         if any(os.path.basename(e).lower() == fbn for e in user_excl):
           self._log(context, "BUILD: file_preference exclude removed (cat): %s" % os.path.basename(f))
           return True
+      # On the server a PDB file that has only the name of a file the
+      # client gives as a ligand is in the category "ligand" (the
+      # categories take the hint by the name without folders): it is
+      # not taken for the ligand slot.
+      if (input_name == "ligand" and not context.files_local
+          and f.lower().endswith('.pdb')
+          and _misled_by_hint_name(
+            f, _ligand_hint_paths(context.best_files), available_files)):
+        self._log(context, "BUILD: Left out of the ligand slot (it has "
+            "only the name of the client's ligand file): %s" % f)
+        return True
       return False
 
     def find_in_categories(categories, prefer_subs=None):
@@ -2982,27 +3198,28 @@ class CommandBuilder:
     # On the server the client's files cannot be read, so the guard
     # above cannot run.  There a PDB file goes into the ligand slot only
     # if it is known to be a ligand: it is in the category "ligand" (by
-    # its name; a fitted ligand is there too), or the client's best
-    # files give it as a ligand (ligand_hints_of: by the name without
-    # folders, as for the categories, which take the hint only for a
-    # file that has no other category).  Any other PDB file is left
-    # out (the input model was given to phenix.ligandfit as the ligand
-    # when a fit was asked for and no ligand file was there).
+    # its name; a fitted ligand is there too), or an entry of the
+    # client's best files has its name.  A file that has only the name
+    # of another file that the best files give is not known by either
+    # when that other file is among the session's files
+    # (_misled_by_hint_name).
+    # Any other PDB file is left out (the input model was given to
+    # phenix.ligandfit as the ligand when a fit was asked for and no
+    # ligand file was there).
     if (input_name == "ligand" and '.pdb' in extensions
         and not context.files_local):
-      try:
-        from libtbx.langchain.agent.workflow_state import ligand_hints_of
-      except ImportError:
-        from agent.workflow_state import ligand_hints_of
       known_ligands = set(
         (context.categorized_files or {}).get("ligand") or [])
-      hinted = ligand_hints_of(context.best_files) or ()
+      hints = _ligand_hint_paths(context.best_files)
       filtered = []
       for f in candidates:
-        if (f.lower().endswith('.pdb') and f not in known_ligands
-            and os.path.basename(f) not in hinted):
+        known = ((f in known_ligands
+                  or any(os.path.basename(hint) == os.path.basename(f)
+                         for hint in hints))
+                 and not _misled_by_hint_name(f, hints, available_files))
+        if f.lower().endswith('.pdb') and not known:
           self._log(context, "BUILD: Left out of the ligand slot (not "
-              "known to be a ligand): %s" % os.path.basename(f))
+              "known to be a ligand): %s" % f)
           continue
         filtered.append(f)
       candidates = filtered
@@ -3341,19 +3558,23 @@ class CommandBuilder:
     return strategy
 
   def _generate_output_prefix(self, program: str, context: CommandContext) -> str:
-    """Generate unique output prefix based on history."""
+    """Generate unique output prefix based on history.
+
+    The number is one more than the number of successful runs of the
+    program, and it is raised until no earlier command of the program,
+    successful or not, has that prefix: a failed run has left its log
+    file under its prefix, and the program does not start when a file
+    of its output exists already.
+    """
     if program == "phenix.refine":
       prefix_base = "refine"
-      matching_runs = [h for h in context.history
-             if isinstance(h, dict) and
-             h.get("program") == "phenix.refine" and
-             str(h.get("result", "")).startswith("SUCCESS")]
     else:  # phenix.real_space_refine
       prefix_base = "rsr"
-      matching_runs = [h for h in context.history
-             if isinstance(h, dict) and
-             h.get("program") == "phenix.real_space_refine" and
-             str(h.get("result", "")).startswith("SUCCESS")]
+    earlier_runs = [h for h in context.history
+           if isinstance(h, dict) and
+           h.get("program") == program]
+    matching_runs = [h for h in earlier_runs
+           if str(h.get("result", "")).startswith("SUCCESS")]
 
     run_count = len(matching_runs)
     next_number = run_count + 1
@@ -3362,6 +3583,12 @@ class CommandBuilder:
       cycle_nums = [str(h.get("cycle_number", "?")) for h in matching_runs]
       self._log(context, "BUILD: Found %d previous %s runs in cycles: %s" % (
         run_count, program, ", ".join(cycle_nums)))
+
+    used_prefixes = set()
+    for h in earlier_runs:
+      used_prefixes.update(output_prefixes(h.get("command") or ""))
+    while "%s_%03d" % (prefix_base, next_number) in used_prefixes:
+      next_number += 1
 
     prefix = "%s_%03d" % (prefix_base, next_number)
     self._log(context, "BUILD: output_prefix=%s" % prefix)
@@ -4269,10 +4496,7 @@ class CommandBuilder:
       # list), else "data".
       _locked_selected = False
       if context.rfree_mtz:
-        _sel = files.get("data_mtz") or files.get("hkl_file") or \
-          files.get("data")
-        if isinstance(_sel, (list, tuple)):
-          _sel = _sel[0] if _sel else None
+        _sel = _file_of_the_data_slot(files)
         if _sel and os.path.abspath(str(_sel)) == \
             os.path.abspath(str(context.rfree_mtz)):
           _locked_selected = True
@@ -4294,7 +4518,15 @@ class CommandBuilder:
       # The user's own request for a new test set (a directive's setting
       # for phenix.refine) is kept while no file is locked, as it was
       # before the per-file map reached this decision.
+      # Where the client says that the user's own words do not speak
+      # of R-free flags (user_requested_new_rfree_flags False), no new
+      # flags are asked for: a directive is the language model's
+      # reading of the advice, and it sets generate_rfree_flags also
+      # when the user said nothing of R-free flags.  A client that
+      # sends anything else gets the directive read as before.
       _asked = False
+      _said_nothing = not context.rfree_mtz and getattr(
+        context, "user_requested_new_rfree_flags", None) is False
       if not context.rfree_mtz and isinstance(context.directives, dict):
         # the program's own settings come before "default", as in
         # _build_strategy
@@ -4317,10 +4549,36 @@ class CommandBuilder:
           if _values:
             _asked = _phil_true(_values[0])
             break
+      _unasked_setting = False
+      if _said_nothing:
+        # (a setting for new flags that the user's words do not ask
+        # for, in the directives or the strategy)
+        _unasked_setting = _asked or any(
+          (_phil_true(strategy.get(_key))
+           or str(strategy.get(_key)).strip().lower() == "auto") and (
+            _key == "generate_rfree_flags"
+            or self._registry.strategy_flag_for_dotted_key(
+              program, _key) == "generate_rfree_flags")
+          for _key in strategy if isinstance(_key, str))
+        _asked = False
 
       if rfree_state is True and not _asked:
         # Positive evidence flags already exist (locked, or detected in the
         # selected data MTZ) — never generate; strip any the LLM/hints set.
+        _data = _file_of_the_data_slot(files)
+        if _unasked_setting:
+          note = ("No new R-free flags are made: %s has R-free flags, and "
+                  "the request did not ask for new ones (a setting for new "
+                  "flags was not used)"
+                  % os.path.basename(str(_data or "the data file")))
+          if note not in self._user_notes:
+            self._user_notes.append(note)
+          self._log(context, "BUILD: %s" % note)
+        if _said_nothing:
+          # (the advice step after build() can add the setting again,
+          # from the rewritten advice: without_removed_settings())
+          self._removed_settings.append(
+            ("generate", program, str(_data or "the data file")))
         if context.rfree_mtz:
           # (the user's advice is added to the command after build(),
           # and can ask for new flags too: without_removed_settings())
@@ -4350,7 +4608,7 @@ class CommandBuilder:
           strategy["generate_rfree_flags"] = True
           _detail = ("input confirmed to have no R-free flags"
                      if rfree_state is False
-                     else "the user asked for new flags" if _asked
+                     else "a directive asks for new flags" if _asked
                      else "R-free status undetermined and no rfree_mtz locked")
           self._log(context,
               "BUILD: First refinement - will generate "
@@ -4577,6 +4835,128 @@ class CommandBuilder:
 # =============================================================================
 
 _builder_instance = None
+
+# The output prefix setting of a command, under any of its names
+# (prefix=, output.prefix=, output_prefix=), with its value
+_OUTPUT_PREFIX_SETTING = re.compile(
+    r"""(?:^|\s)[\w.]*prefix=(?:"([^"]*)"|'([^']*)'|(\S*))""")
+
+
+def output_prefixes(command):
+    """
+    Return the output prefixes that a command sets.
+
+    Parameters
+    ----------
+    command : str
+        A command line.
+
+    Returns
+    -------
+    set of str
+    """
+    return set(value for values in
+               _OUTPUT_PREFIX_SETTING.findall(str(command))
+               for value in values if value)
+
+
+def without_output_prefix(command):
+    """
+    Return a command without its output prefix setting, with single
+    spaces between its words.
+
+    The builder gives a refinement after a failed one a new output
+    prefix (_generate_output_prefix), so a command that is built again
+    unchanged differs from the failed one in that setting alone.
+
+    Parameters
+    ----------
+    command : str
+        A command line.
+
+    Returns
+    -------
+    str
+    """
+    return " ".join(_OUTPUT_PREFIX_SETTING.sub(" ", str(command)).split())
+
+
+def failed_before(command, history):
+    """
+    Return the record of the failed cycle that a command repeats, if
+    there is one.  The one test of the guards against repeating a
+    failed command (session.is_duplicate_command, the validation step
+    and the fallback of graph_nodes).
+
+    A command repeats a failed one when the two are the same, or the
+    same apart from the output prefix.  Where the message of the
+    failure says that an output file exists already and names the
+    prefix of the failed command (_prefix_was_in_use), the prefix was
+    the fault, and only the same command with the same prefix is a
+    repeat.
+
+    Parameters
+    ----------
+    command : str or None
+        The new command.
+    history : list
+        The records of the earlier cycles (dict, with "program",
+        "command" and "result" or "status").  No failed command: a
+        record whose result starts with SUCCESS, one without a command
+        or a result, and one whose program is empty or CRASH.
+
+    Returns
+    -------
+    dict or None
+    """
+    if not command:
+        return None
+    exact = " ".join(str(command).split())
+    apart_from_prefix = without_output_prefix(command)
+    for record in history or []:
+        if not isinstance(record, dict) or not record.get("command") \
+                or record.get("program", "") in ("CRASH", ""):
+            continue
+        result = str(record.get("result") or record.get("status") or "")
+        if not result or result.startswith("SUCCESS"):
+            continue
+        earlier = str(record["command"])
+        if " ".join(earlier.split()) == exact:
+            return record
+        if without_output_prefix(earlier) == apart_from_prefix \
+                and not _prefix_was_in_use(record, result):
+            return record
+    return None
+
+
+def _prefix_was_in_use(record, result):
+    """
+    Say whether a failed cycle stopped because a file of its output
+    prefix was there already: its message has the words the program's
+    output_prefix entry of programs.yaml gives (in_use_message), and
+    names the prefix of its command.
+
+    Parameters
+    ----------
+    record : dict
+        The record of the failed cycle ("program", "command").
+    result : str
+        The message of the failure.
+
+    Returns
+    -------
+    bool
+    """
+    try:
+        entry = (ProgramRegistry().get_strategy_flags(record.get("program"))
+                 or {}).get("output_prefix") or {}
+        message = entry.get("in_use_message")
+        return bool(message) and re.search(message, result) is not None \
+            and any(prefix in result
+                    for prefix in output_prefixes(record["command"]))
+    except Exception:
+        return False
+
 
 def get_command_builder() -> CommandBuilder:
   """Get singleton CommandBuilder instance."""

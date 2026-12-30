@@ -1627,10 +1627,23 @@ phenix.refine:
       flag: "xray_data.r_free_flags.generate={value}"
       type: boolean
       hint: "Only set True on first refinement when no R-free flags exist"
+      # Whether the user's own words speak of R-free flags or a test
+      # set at all (command_builder.asks_for_new_rfree_flags; the
+      # client sends the answer as session_info
+      # user_requested_new_rfree_flags).  Read in lower case, outside
+      # the names of files.  A text without these words asks for no
+      # new flags; one with them gets no answer, and the directives
+      # decide.
+      user_request:
+        topic: '(?<![a-z])r[-_ ]?free|(?<![a-z])free[-_ ]?r(?![a-z])|(?<![a-z])flags?(?![a-z])|cross[- ]?validation|(?<![a-z])(test|free|validation)[-_ ]?(sets?|reflections)(?![a-z])|free[-_ ]?r[-_ ]?flags?(?![a-z])|(?<![a-z])test[-_ ]?(subset|split|fraction)s?(?![a-z])|(?<![a-z])for (testing|validation)(?![a-z])|(?<![a-z])hold[-_ ]?out(?![a-z])|working[-/ ]test(?![a-z])'
     output_prefix:
       flag: "output.prefix={value}"
       type: string
       hint: "Use short prefix to avoid long filenames (e.g., refine_001)"
+      # The words of the failure when a file of this prefix is there
+      # already (command_builder.failed_before: the same command with
+      # a new prefix is then no repeat of the failure).
+      in_use_message: '(?i)exists already|already exists'
     cycles:
       flag: "main.number_of_macro_cycles={value}"
       type: int
@@ -1842,6 +1855,10 @@ phenix.real_space_refine:
       flag: "output.prefix={value}"
       type: string
       hint: "Use short prefix to avoid long filenames (e.g., rsr_001)"
+      # The words of the failure when a file of this prefix is there
+      # already (command_builder.failed_before: the same command with
+      # a new prefix is then no repeat of the failure).
+      in_use_message: '(?i)exists already|already exists'
     resolution:
       flag: "resolution={value}"
       type: float

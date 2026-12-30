@@ -177,6 +177,69 @@ def observation_arrays(mtz_path):
         return []
 
 
+def ambiguous_data_message(mtz_path, parameter):
+    """
+    What a program writes when it cannot choose the data of a file.
+
+    Parameters
+    ----------
+    mtz_path : str
+        The reflection file.
+    parameter : str
+        The program's parameter for the labels of the data, with its
+        scope (phenix.xtriage: scaling.input.xray_data.obs_labels).
+
+    Returns
+    -------
+    str or None
+        The text iotbx writes when it finds several equally suitable
+        arrays of observations in the file: the message, the list of
+        possible choices (file:labels) and the line that names the
+        parameter.  None if iotbx chooses an array itself, if the file
+        is not there, cannot be read or has no unit cell or space
+        group, and without cctbx.
+
+    Notes
+    -----
+    iotbx is asked as phenix.xtriage asks it: with the symmetry of the
+    file, which the program wants before it selects the data, then
+    get_xray_data with no labels and arrays of zeros left out.  So
+    there is a text exactly where phenix.xtriage, run on the file
+    alone, would stop with it.
+    """
+    try:
+        from iotbx import crystal_symmetry_from_any
+        from iotbx import reflection_file_utils
+        from libtbx.utils import Sorry
+        from io import StringIO
+    except ImportError:
+        return None
+    scope, _, name = str(parameter).rpartition(".")
+    written = StringIO()
+    try:
+        symmetry = crystal_symmetry_from_any.extract_from(
+            file_name=str(mtz_path))
+        if symmetry is None or symmetry.unit_cell() is None \
+                or symmetry.space_group_info() is None:
+            return None
+        server = reflection_file_utils.reflection_file_server(
+            crystal_symmetry=symmetry, force_symmetry=True,
+            reflection_files=[], err=written)
+        server.get_xray_data(
+            file_name=str(mtz_path), labels=None, ignore_all_zeros=True,
+            parameter_scope=scope, parameter_name=name)
+    except Sorry as e:
+        # (iotbx has other stops, a file with no data among them: only
+        # the one with a list of choices is the tie)
+        text = written.getvalue()
+        if "Possible choices:" in text:
+            return text + "\nSorry: %s\n" % e
+        return None
+    except Exception:
+        return None
+    return None
+
+
 def rfree_map_for_files(paths):
     """Whether each MTZ file of a list has R-free flags, by path.
 
