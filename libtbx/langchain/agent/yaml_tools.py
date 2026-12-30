@@ -410,6 +410,9 @@ def _validate_programs(data):
         'gui_app_id_cryoem',    # Cryo-EM variant app_id (if different from gui_app_id)
         'stop_directive_patterns',  # Regex patterns for stop-condition parsing
         'ambiguous_bare_parameters',  # Words ambiguous without a scope
+        'keep_locked_rfree_data',  # Named data gives way to the R-free lock
+        'locked_rfree_data_as',  # Slot for the R-free lock beside named data
+        'locked_rfree_data_settings',  # Strategy flags given with that slot
         'requires_full_map',    # Program needs full map, not half-maps
         # Log detection and command builder fields
         'log_detection',        # Markers for detecting program output in logs
@@ -628,6 +631,60 @@ def _validate_programs(data):
                 isinstance(words, list)
                 and all(isinstance(w, str) for w in words)):
             issues.append(('error', "Program '%s' ambiguous_bare_parameters must be a list of words" % prog_name))
+
+        # Validate keep_locked_rfree_data: true or false
+        # (an empty value is not one of the two: it would turn the
+        # setting off without a word)
+        if 'keep_locked_rfree_data' in prog_def and not isinstance(
+                prog_def['keep_locked_rfree_data'], bool):
+            issues.append(('error', "Program '%s' keep_locked_rfree_data must be true or false" % prog_name))
+
+        # Validate locked_rfree_data_as: one of the program's own
+        # input slots, which takes one file and is not a slot the data
+        # file is in (the names of _LOCKED_DATA_SLOTS in
+        # agent/command_builder.py), for a program that does not put
+        # the locked file in place of the named one.
+        if 'locked_rfree_data_as' in prog_def:
+            _slot = prog_def['locked_rfree_data_as']
+            _inputs = prog_def.get('inputs')
+            if not isinstance(_inputs, dict):
+                _inputs = {}
+            _slot_def = None
+            for _group in ('required', 'optional'):
+                _slots = _inputs.get(_group)
+                if not isinstance(_slots, dict):
+                    continue
+                if isinstance(_slot, str) and _slot in _slots:
+                    _slot_def = _slots[_slot]
+                    if not isinstance(_slot_def, dict):
+                        _slot_def = {}
+            if _slot_def is None:
+                issues.append(('error', "Program '%s' locked_rfree_data_as must name one of its input slots" % prog_name))
+            elif _slot in ('data_mtz', 'hkl_file', 'data'):
+                issues.append(('error', "Program '%s' locked_rfree_data_as must not name a data slot" % prog_name))
+            elif (_slot_def.get('multiple')
+                    or _slot_def.get('multiple_with_capability')):
+                issues.append(('error', "Program '%s' locked_rfree_data_as must name a slot that takes one file" % prog_name))
+            if prog_def.get('keep_locked_rfree_data') is True:
+                issues.append(('error', "Program '%s' locked_rfree_data_as is not for a program with keep_locked_rfree_data: true" % prog_name))
+
+        # Validate locked_rfree_data_settings: strategy flags of the
+        # program with their values, for a program that names a slot
+        # for the locked file.
+        if 'locked_rfree_data_settings' in prog_def:
+            _settings = prog_def['locked_rfree_data_settings']
+            _flags = prog_def.get('strategy_flags')
+            if not isinstance(_flags, dict):
+                _flags = {}
+            _are_flags = isinstance(_settings, dict)
+            if _are_flags:
+                for _key in _settings:
+                    if _key not in _flags:
+                        _are_flags = False
+            if not _are_flags:
+                issues.append(('error', "Program '%s' locked_rfree_data_settings must map strategy flags of the program to values" % prog_name))
+            if 'locked_rfree_data_as' not in prog_def:
+                issues.append(('error', "Program '%s' locked_rfree_data_settings is only for a program with locked_rfree_data_as" % prog_name))
 
         # Check command template
         command = prog_def.get('command', {})

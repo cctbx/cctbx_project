@@ -6450,7 +6450,72 @@ When building commands, files are selected in this order:
 Two coordinated steps in `command_builder.py` keep the refine data file and the
 generate decision consistent with the locked R-free MTZ:
 
-- **F2 — reconcile the data slot to the lock.**  In `build()`, after
+- **F2 — reconcile the data slot to the lock.**  For the programs with
+  `keep_locked_rfree_data: true` in `programs.yaml`: `phenix.refine`.
+  Any other program keeps a data file that is named for it.
+  `phenix.autobuild`, which refines the model it builds, keeps the
+  named file too (before, it was run on that file alone, without the
+  session's R-free flags) and gets the locked file beside it, in the
+  slot named by `locked_rfree_data_as` (`refinement_file`,
+  `refinement_file=`; `_give_locked_file_beside_data`): AutoBuild
+  merges the two files, with the phases of the data file and the
+  R-free flags of the file for refinement, so a named file that
+  carries phases stays their source.  AutoBuild refines against the
+  file for refinement: its observations are used with its flags, and
+  labels set for the data file are not checked against it.  With the
+  locked file the builder gives the settings that the entry names for
+  it (`locked_rfree_data_settings`: `refinement_data=original`), so
+  that AutoBuild refines against the original observations of the
+  file for refinement and not the filtered amplitudes that
+  `phenix.refine` wrote into it; a `refinement_data` that the command
+  has already stays.  A locked file named `*_refine_data.mtz`
+  (AutoBuild, AutoSol or `phenix.predict_and_build` wrote it, and
+  it was locked before any `phenix.refine` ran) is given without
+  that setting: it may have no record of its original data, and
+  AutoBuild stops if asked for them.  A locked file that was asked
+  for as the file for refinement gets the setting as one that the
+  builder put there.  The user is told which file the observations
+  and the R-free flags are read from.  The rest
+  of the command is as it was: a recovery setting stored for the
+  locked file (`use_hl_if_present=False`) is for it as the data file
+  and is not added for it here (`_apply_recovery_strategies`).  The
+  user is told.  A file asked for in that slot by name
+  stays, and the user is told that the R-free flags are not those of
+  the session.  `CommandBuilder` never fills the slot by its own
+  choice (`auto_fill: false`; the older `TemplateBuilder`, which the
+  agent does not build its commands with, does not read that key).
+  Where the locked file is found to be gone (it is not on disk, with
+  its folder or without, and the named data file is) and a data file
+  is named,
+  `phenix.autobuild` gets the command for the data file alone, as
+  before, and the user is told that the R-free flags are read from
+  the data file.  For the other cases a locked file that is gone is
+  not put in
+  (`_locked_file_is_gone`): where the files are the agent's own,
+  another file of the command, or else a file of the session, is on
+  disk and the locked file is not (the locked file can be the
+  command's only file, where it takes the place of the one data file
+  of the session: `phenix.xtriage` with no sequence),
+  no command is built and the reason names the locked file (on the
+  server, and where no other file of the command and no file of the
+  session is found on this disk, the locked file is taken to be
+  there, as before).  This holds however the files were chosen:
+  for a data file that was named, and where the builder puts the
+  locked file in a data slot by itself (the rules-only path; the
+  fallback after three failed builds, which then stops with the reason
+  and does not build the command with the file that is gone).  Which
+  of the chosen files is the locked one is told by the file a path
+  leads to on the disk (realpath), not by the text of the path, and a
+  file that is on disk is never the one that is gone.  The locked
+  file counts as gone only where its own folder is on this disk: a
+  server can see a client's input files and not its session folder,
+  and then nothing is known of the locked file, as before.  A session
+  folder that was moved: a data file named for the command that is on
+  disk and has the locked file's name is taken for the locked file in
+  its new place (`_locked_file_named_where_it_moved`); it stays the
+  data file and the user is told.  Where no such file is named, the
+  moved folder is not followed.
+  In `build()`, after
   `_select_files` and before `_apply_invariants`, if `rfree_mtz` is locked and the
   data slot holds a *different* file, the slot is reset to the locked MTZ,
   whatever `_input_mtz_rfree_state` says of that file.  For a file it reports
