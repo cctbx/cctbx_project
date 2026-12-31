@@ -9395,6 +9395,34 @@ client); with names alone nothing changes.  Without it a live run of
 with the ligand." got the plan "Refine existing model", which has no
 ligand stage.
 
+**The user's own words.** The advice that these readers get can be a
+language model's rewrite of what the user wrote, and a rewrite can
+turn a refusal into a request ("fit ligand(s) into the density,
+excluding ATP.pdb" for "Do not fit "ATP.pdb" into the density."); in
+a run without a language model it has the headings of the raw advice
+("User instructions:"), and the sentence right after a colon is no
+plain refusal.  So the directive extractor also asks the user's own
+words (`users_own_words`: the raw advice without its headings and
+without a README): where every sentence of them plainly refuses the
+fit (`only_declines_a_ligand_fit`), `phenix.ligandfit` is put on the
+skip list whatever the advice says.  A refusal that names one ligand
+or file ("Do not fit ADP.") counts, as it does for the reader of the
+advice: no other ligand is then fitted either.  Words that say more
+("Do not fit ATP. Use NAD instead.", "Do not fit the ligand. Refine
+the model.", "Don't just skip ligand fitting.") decide nothing
+here: the advice is read as above (so, without a language model, a
+refusal right after the heading is still lost where other sentences
+follow it).  Where the language model is not asked (a blank or
+short advice) or its call fails or brings no reply,
+`extract_directives` gives the directives of the rules
+for such words (`_rules_where_the_fit_is_refused`), not nothing, so
+that the refusal is not lost with the reply.  A README is not the
+user's words: the user's refusal stands where a README asks for a
+fit.  The headings are found as they are written, so a user who
+writes the heading of a README ("From README file:" on a line of
+its own after a blank line) has the words after it taken for a
+README.
+
 **Program coverage.** 23 PHENIX programs are registered. Notable gaps
 include `ensemble_refinement`, local map sharpening, `map_box`,
 `map_comparison`, and `superpose_models`. Deferred items I6
