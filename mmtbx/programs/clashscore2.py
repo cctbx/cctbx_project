@@ -117,12 +117,13 @@ Example:
     .help = Don't stop if restraints for a residue are missing. Those residues \
             get no hydrogens added, but their heavy atoms still take part in \
             the contact analysis. With or without this option, and also when \
-            the hydrogens of the input are kept, the clashes between two atoms \
-            of such a residue are not listed and not counted. The output \
-            names the residues and the number left out. Clashes within a \
-            single UNL residue are also excluded. Different unidentified \
-            ligands may share this name. Clashes with other residues and \
-            symmetry mates remain eligible.
+            the hydrogens of the input are kept, the overlaps between two \
+            atoms of such a residue are not listed and not scored: no bonds \
+            are known inside it, so bonded atoms come out as overlaps. The \
+            output names the residues and the number left out. Clashes \
+            within a single UNL residue are also excluded. Different \
+            unidentified ligands may share this name. Clashes with other \
+            residues and symmetry mates remain eligible.
 
   count_symmetry_clashes = False
     .type = bool

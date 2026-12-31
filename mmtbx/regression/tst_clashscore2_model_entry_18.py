@@ -6,6 +6,7 @@ from mmtbx.regression import tst_clashscore2_model_entry_7 as t7
 from mmtbx.regression import tst_clashscore2_model_entry_13 as t13
 from mmtbx.regression import tst_clashscore2_model_entry_15 as t15
 from mmtbx.regression import tst_clashscore2_model_entry_17 as t17
+from mmtbx.regression import tst_clashscore2_unbonded_h as h
 from mmtbx.regression import tst_clashscore2_unknown_element as x
 
 '''
@@ -61,7 +62,8 @@ def test_models_and_order(peptide):
     model, stats = t13.statistics_of(t6.two_models(body, body),
       use_hydrogens=True)
     clash = stats.clash()
-    assert [len(v) for v in clash.unknown_element_left_out.values()] == [1, 1]
+    assert [len(v) for v in
+      clash.clashes.unknown_element_left_out.values()] == [1, 1]
     assert clash.left_out_of_score["unknown_element"] == [x.unx_record]
     assert t13.after_score(t13.shown(stats))[1:] == ["  " + t17.sentence]
     out = StringIO()
@@ -72,7 +74,8 @@ def test_models_and_order(peptide):
     model_2, stats = t13.statistics_of(t6.two_models(peptide, body),
       use_hydrogens=True)
     clash = stats.clash()
-    assert [k.strip() for k in clash.unknown_element_left_out] == ["2"]
+    assert [k.strip() for k in clash.clashes.unknown_element_left_out
+      ] == ["2"]
     assert not hasattr(clash, "left_out_of_score")
     shown = t13.shown(stats)
     assert t13.after_score(shown) == [t13.score_line % "33.33"], shown
@@ -92,8 +95,7 @@ def test_models_and_order(peptide):
 
 if __name__ == "__main__":
   if t.data_available(validation=True):
-    peptide_model = t7.scored_copy(t.model_from_str(t.models[0][1]))
-    peptide_h = t7.rows(peptide_model).split("\n", 1)[1] + "TER\n"
+    peptide_h = h.peptide_with_h()
     test_molprobity(peptide_h)
     test_models_and_order(peptide_h)
     print("OK")

@@ -151,7 +151,7 @@ def test_text_and_json():
   lines = out.getvalue().splitlines()
   assert lines[1:] == [
     'Residues without restraints: FCO L 499',
-    '  clashes inside them, not listed and not counted: %d' % n,
+    '  overlaps inside them, not listed and not scored: %d' % n,
     '  no H are added to them: their clashes with other residues are '
     'incomplete'], lines
   data = json.loads(cs.as_JSON())
@@ -229,7 +229,7 @@ def test_program():
   FCO is cleared before the call): its line is on stderr, once.
   '''
   lines = ['Residues without restraints: FCO L 499',
-    '  clashes inside them, not listed and not counted: 9',
+    '  overlaps inside them, not listed and not scored: 9',
     '  no H are added to them: their clashes with other residues are '
     'incomplete']
   note = lines[0]

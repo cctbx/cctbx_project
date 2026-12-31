@@ -59,7 +59,7 @@ def test_program_goes_on(peptide):
       lines = out.splitlines()
       assert lines.count("clashscore = %.2f" % score) == 1, (label, lines)
       assert lines.count(line + name) == 1, (label, lines)
-      assert out.count("not scored") == 1, (label, out)
+      assert out.count("H or D not scored") == 1, (label, out)
       summary = summary_of(result)
       assert list(summary) == [""], (label, list(summary))
       assert summary[""]["hydrogens_left_out"] == [record], (label, summary)
@@ -75,7 +75,7 @@ def test_program_goes_on(peptide):
     # two MODELs
     body = unl_body(peptide)
     out, err, result = in_process(tmp, t6.two_models(body, body))
-    assert [l for l in out.splitlines() if "not scored" in l] == [
+    assert [l for l in out.splitlines() if "H or D not scored" in l] == [
       "MODEL %s " % k + line + "UNL B 1 H11" for k in ("   1", "   2")], out
     assert [v["hydrogens_left_out"] for v in summary_of(result).values()] \
       == [[unl_record]] * 2

@@ -96,8 +96,9 @@ def test_only_the_second_model():
     text = t13.shown(stats)
     detail = StringIO()
     clash.clashes.show_left_out(out=detail)
-  assert [k.strip() for k in clash.residues_without_restraints] == ["2"]
-  assert not hasattr(clash, "left_out_of_score")
+  assert [k.strip() for k in clash.clashes.residues_without_restraints
+    ] == ["2"]
+  t13.assert_nothing_left_out(clash)
   assert t13.after_score(text) == [t13.score_line % "33.33"], text
   assert "without restraints" not in text
   detail = detail.getvalue().splitlines()
@@ -105,8 +106,28 @@ def test_only_the_second_model():
   assert detail[0].split() == \
     "MODEL 2 Residues without restraints: UNL B 1".split(), detail
 
+def test_no_note_when_nothing_was_left_out():
+  """one UNL atom 30 A from the peptide: both clashscore lines of the
+  report without a note; the detail lines name the residue, once"""
+  with t.flag_off() as spy:
+    model, result, report, summary = molprobity_texts(t.pdb_str +
+      t13.unl("C", 2, 1, dz=30.) + "END\n")
+  assert spy.calls == [], spy.calls
+  score = "%.2f" % result.clashscore()
+  for text, line in ((report, "  " + t13.score_line % score),
+      (report, summary_line % " " + score), (summary, summary_line % " "
+      + score)):
+    assert "restraints" not in following(text, line, 1)[0], text
+  assert "contacts inside" not in report and "not scored:" not in summary
+  assert report.count("without restraints") == 1, report
+  assert following(report, "  Residues without restraints: UNL C 2", 1) == [
+    "    overlaps inside them, not listed and not scored: 0"], report
+  assert result.summarize().clashscore_left_out["residues"] == \
+    result.clashes.residues_without_restraints[""]
+
 if __name__ == "__main__":
   if t.data_available(validation=True):
     test_molprobity()
+    test_no_note_when_nothing_was_left_out()
     test_only_the_second_model()
     print("OK")

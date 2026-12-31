@@ -417,8 +417,9 @@ class molprobity(slots_getstate_setstate):
 
     make_header("Molprobity validation", out=out)
     self.model_statistics_geometry.show(log=out, prefix="  ", uppercase=False)
-    # reduce2 and probe2: the residues whose inner clashes are not counted,
-    # and the atoms of unknown element and the H that were not scored
+    # reduce2 and probe2: the residues without restraints, whose inner
+    # contacts are not scored, and the atoms of unknown element and the H
+    # that were not scored
     show_left_out = getattr(self.clashes, "show_left_out", None)
     if show_left_out is not None:
       show_left_out(out=out, prefix="  ")

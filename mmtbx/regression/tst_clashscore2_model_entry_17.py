@@ -1,15 +1,15 @@
 import pickle
 from mmtbx.regression import tst_clashscore2_model_entry as t
-from mmtbx.regression import tst_clashscore2_model_entry_7 as t7
 from mmtbx.regression import tst_clashscore2_model_entry_13 as t13
+from mmtbx.regression import tst_clashscore2_unbonded_h as h
 from mmtbx.regression import tst_clashscore2_unknown_element as x
 from mmtbx.validation import clashscore2
 
 '''
 With mmtbx.hydrogens.USE_OLD_REDUCE = False an atom of unknown element is
 not scored (tst_clashscore2_unknown_element.py). The model statistics say
-so: clash() has the atoms per MODEL (unknown_element_left_out),
-left_out_of_score has those of the MODEL the score is of, and show()
+so: the left_out_of_score of clash() has those of the MODEL the score is
+of (the clash object has them per MODEL), and show()
 counts them in the note under the clashscore, on a line of its own between
 the residues without restraints and the H. The note is there when such an
 atom is all that was left out. The data stays in the slim result, in a
@@ -21,13 +21,9 @@ MolProbity, several MODELs: tst_clashscore2_model_entry_18.py.
 sentence = "1 atom of unknown element not scored"
 
 def assert_left_out(clash):
-  assert clash.unknown_element_left_out == {"": [x.unx_record]}, (
-    clash.unknown_element_left_out)
   assert clash.left_out_of_score == dict(residues=[], hydrogens=[],
     unknown_element=[x.unx_record]), clash.left_out_of_score
-  for name in ("residues_without_restraints", "hydrogens_left_out",
-      "message"):
-    assert not hasattr(clash, name), name
+  t13.only_these(clash, ["left_out_of_score"])
 
 def test_only_an_atom_of_unknown_element(peptide):
   """the peptide and one atom of element X, with H and without: the data
@@ -39,8 +35,10 @@ def test_only_an_atom_of_unknown_element(peptide):
       model, stats = t13.statistics_of(text, use_hydrogens=True)
       clash = stats.clash()
       assert_left_out(clash)
-      assert clash.unknown_element_left_out is not \
-        clash.clashes.unknown_element_left_out
+      assert clash.clashes.unknown_element_left_out == {
+        "": [x.unx_record]}, clash.clashes.unknown_element_left_out
+      assert clash.left_out_of_score["unknown_element"] is not \
+        clash.clashes.unknown_element_left_out[""]
       shown = t13.shown(stats)
       assert t13.after_score(shown) == [t13.score_line % "33.33",
         "  " + sentence], (label, t13.after_score(shown))
@@ -97,8 +95,7 @@ def test_the_note():
     unknown_element=[record("UNK")])
   assert note(everything) == [t13.sentence, "UNL B 1", sentence,
     "1 H or D atom not scored (no bonded heavy atom)"], note(everything)
-  many = dict(everything, unknown_element=[record("UNK", str(i))
-    for i in range(123456)])
+  many = dict(everything, unknown_element=[record("UNK")] * 123456)
   for prefix in t13.remark_3:
     lines = note(many, prefix=prefix + "  ", uppercase=True)
     assert max([len(l) for l in lines]) <= 80, lines
@@ -112,8 +109,7 @@ def test_the_note():
 
 if __name__ == "__main__":
   if t.data_available(validation=True):
-    peptide_model = t7.scored_copy(t.model_from_str(t.models[0][1]))
-    peptide_h = t7.rows(peptide_model).split("\n", 1)[1] + "TER\n"
+    peptide_h = h.peptide_with_h()
     test_the_note()
     test_only_an_atom_of_unknown_element(peptide_h)
     test_two_processes(peptide_h)

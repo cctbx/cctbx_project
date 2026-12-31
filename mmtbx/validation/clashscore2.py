@@ -491,31 +491,22 @@ def restraint_objects_with_ccd(model):
       ccd_message_out=sys.stderr)
   return model.get_restraint_objects()
 
-def _at_most_20(names):
-  """the names a text gives: 20, and how many more there are"""
-  if len(names) > 20:
-    return names[:20] + ["and %d more" % (len(names) - 20)]
-  return names
-
-def _residue_name(r):
-  # a blank chain id is left out: FCO 499
-  return " ".join(([r["resname"], r["chain_id"]] if r["chain_id"]
-    else [r["resname"]]) + [r["resseq"] + r["icode"]])
-
-def _hydrogen_name(h):
-  return _residue_name(h) + " " + h["name"] + (
-    " altloc " + h["altloc"] if h["altloc"] else "")
-
 def left_out_note(left_out, prefix="", uppercase=False, width=80):
   """
   The note that follows a clashscore in a text, on lines of its own: what
   clashscore2 left out of the score.
 
+  No bonds are known inside a residue without restraints, so its bonded
+  atoms come out as overlaps: the note says that the contacts inside it
+  are not scored, and gives no number of them. It counts and names the
+  residues that had at least one overlap left out.
+
   Parameters
   ----------
   left_out : dict or None
     clashscore2.left_out_of_score(): residues, the residues without
-    restraints of the MODEL the score is of (with num_clashes_left_out);
+    restraints of the MODEL the score is of (with num_clashes_left_out,
+    the overlaps inside the residue that were left out);
     unknown_element, its atoms of unknown element, not scored (the key is
     there only when there are such atoms); hydrogens, its H and D without
     a bonded heavy atom, not scored.
@@ -543,14 +534,12 @@ def left_out_note(left_out, prefix="", uppercase=False, width=80):
     return textwrap.wrap(cased(text), room, break_long_words=False,
       break_on_hyphens=False)
   lines = []
-  residues = left_out.get("residues") or []
+  residues = [r for r in left_out.get("residues") or []
+    if r["num_clashes_left_out"]]
   if residues:
-    n = sum(r["num_clashes_left_out"] for r in residues)
-    lines += wrapped(
-      "%d %s inside %d %s without restraints %s not counted:" % (
-      n, "clash" if n == 1 else "clashes",
-      len(residues), "residue" if len(residues) == 1 else "residues",
-      "is" if n == 1 else "are"))
+    lines += wrapped("1 residue without restraints, contacts inside it not "
+      "scored:" if len(residues) == 1 else "%d residues without restraints, "
+      "contacts inside them not scored:" % len(residues))
     names = _at_most_20([_residue_name(r) for r in residues])
     if len(names) > 20: names[-1] = cased(names[-1])
     line = ""
@@ -618,6 +607,21 @@ def _restraint_objects_with_files(model):
         raise Sorry("Error reading CIF file:\n  %s\n  (%s)" % (file_name, e))
     result.append((file_name, cif_object))
   return result
+
+def _at_most_20(names):
+  """the names a text gives: 20, and how many more there are"""
+  if len(names) > 20:
+    return names[:20] + ["and %d more" % (len(names) - 20)]
+  return names
+
+def _residue_name(r):
+  # a blank chain id is left out: FCO 499
+  return " ".join(([r["resname"], r["chain_id"]] if r["chain_id"]
+    else [r["resname"]]) + [r["resseq"] + r["icode"]])
+
+def _hydrogen_name(h):
+  return _residue_name(h) + " " + h["name"] + (
+    " altloc " + h["altloc"] if h["altloc"] else "")
 
 def bonded_atoms(model, hd):
   """
@@ -1879,8 +1883,9 @@ class clashscore2(validation):
   def show_residues_without_restraints(self, out=sys.stdout, prefix=""):
     """
     Per MODEL that has them: the residues without restraints
-    (residues_without_restraints) and the number of clashes inside them that
-    are left out. Nothing for a model without such a residue.
+    (residues_without_restraints) and the number of overlaps inside them
+    that are left out (for the most part bonded atoms: no bonds are known
+    inside such a residue). Nothing for a model without such a residue.
     """
     for k in sorted(self.residues_without_restraints):
       residues = self.residues_without_restraints[k]
@@ -1888,7 +1893,7 @@ class clashscore2(validation):
       model = "" if len(self.clash_dict) == 1 else "MODEL %s " % k
       print(prefix + model + "Residues without restraints: " +
         ", ".join(names), file=out)
-      print(prefix + "  clashes inside them, not listed and not counted: %d"
+      print(prefix + "  overlaps inside them, not listed and not scored: %d"
         % sum(r["num_clashes_left_out"] for r in residues), file=out)
       print(prefix + "  no H are added to them: their clashes with other "
         "residues are incomplete", file=out)
