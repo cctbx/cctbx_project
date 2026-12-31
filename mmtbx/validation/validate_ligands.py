@@ -4,6 +4,7 @@ import os
 import re
 import traceback
 import iotbx.pdb
+from iotbx.pdb.atom_selection import AtomSelectionError
 from mmtbx import map_tools
 from cctbx import maptbx
 from mmtbx.validation import ligand_interactions
@@ -430,7 +431,8 @@ class manager(list):
 
   def generate_ligand_iselections(self):
     '''
-    Get iselections for each ligand
+    Get iselections for each ligand, each with its selection string. Stops
+    with Sorry if no string selects exactly the atoms of a ligand.
     '''
     ph = self.model.get_hierarchy()
     get_class = iotbx.pdb.common_residue_names_get_class
@@ -461,8 +463,50 @@ class manager(list):
                 else '"%s"' % chain.id
               sel_str = 'chain %s and resseq %s and resname %s ' % (chain_id,
                 rg.resseq_as_int(), resname)
+              altloc_str = ''
               if conformer.altloc and not blank_only:
-                sel_str = sel_str + ' and (altloc %s or altloc " ")' % conformer.altloc
+                altloc_str = ' and (altloc %s or altloc " ")' % conformer.altloc
+              # The results are computed partly from the atoms of the
+              # hierarchy and partly from what the string selects, so the two
+              # have to agree. The insertion code is added only if the string
+              # without it does not select the ligand. No quotes: the string
+              # goes into file names and a phil file.
+              ligand_atoms = set(iselection)
+              candidates = (sel_str + altloc_str,
+                sel_str + 'and resid %s ' % rg.resid().strip() + altloc_str)
+              found = False
+              tried = []
+              for sel_str in candidates:
+                try:
+                  selected = set(self.model.iselection(sel_str))
+                except AtomSelectionError as e:
+                  tried.append('  "%s" is not a valid selection: %s'
+                    % (sel_str.strip(), str(e).splitlines()[0]))
+                  continue
+                if selected == ligand_atoms:
+                  found = True
+                  break
+                tried.append('  "%s" selects %d atoms: %d are not atoms of this '
+                  'ligand, %d atoms of the ligand are missed.' % (
+                  sel_str.strip(), len(selected), len(selected - ligand_atoms),
+                  len(ligand_atoms - selected)))
+              if not found:
+                # the strings write the number decoded: no leading zeros
+                stored = rg.resseq.strip()
+                if stored.isdigit() and stored != str(rg.resseq_as_int()):
+                  tried.append('The residue number field of the ligand is '
+                    '"%s"; the selection strings write the number as "%d". '
+                    'Writing the number without leading zeros in the model '
+                    'file avoids this.' % (stored, rg.resseq_as_int()))
+                raise Sorry('\n'.join([
+                  'Ligand %s: neither of the two selection strings tried '
+                  'selects exactly its %d atoms.' % (' '.join((resname + ' '
+                    + chain.id + ' ' + rg.resid()).split()), len(ligand_atoms))]
+                  + tried + [
+                  'The ligand is not validated as the model is. Changing its '
+                  'residue number, insertion code, chain id or altloc in the '
+                  'model file, so that it differs from any other atoms '
+                  'selected (not only in upper and lower case), avoids this.']))
               #print(list(iselection), sel_str)
               yield iselection, sel_str
 
@@ -1142,8 +1186,7 @@ class ligand_result(object):
     cs = xrs.crystal_symmetry()
     if cs is None or cs.unit_cell() is None or cs.space_group() is None:
       return None
-    sym_ops = []
-    min_dist = None
+    dists = {} # symmetry operator: shortest distance
     try:
       asu_mappings = xrs.asu_mappings(buffer_thickness=sym_overlap_dist)
       pg = crystal.neighbors_fast_pair_generator(
@@ -1153,18 +1196,29 @@ class ligand_result(object):
         if rt_mx_ji.is_unit_mx():
           continue
         d = pair.dist_sq ** 0.5
-        sym_ops.append(str(rt_mx_ji))
-        if min_dist is None or d < min_dist:
-          min_dist = d
+        # A pair is given once: the inverse operator relates the same two
+        # atoms, at the same distance.
+        for op in set([str(rt_mx_ji), str(rt_mx_ji.inverse())]):
+          dists[op] = min(d, dists.get(op, d))
+      # An atom at full occupancy that cctbx places on a special position has
+      # been moved onto the symmetry element by process(). The pair generator
+      # gives no pair for it with its own symmetry mate; the distance is zero.
+      site_symmetry_table = xrs.site_symmetry_table()
+      for i_seq in xrs.special_position_indices():
+        for rt_mx in site_symmetry_table.get(i_seq).matrices():
+          if not rt_mx.is_unit_mx():
+            dists[str(rt_mx)] = 0.
     except Exception:
       return None
-    if not sym_ops:
+    if not dists:
       return None
+    special_ops = sorted(op for op, d in dists.items() if d < 0.1)
     return group_args(
       self_overlap        = True,
-      on_special_position = (min_dist is not None and min_dist < 0.1),
-      sym_ops             = sorted(set(sym_ops)),
-      min_dist            = min_dist)
+      on_special_position = bool(special_ops),
+      sym_ops             = sorted(dists),
+      special_ops         = special_ops,
+      min_dist            = min(dists.values()))
 
   def _alt_conf_reason(self, state, altlocs, resnames, hetero, partner,
                        occupancy, symmetry):
@@ -1186,7 +1240,8 @@ class ligand_result(object):
       parts.append('occupancies sum to %.2f' % occupancy.occ_sum)
     if symmetry is not None and symmetry.self_overlap:
       if symmetry.on_special_position:
-        parts.append('on special position (%s)' % ', '.join(symmetry.sym_ops))
+        parts.append('on special position (%s)'
+                     % ', '.join(symmetry.special_ops))
       else:
         parts.append('symmetry mate overlaps (%s, min %.2f A)'
                      % (', '.join(symmetry.sym_ops), symmetry.min_dist))
@@ -2089,6 +2144,7 @@ class ligand_result(object):
                       self_overlap        = bool(ac.symmetry.self_overlap),
                       on_special_position = bool(ac.symmetry.on_special_position),
                       sym_ops             = list(ac.symmetry.sym_ops),
+                      special_ops         = list(ac.symmetry.special_ops),
                       min_dist            = _f(ac.symmetry.min_dist))
                     if ac.symmetry is not None else None),
         reason   = ac.reason,

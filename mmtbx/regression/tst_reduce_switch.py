@@ -417,21 +417,24 @@ def _clash_reduce2(model, **kwds):
   """Under reduce2: clashscore of model.geometry_statistics(**kwds) and the
   number of times H were placed for it. Unless use_hydrogens=True, the other
   statistics must be those of the model without H."""
+  from mmtbx.validation import clashscore2
   saved = reduce_switch.USE_OLD_REDUCE
-  orig = reduce_switch.hierarchy_with_hydrogens
+  orig = clashscore2.check_and_add_hydrogen
   calls = []
   def counted(*args, **kw):
-    calls.append(1)
-    return orig(*args, **kw)
+    # clash() scores with clashscore2, which places H here or keeps them
+    result = orig(*args, **kw)
+    if result[1]: calls.append(1)
+    return result
   try:
     reduce_switch.USE_OLD_REDUCE = False
-    reduce_switch.hierarchy_with_hydrogens = counted
+    clashscore2.check_and_add_hydrogen = counted
     gs = model.geometry_statistics(**kwds)
     assert kwds.get("use_hydrogens") or not gs.model.has_hd(), \
       "statistics model still has H"
     score = gs.clash().score
   finally:
-    reduce_switch.hierarchy_with_hydrogens = orig
+    clashscore2.check_and_add_hydrogen = orig
     reduce_switch.USE_OLD_REDUCE = saved
   return score, len(calls)
 
@@ -857,8 +860,8 @@ def test_ion_lock_without_flips():
   print("test_ion_lock_without_flips OK")
 
 def test_hierarchy_with_hydrogens_his():
-  """hierarchy_with_hydrogens() (the copy that clashscore and the model
-  statistics score), flips off: each His ring keeps its input orientation
+  """hierarchy_with_hydrogens() (the copy that mmtbx.clashscore scores),
+  flips off: each His ring keeps its input orientation
   and its protonation is chosen, also for a His whose Zn binds only the
   flipped ring."""
   def run(s):

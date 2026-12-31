@@ -122,15 +122,157 @@ def exercise_summary_and_json():
     assert v['phi_psi_correction_user_set'] is True
     assert v['phi_psi_correction_check_failed'] is False
     assert v['phi_psi_correction_residues'] == 6
+    assert v['phi_psi_correction_fit_residues'] == 6
   # no correction, no fields
   js = json.loads(run_cbetadev(h).as_JSON())['summary_results']
   for v in js.values():
     assert not [k for k in v if k.startswith('phi_psi_correction')]
 
+def ideal_cb_sites(**kwds):
+  # {(chain id, resseq): ideal CB site} for the fragment
+  c = run_cbetadev(get_hierarchy(), collect_ideal=True, **kwds)
+  return dict(((r.chain_id, r.resseq), c.beta_ideal[r.id_str()])
+              for r in c.results)
+
+def set_cb_sites(model, sites):
+  for chain in model.chains():
+    for rg in chain.residue_groups():
+      for atom in rg.atoms():
+        if atom.name == ' CB ':
+          atom.xyz = sites[(chain.id, rg.resseq)]
+
+def exercise_cb_on_ca():
+  # a CB on its CA has no dihedral, but does have a deviation
+  h = get_hierarchy()
+  (rg,) = [rg for rg in h.residue_groups() if rg.resseq == '  13']
+  sites = dict((atom.name, atom) for atom in rg.atoms())
+  sites[' CB '].xyz = sites[' CA '].xyz
+  (r,) = [r for r in run_cbetadev(h).results if r.resseq == '  13']
+  assert r.dihedral_NABB == 0. and r.deviation > 1.5, r.deviation
+  # nor has one that is off the CA by no more than rounding
+  xyz = sites[' CB '].xyz
+  sites[' CB '].xyz = (xyz[0] + 1e-9, xyz[1], xyz[2])
+  (near,) = [x for x in run_cbetadev(h).results if x.resseq == '  13']
+  assert near.dihedral_NABB == 0., near.dihedral_NABB
+  sites[' CB '].xyz = xyz
+  # with no direction it is neither corrected nor fitted
+  c = run_cbetadev(h, apply_phi_psi_correction=True,
+                   phi_psi_correction_strength=1.)
+  assert [x.deviation for x in c.results if x.resseq == '  13'] == [
+    r.deviation]
+  s = only_strength(run_cbetadev(h, apply_phi_psi_correction=True))
+  sites[' CB '].parent().remove_atom(sites[' CB '])
+  without = only_strength(run_cbetadev(h, apply_phi_psi_correction=True))
+  assert s.n == without.n == 5, (s.n, without.n)
+  assert approx_equal(s.fitted, without.fitted)
+
+def exercise_cb_on_ideal_site():
+  # a CB exactly on its ideal site has no deviation direction; its dihedral
+  # is 0, so the old output and the correction can use it
+  h = get_hierarchy()
+  set_cb_sites(h.only_model(), ideal_cb_sites())
+  c = run_cbetadev(h)
+  assert [r.dihedral_NABB for r in c.results] == [0.]*len(c.results)
+  c.show_old_output(out=null_out(), verbose=True)
+  c = run_cbetadev(h, apply_phi_psi_correction=True)
+  s = only_strength(c)
+  assert s.n == 6 and s.check_failed and s.applied == 0., s
+
+def get_two_model_hierarchy():
+  # model 1 with each CB on its fully corrected ideal site, so the deviations
+  # are the table corrections and correcting helps; model 2 with each CB on
+  # its uncorrected ideal site, where any correction raises the deviations
+  h = get_hierarchy(n_models=2)
+  set_cb_sites(h.models()[0], ideal_cb_sites(apply_phi_psi_correction=True,
+                                             phi_psi_correction_strength=1.))
+  set_cb_sites(h.models()[1], ideal_cb_sites())
+  return h
+
+def exercise_fitted_strength_applied():
+  # without a user strength each model gets its own fitted strength, limited
+  # to 0..1, and a model the correction would make worse gets none
+  h = get_two_model_hierarchy()
+  base = run_cbetadev(h)
+  full = run_cbetadev(h, apply_phi_psi_correction=True,
+                      phi_psi_correction_strength=1.)
+  fitted = run_cbetadev(h, apply_phi_psi_correction=True)
+  s1 = fitted.phi_psi_correction['   1']
+  s2 = fitted.phi_psi_correction['   2']
+  assert 0 < s1.applied < 1 and not s1.check_failed, s1
+  assert s2.applied == 0. and s2.check_failed, s2
+  n = 0
+  for b, f, r in zip(base.results, full.results, fitted.results):
+    assert b.id_str() == f.id_str() == r.id_str()
+    if r.model_id == '   2':
+      assert r.deviation == b.deviation
+      continue
+    tb, tf = radians(b.dihedral_NABB), radians(f.dihedral_NABB)
+    c = (b.deviation*cos(tb) - f.deviation*cos(tf),
+         b.deviation*sin(tb) - f.deviation*sin(tf))
+    if abs(c[0]) + abs(c[1]) < 1e-9: continue
+    n += 1
+    assert approx_equal((r.deviation, r.dihedral_NABB),
+      cbd_utils.apply_correction(b.deviation, b.dihedral_NABB, c, s1.applied),
+      eps=1e-6)
+  assert n == 6, n
+
+def exercise_two_model_summary():
+  h = get_two_model_hierarchy()
+  out = io.StringIO()
+  c = run_cbetadev(h, out=out, quiet=False, apply_phi_psi_correction=True)
+  text = out.getvalue()
+  s1 = c.phi_psi_correction['   1']
+  assert ('Correction strength model "1" : fitted %.2f, applied %.2f' %
+          (s1.fitted, s1.applied)) in text, text
+  assert 'Correction not applied model "2"' in text, text
+  assert text.count('Correction not applied') == 1, text
+  js = json.loads(c.as_JSON())['summary_results']
+  assert js['   1']['phi_psi_correction_check_failed'] is False
+  assert js['   1']['phi_psi_correction_applied_strength'] == s1.applied
+  assert js['   2']['phi_psi_correction_check_failed'] is True
+  assert js['   2']['phi_psi_correction_applied_strength'] == 0.
+
+def exercise_gross_deviation_counted():
+  # a CB 2.5 A off is corrected but not fitted, and both counts say so
+  h = get_hierarchy()
+  for atom in h.atoms():
+    if atom.name == ' CB ' and atom.parent().parent().resseq == '  13':
+      x, y, z = atom.xyz
+      atom.xyz = (x + 2.5, y, z)
+  out = io.StringIO()
+  c = run_cbetadev(h, out=out, quiet=False, apply_phi_psi_correction=True)
+  s = only_strength(c)
+  assert (s.n, s.n_fit) == (6, 5), (s.n, s.n_fit)
+  assert ('(6 residues, 1 with a deviation of 2 Angstrom or more not in the '
+          'fit)') in out.getvalue(), out.getvalue()
+  (v,) = json.loads(c.as_JSON())['summary_results'].values()
+  assert v['phi_psi_correction_residues'] == 6
+  assert v['phi_psi_correction_fit_residues'] == 5
+
+def exercise_bad_options():
+  # the program relies on the library to refuse these
+  h = get_hierarchy()
+  for kwds, text in [
+      (dict(apply_phi_psi_correction=True, phi_psi_correction_strength=-0.1),
+       'between 0 and 1'),
+      (dict(apply_phi_psi_correction=True, phi_psi_correction_strength=1.1),
+       'between 0 and 1'),
+      (dict(phi_psi_correction_strength=0.5),
+       'phi_psi_correction_strength requires apply_phi_psi_correction'),
+      (dict(phi_psi_correction_region='positive'),
+       'phi_psi_correction_region requires apply_phi_psi_correction')]:
+    try:
+      run_cbetadev(h, **kwds)
+    except Sorry as e:
+      assert text in str(e), (kwds, str(e))
+    else:
+      raise AssertionError('Sorry not raised for %s' % kwds)
+
 def exercise_format_summary():
   from libtbx import group_args
   def rec(**kw):
-    d = dict(n=412, fitted=0.31, pulled=0.31, applied=0.31, user_set=False,
+    d = dict(n=412, n_fit=412, fitted=0.31, pulled=0.31, applied=0.31,
+             user_set=False,
              check_failed=False, mean_uncorrected=0.061, mean_corrected=0.058)
     d.update(kw)
     return group_args(**d)
@@ -142,6 +284,12 @@ def exercise_format_summary():
     '(412 residues)']
   assert f('', rec(n=0, fitted=None, pulled=None, applied=0.)) == [
     '  Correction strength : no residues with a correction']
+  assert f('', rec(n_fit=409)) == [
+    '  Correction strength : fitted 0.31, applied 0.31 (412 residues, 3 with '
+    'a deviation of 2 Angstrom or more not in the fit)']
+  assert f('', rec(n_fit=0, fitted=None, pulled=None, applied=0.)) == [
+    '  Correction strength : fitted n/a, applied 0.00 (412 residues, 412 '
+    'with a deviation of 2 Angstrom or more not in the fit)']
   lines = f('', rec(fitted=-0.42, pulled=-0.3, applied=0.))
   assert lines[1] == ('  WARNING: fitted strength -0.42 is below 0; the C-beta '
     'offsets in this model run against the high-resolution phi/psi pattern')
@@ -168,6 +316,18 @@ def exercise_program_option():
               args=[file_name, 'apply_phi_psi_correction=True',
                     'phi_psi_correction_strength=1'],
               logger=null_out())
+  # out of range: a Sorry, not a PHIL traceback
+  for strength in ['1.5', '-0.1']:
+    try:
+      run_program(program_class=cbetadev_program.Program,
+                  args=[file_name, 'apply_phi_psi_correction=True',
+                        'phi_psi_correction_strength=%s' % strength],
+                  logger=null_out())
+    except Sorry as e:
+      assert str(e) == ('phi_psi_correction_strength must be between 0 and '
+                        '1, not %s' % float(strength)), str(e)
+    else:
+      raise AssertionError('strength %s accepted' % strength)
 
 def run():
   exercise_strength_record()
@@ -177,6 +337,12 @@ def run():
   exercise_no_correctable_residues()
   exercise_altlocs()
   exercise_summary_and_json()
+  exercise_cb_on_ca()
+  exercise_cb_on_ideal_site()
+  exercise_fitted_strength_applied()
+  exercise_two_model_summary()
+  exercise_gross_deviation_counted()
+  exercise_bad_options()
   exercise_format_summary()
   exercise_program_option()
   print('OK')

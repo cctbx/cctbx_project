@@ -356,6 +356,29 @@ def test_a_denied_rejecting_word_rejects_nothing():
       ("do not always skip xtriage", REJECTED)):
     name = text.split()[-1]
     assert_equal(_reading(text, name), reading, text)
+  # "not" right after "if" stands for a condition that is not met
+  # and denies nothing: what follows it is rejected
+  for aside in ("skip", "omit", "avoid", "leave out"):
+    for text in ("if the map is good, refine; if not %s autobuild" % aside,
+                 "if not, %s autobuild" % aside):
+      assert_equal(_reading(text, "autobuild"), REJECTED, text)
+  for text in ("If the map is good, refine; if not skip autobuild.",
+               "If the map is good, refine. If not, skip autobuild."):
+    assert_equal(_skipped(text), ["phenix.autobuild"], text)
+  # (a "not" further on in a condition denies as before, and so do
+  # the other words after "if")
+  for text in ("if you do not skip xtriage", "if cannot skip xtriage",
+               "if no need to skip xtriage", "if never skip xtriage"):
+    assert_equal(_reading(text, "xtriage"), NO_ORDER, text)
+  for text in ("If no need to skip xtriage, refine the model.",
+               "If cannot skip xtriage, refine the model."):
+    assert_equal(_skipped(text), [], text)
+  # the reader of the ligand asks whether a fitting word is denied:
+  # for it "if" changes nothing
+  for text in ("If cannot fit ADP, fit ATP instead.",
+               "If not fit ADP, fit ATP.",
+               "If we cannot fit ADP, fit ATP."):
+    assert_equal(_ligand(text), (None, "ATP"), text)
   # a word that says "not" and is no order rejects nothing by itself
   # (but the reader of the ligand passes over a code after it and a
   # fitting word: what cannot or should not be fitted is not the

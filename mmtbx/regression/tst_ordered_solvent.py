@@ -530,12 +530,64 @@ def exercise_filter_map():
   o._filter(filter_map = True)
   assert kept_waters(o.model) == [1, 2, 3]
 
+def exercise_maps_without_free_reflections():
+  """
+  Maps of water update (difference map, data map and model map) are
+  computed from working reflections only: free reflections decide neither
+  where water is added nor which water stays.
+  """
+  cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
+  model = get_model_h([hoh_line(1, matrix.col((3,3,3)))], cryst1 = cryst1)
+  model_true = get_model_h([hoh_line(1, matrix.col((3,3,3))),
+    hoh_line(2, matrix.col((3,16,3)))], cryst1 = cryst1)
+  fmodel = get_fmodel(model_true, model, d_min=2.0)
+  free = fmodel.r_free_flags().data()
+  assert 0 < free.count(True) < free.size()
+  o = get_manager_stub(model, fmodel,
+    ordered_solvent.master_params().extract())
+  m = o._get_maps()
+  e_map = fmodel.electron_density_map()
+  for map_type in ["mFobs-DFmodel", "2mFobs-DFmodel", "Fmodel"]:
+    mc_all = e_map.map_coefficients(map_type = map_type, fill_missing = False,
+      isotropize = True, exclude_free_r_reflections = False)
+    assert mc_all.indices().all_eq(fmodel.f_obs().indices())
+    mc = mc_all.select(~free)
+    fft_map = mc.fft_map(crystal_gridding = m.crystal_gridding)
+    fft_map.apply_sigma_scaling()
+    assert approx_equal(m._get_real_map(map_type = map_type)[0],
+      fft_map.real_map_unpadded())
+  # anomalous data, flags of Friedel mates differ: neither a free reflection
+  # nor its mate is used
+  f_obs = abs(model_true.get_xray_structure().structure_factors(d_min = 2.0,
+    anomalous_flag = True).f_calc())
+  flags = f_obs.customized_copy(data = flex.random_bool(f_obs.size(), 0.1))
+  fmodel = mmtbx.f_model.manager(f_obs = f_obs, r_free_flags = flags,
+    xray_structure = model.get_xray_structure())
+  m = get_manager_stub(model, fmodel,
+    ordered_solvent.master_params().extract())._get_maps()
+  free = flags.select(flags.data()).as_non_anomalous_set(
+    ).unique_under_symmetry()
+  for map_type in ["mFobs-DFmodel", "2mFobs-DFmodel", "Fmodel"]:
+    mc = m._work_coefficients(map_type = map_type)
+    assert 0 < mc.indices().size() < f_obs.indices().size() - \
+      flags.data().count(True)
+    mc = mc.as_non_anomalous_set().unique_under_symmetry()
+    assert mc.common_set(free).indices().size() == 0
+
 def exercise_filter_map_default_thresholds():
   """
-  Map filter with default thresholds: half occupied water 0.8 and 1.6 A from
-  true water has map correlation below the threshold. The nearer one has no
-  peak of its own in the difference map computed without it (the peak is at
-  the true site): both are removed. Water at true site stays.
+  Map filter with default thresholds, true water at two sites, three water
+  in the model. Water at true site stays. Water of occupancy 0.2 that is
+  0.8 A from true site (on the slope of its peak: low map correlation, no
+  negative difference density) goes to the check against the difference map
+  computed without it, where the peak is at the true site and not at it:
+  removed. Water of occupancy 0.5 that is 1.6 A from true site is in
+  negative difference density: removed without that check.
+  The outcome is the same for any choice of free reflections (40 random
+  choices tried): the values that decide are far from the thresholds (map
+  correlation 0.05...0.26 for 0.7; difference map at the first water
+  2.0...3.6 rms and at the true one -2.3...1.5 rms with 0.05 of its density
+  at most, for -3 rms and 0.1 of the density).
   """
   cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
   P = peptide_h_str
@@ -544,16 +596,11 @@ def exercise_filter_map_default_thresholds():
   w1 = oe1 + (oe1-cd).normalize()*2.8
   w2 = oh + (oh-cz).normalize()*2.7
   perp = (w1-oe1).normalize().cross(matrix.col((0, 0, 1))).normalize()
-  # true water that is not in the model: the model is not exact, as real
-  # ones are
-  extra = [hoh_line(50+i, matrix.col(xyz)) for i, xyz in enumerate([(3,3,3),
-    (3,16,3), (10,16,4), (4,10,16), (12,2,2), (8,14,18), (2,6,9), (15,15,15),
-    (9,18,10), (5,17,12)])]
-  model_true = get_model_h([hoh_line(1, w1), hoh_line(2, w2)] + extra,
+  model_true = get_model_h([hoh_line(1, w1), hoh_line(2, w2)],
     cryst1 = cryst1)
   for mode in ["every_macro_cycle", "filter_only"]:
     model = get_model_h([
-      hoh_line(1, w1+perp*0.8, altloc="A", occ=0.5),
+      hoh_line(1, w1+perp*0.8, altloc="A", occ=0.2),
       hoh_line(1, w1+perp*1.6, altloc="B", occ=0.5),
       hoh_line(2, w2)], cryst1 = cryst1)
     fmodel = get_fmodel(model_true, model, d_min=1.5)
@@ -571,7 +618,7 @@ def exercise_filter_map_default_thresholds():
         assert r.cc < mfp.poor_cc_threshold and not r.result, r.cc
         weak.append(r.weak)
     # the nearer one goes to the check against the difference map
-    assert weak[0], weak
+    assert weak == [True, False], weak
     o._filter(filter_map = True)
     assert kept_waters(o.model) == [2]
 
@@ -580,9 +627,13 @@ def exercise_filter_map_low_resolution_and_neutron():
   Map filter, exact model, all water sent to the check against the
   difference map computed without it (map value threshold of 100), final
   clean up mode. All water stays: at 2.79 A with X-ray data and H on water
-  (the peaks are further than 0.5 A from O, within a third of the
-  resolution), and with neutron data, D2O and H2O at 2.5 A (the peak is at
-  the scattering centre of the molecule: the map value at O is used).
+  (the peaks are 0.1...0.4 A from O: further than omit_peak_max_dist, which
+  is set to 0.05 A here, and within a third of the resolution), and with
+  neutron data, D2O and H2O at 2.5 A (the peak is at the scattering centre
+  of the molecule: the map value at O is used).
+  Water 3 and 4 are 3 A apart: if they are 2.6 A apart, their two peaks
+  merge into one for some choices of free reflections, and one peak keeps
+  one water.
   """
   cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
   P = peptide_h_str
@@ -591,7 +642,7 @@ def exercise_filter_map_low_resolution_and_neutron():
   w1 = oe1 + (oe1-cd).normalize()*2.8
   w2 = oh + (oh-cz).normalize()*2.7
   w3 = matrix.col((3, 16, 3))
-  w4 = w3 + matrix.col((0, 0, 2.6))
+  w4 = w3 + matrix.col((0, 0, 3.0))
   def water_lines(deuterium):
     result = []
     for i, (w, away) in enumerate([(w1, oe1), (w2, oh),
@@ -613,6 +664,7 @@ def exercise_filter_map_low_resolution_and_neutron():
     params = ordered_solvent.master_params().extract()
     params.mode = "filter_only"
     params.secondary_map_and_map_cc_filter.poor_map_value_threshold = 100
+    params.secondary_map_and_map_cc_filter.omit_peak_max_dist = 0.05
     o = get_manager_stub(model, fmodel, params)
     o.is_neutron_scat_table = (table == "neutron")
     o._filter(filter_map = True)
@@ -865,16 +917,29 @@ def exercise_build_h_misplaced(with_restraints):
   H of water that are not in density are moved to difference map peaks, and
   get occupancy of their O (they used to stay where they were, and their
   occupancy refined to zero). H that are in density stay as they are.
+  H of water 3 are 0.4 A from where they should be (water turned by 30
+  degrees about its axis): moved as well.
   """
   cryst1 = "CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1"
   o1, o2 = matrix.col((5,5,5)), matrix.col((5,14,5))
+  o3 = matrix.col((15,15,15))
+  w3_true = water_with_h(3, o3, matrix.col((15,15,10)), chain="S")
+  axis = matrix.col((0,0,1))
+  w3_turned = [w3_true[0]]
+  for l in w3_true[1:]:
+    h = matrix.col([float(l[30:38]), float(l[38:46]), float(l[46:54])])
+    h = o3 + (h-o3).rotate_around_origin(axis=axis, angle=math.radians(30))
+    assert approx_equal(abs(h - matrix.col([float(l[30:38]), float(l[38:46]),
+      float(l[46:54])])), 0.39, 0.01)
+    w3_turned.append(hoh_line(3, h, name=l[12:16], element="H", chain="S",
+      occ=0.7))
   w1_true = water_with_h(1, o1, matrix.col((5,5,0)), chain="A")
   w1_wrong = water_with_h(1, o1, matrix.col((5,5,10)), chain="A")
   w1_wrong = [w1_wrong[0]] + [l[:54]+"  0.30"+l[60:] for l in w1_wrong[1:]]
   w2 = water_with_h(2, o2, matrix.col((5,14,0)), chain="S")
   w2_low = [w2[0]] + [l[:54]+"  0.70"+l[60:] for l in w2[1:]]
-  model_true = get_model_h(w1_true + w2, cryst1=cryst1)
-  model = get_model_h(w1_wrong + w2_low, cryst1=cryst1)
+  model_true = get_model_h(w1_true + w2 + w3_true, cryst1=cryst1)
+  model = get_model_h(w1_wrong + w2_low + w3_turned, cryst1=cryst1)
   if(with_restraints): model.process(make_restraints=True)
   for m in [model_true, model]:
     m.setup_scattering_dictionaries(scattering_table="n_gaussian")
@@ -900,7 +965,7 @@ def exercise_build_h_misplaced(with_restraints):
   for a in model_true.get_hierarchy().atoms():
     if(a.parent().resname=="HOH" and a.element_is_hydrogen()):
       true_h.setdefault(a.parent().parent().resseq_as_int(), []).append(a.xyz)
-  n_checked = 0
+  n_checked, n_turned = 0, 0
   for a, xyz in zip(atoms, xyz_start):
     if(a.parent().resname != "HOH"):
       assert approx_equal(a.xyz, xyz)
@@ -910,13 +975,19 @@ def exercise_build_h_misplaced(with_restraints):
       # O, and H that are in density: not changed
       assert approx_equal(a.xyz, xyz)
       if(a.element_is_hydrogen()): assert approx_equal(a.occ, 0.7)
+    elif(resseq == 3):
+      d = min([abs(matrix.col(a.xyz)-matrix.col(t)) for t in true_h[3]])
+      assert d < 0.2, d
+      assert abs(matrix.col(a.xyz)-matrix.col(xyz)) > 0.25
+      assert approx_equal(a.occ, 1.0)
+      n_turned += 1
     else:
       d = min([abs(matrix.col(a.xyz)-matrix.col(t)) for t in true_h[1]])
       assert d < 0.4, d # peaks are closer to O than H are
       assert abs(matrix.col(a.xyz)-matrix.col(xyz)) > 1
       assert approx_equal(a.occ, 1.0)
       n_checked += 1
-  assert n_checked == 2
+  assert n_checked == 2 and n_turned == 2
   # the two H are at different peaks
   h1, h2 = [a.xyz for a in atoms if a.element_is_hydrogen()
     and a.parent().resname=="HOH" and a.parent().parent().resseq_as_int()==1]
@@ -924,12 +995,12 @@ def exercise_build_h_misplaced(with_restraints):
   # moved H have ideal geometry (model with restraints)
   if(with_restraints):
     geometry = water_h_geometry(o.model)
-    assert len(geometry) == 2
+    assert len(geometry) == 3
     n_ideal = 0
     for w in geometry:
       if(approx_equal(w.distances, w.distances_ideal, 1.e-4, out=None) and
          approx_equal(w.angle, w.angle_ideal, 1.e-3, out=None)): n_ideal += 1
-    assert n_ideal == 1, n_ideal # water 2 was not moved
+    assert n_ideal == 2, n_ideal # water 2 was not moved
   # occupancies of scatterers follow
   assert approx_equal(
     o.model.get_xray_structure().scatterers().extract_occupancies(),
@@ -1001,6 +1072,7 @@ def run():
   exercise_score_atom()
   exercise_maps_grid()
   exercise_filter_map()
+  exercise_maps_without_free_reflections()
   exercise_filter_map_default_thresholds()
   exercise_filter_map_low_resolution_and_neutron()
   exercise_no_duplicate_water_h_restraints()

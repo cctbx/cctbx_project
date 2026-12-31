@@ -5782,6 +5782,82 @@ validation. Three mechanisms ensure the pipeline completes:
    point (2) still needs to override `_apply_directives` because
    pdbtools must be the sole choice at that step.
 
+**The combine step is for a ligand fitted in this session.** The
+step is reached when the context key `has_ligand_fit` is set and
+`phenix.pdbtools` has not run. `has_ligand_fit` is set by a
+`ligand_fit_output` file or a successful `phenix.ligandfit` in the
+history, and by nothing else. A ligand that came with an input model
+(the client reports a HETATM residue as `input_has_ligand`) sets the
+separate key `has_ligand_in_model`, which `phenix.polder` asks
+for: there is no fitted ligand for `phenix.pdbtools` to add, so the
+combine step would have no command to build. In X-ray the automatic
+offer of `phenix.ligandfit` asks that the key is not set (`not_has:
+ligand_in_model`): a ligand file beside a model that holds its ligand
+is often the restraints of that ligand, and a fit that nobody asked
+for would place a second copy. The workflow then does not wait in the
+refine step for that fit either, so the validation follows and the
+ligand file is not joined to the model at the end. A fit that the
+user asks for is offered all the same. In cryo-EM the automatic fit
+is offered as before: the client reports any residue that is no
+water, an ion too, and the ligand file given with such a model was
+fitted.
+
+**On the server, the builder by itself keeps a PDB file that is known
+to be something else out of the ligand slot.** Where the files are the
+agent's own, the builder reads a PDB file and keeps a protein model out
+of the `ligand` slot. On the server it cannot read the client's files,
+so there, when it fills the slot by itself (a file that the reply names
+for the slot goes another way and is not held to this), one function
+decides (`CommandBuilder._server_ligand_candidates`). A PDB file known
+to be a ligand is taken: it is in the category `ligand` (by its name; a
+fitted ligand is in that category too) or the client's best files give
+it as a ligand (the `ligand` entries of `best_files`, which the client
+fills in from the files' content; `ligand_hints_of`, by the name
+without folders). A PDB file known to be something else is left out:
+its name gave it a category of its own, it is chosen for another slot
+of the command, the best files give it under an entry that is no ligand
+entry, or the command of a run of the history names it
+(`_files_known_as_no_ligand`). A command of the history shows
+that only if its run did not fail and its program is one of
+`programs.yaml` that has no slot for a ligand PDB file; a program the
+agent does not know (it may have prepared the ligand) shows nothing, and
+neither does `phenix.ligandfit` or `phenix.pdbtools`
+(`_shows_what_is_no_ligand`). A command is read only if all of it is
+made of words in the forms the agent writes, with blanks between them
+(the agent joins words with blanks and puts a name that holds a blank
+in quotes, `_quote_if_needed`): a word without a quote in it, or a text
+in single quotes as `shlex.quote` writes it or in double quotes, after
+a keyword or not (`_words_of`). Any other command (a
+quote inside a word or not closed, text joined to a quoted text, a
+blank after a backslash) is not read at all, because its words cannot
+be told apart for certain. A text in quotes can be a file's name; a
+word without quotes can be a file's name, or a keyword and a file's
+name. A word names a file where it can be the name of one file of the
+session and of one only (`_files_named_in`): `model=/w/x.pdb` names
+neither `/w/x.pdb` nor a file of that whole name in a session that
+holds both. A file's name inside a longer word or inside another quoted
+name names nothing. In a session with a file name that holds a quote
+and no blank (the agent writes it without quotes around it) no command
+is read.
+In all three places a file is named exactly as the
+session names it; a name written another way (without its folders, with
+other folders) shows nothing, and the file then stays a candidate as it
+was before this rule. This is what keeps an input model out of the slot
+(a model that has the name of a ligand, or the same name as a hinted
+file in another folder, is still taken). A PDB file that nothing
+is known about (a ligand written under a neutral name, in a request
+without hints) stays a candidate where no candidate is known to be a
+ligand; of several such files one is chosen as before this rule. A CIF
+file and a ligand code from the advice are taken as before.
+Where this leaves no PDB file, and no file is known to be a ligand,
+the PDB files that were left out and that the session does not show as
+something else are candidates again (`predicted_ATP.pdb`, alone or
+beside `ADP.cif`, is the ligand). An only candidate comes back this
+way if another slot of the command already has its PDB file; a file
+that the model slot of the command took (`phaser_ATP.pdb`) does not.
+With a fit asked for and no such file or code, no command is built and
+the build step reports `missing: ligand`.
+
 **Pose file exclusion (v115.09b):** LigandFit produces individual
 pose files (`ligand_fit_1_pose_5.pdb`) alongside the final combined
 model (`ligand_fit_1.pdb`). Pose files are filtered at three levels:
@@ -6450,7 +6526,72 @@ When building commands, files are selected in this order:
 Two coordinated steps in `command_builder.py` keep the refine data file and the
 generate decision consistent with the locked R-free MTZ:
 
-- **F2 — reconcile the data slot to the lock.**  In `build()`, after
+- **F2 — reconcile the data slot to the lock.**  For the programs with
+  `keep_locked_rfree_data: true` in `programs.yaml`: `phenix.refine`.
+  Any other program keeps a data file that is named for it.
+  `phenix.autobuild`, which refines the model it builds, keeps the
+  named file too (before, it was run on that file alone, without the
+  session's R-free flags) and gets the locked file beside it, in the
+  slot named by `locked_rfree_data_as` (`refinement_file`,
+  `refinement_file=`; `_give_locked_file_beside_data`): AutoBuild
+  merges the two files, with the phases of the data file and the
+  R-free flags of the file for refinement, so a named file that
+  carries phases stays their source.  AutoBuild refines against the
+  file for refinement: its observations are used with its flags, and
+  labels set for the data file are not checked against it.  With the
+  locked file the builder gives the settings that the entry names for
+  it (`locked_rfree_data_settings`: `refinement_data=original`), so
+  that AutoBuild refines against the original observations of the
+  file for refinement and not the filtered amplitudes that
+  `phenix.refine` wrote into it; a `refinement_data` that the command
+  has already stays.  A locked file named `*_refine_data.mtz`
+  (AutoBuild, AutoSol or `phenix.predict_and_build` wrote it, and
+  it was locked before any `phenix.refine` ran) is given without
+  that setting: it may have no record of its original data, and
+  AutoBuild stops if asked for them.  A locked file that was asked
+  for as the file for refinement gets the setting as one that the
+  builder put there.  The user is told which file the observations
+  and the R-free flags are read from.  The rest
+  of the command is as it was: a recovery setting stored for the
+  locked file (`use_hl_if_present=False`) is for it as the data file
+  and is not added for it here (`_apply_recovery_strategies`).  The
+  user is told.  A file asked for in that slot by name
+  stays, and the user is told that the R-free flags are not those of
+  the session.  `CommandBuilder` never fills the slot by its own
+  choice (`auto_fill: false`; the older `TemplateBuilder`, which the
+  agent does not build its commands with, does not read that key).
+  Where the locked file is found to be gone (it is not on disk, with
+  its folder or without, and the named data file is) and a data file
+  is named,
+  `phenix.autobuild` gets the command for the data file alone, as
+  before, and the user is told that the R-free flags are read from
+  the data file.  For the other cases a locked file that is gone is
+  not put in
+  (`_locked_file_is_gone`): where the files are the agent's own,
+  another file of the command, or else a file of the session, is on
+  disk and the locked file is not (the locked file can be the
+  command's only file, where it takes the place of the one data file
+  of the session: `phenix.xtriage` with no sequence),
+  no command is built and the reason names the locked file (on the
+  server, and where no other file of the command and no file of the
+  session is found on this disk, the locked file is taken to be
+  there, as before).  This holds however the files were chosen:
+  for a data file that was named, and where the builder puts the
+  locked file in a data slot by itself (the rules-only path; the
+  fallback after three failed builds, which then stops with the reason
+  and does not build the command with the file that is gone).  Which
+  of the chosen files is the locked one is told by the file a path
+  leads to on the disk (realpath), not by the text of the path, and a
+  file that is on disk is never the one that is gone.  The locked
+  file counts as gone only where its own folder is on this disk: a
+  server can see a client's input files and not its session folder,
+  and then nothing is known of the locked file, as before.  A session
+  folder that was moved: a data file named for the command that is on
+  disk and has the locked file's name is taken for the locked file in
+  its new place (`_locked_file_named_where_it_moved`); it stays the
+  data file and the user is told.  Where no such file is named, the
+  moved folder is not followed.
+  In `build()`, after
   `_select_files` and before `_apply_invariants`, if `rfree_mtz` is locked and the
   data slot holds a *different* file, the slot is reset to the locked MTZ,
   whatever `_input_mtz_rfree_state` says of that file.  For a file it reports
@@ -8622,7 +8763,16 @@ before, so `continue with refine_001.pdb` names a refined model and
 the model is taken as placed (in the plan context the rebuild words
 count there too: `autobuild_1.pdb`). This holds for the name of any
 file, as before, not only for a model's: `refine_001.mtz`, the map
-coefficients of a refinement, says so too. A request for MR in the user's
+coefficients of a refinement, says so too. In the same way the name of
+a map file may say cryo-EM: `extract_directives_simple` and
+`_resolve_after_program` look for the cryo-EM words in the text
+without file names and in the names of its map files
+(`map_file_names`: `.ccp4`, `.mrc`, `.map`, without folders), so
+`refine the model into cryoem_map.ccp4 and stop` stops after
+`phenix.real_space_refine`; the name of a model or of a folder
+(`half_map_model.pdb`, `cryoem/model.pdb`) does not say it, and the
+X-ray words, which are names of programs, are not read in any name.
+A request for MR in the user's
 own words stands against that, as it always did; a word for MR in a
 name does not (`refine PHASER.1.pdb, then validate`). So a name asks
 for nothing and takes no placement away, except one that came from a
@@ -8639,8 +8789,11 @@ name ("skip xtriage", "no autobuild", "without phaser", "avoid",
 not run MR or autobuilding"), at every place where the text names it.
 A denied rejection is not one: a word that says "not" right before the
 rejecting word, with small words between them or none ("do not skip
-xtriage", "do not ever skip xtriage", "not without rebuilding"). It
-is no order either (`NO_ORDER`): the text says how the work is to be
+xtriage", "do not ever skip xtriage", "not without rebuilding"). The
+word "not" right after "if" does not deny: "if not skip autobuild" is
+"if that is not so, skip autobuild", and autobuild is rejected (only
+that word: "if cannot skip xtriage" is a denied rejection). A denied
+rejection is no order either (`NO_ORDER`): the text says how the work is to be
 done, so what it names is neither left out nor all there is to do,
 and the workflow runs as with nothing said of it ("Do not skip
 xtriage." gives no skip and no stop after xtriage). A

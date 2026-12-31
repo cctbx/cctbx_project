@@ -83,6 +83,9 @@ def _install_stubs():
             return None
 
     stub_program_registry.ProgramRegistry = _StubProgramRegistry
+    # command_builder also imports the helper that quotes a file name
+    # in a command; no test of this file reads a command of the history
+    stub_program_registry._quote_if_needed = lambda text: text
 
     # Parent module stubs
     sys.modules.setdefault("libtbx", types.ModuleType("libtbx"))

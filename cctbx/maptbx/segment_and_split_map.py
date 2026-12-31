@@ -1467,9 +1467,9 @@ class info_object:
         map_data = self.box_map_ncs_au_map_data,
         crystal_symmetry = self.box_map_ncs_au_crystal_symmetry,
         shift_cart = self.origin_shift)
-      self.box_mask_ncs_au_map_data = self.shift_mask_back(
-        mask_data = self.box_mask_ncs_au_map_data,
-        crystal_symmetry = self.box_mask_ncs_au_crystal_symmetry,
+      self.box_mask_ncs_au_map_data = self.shift_map_back(
+        map_data = self.box_mask_ncs_au_map_data,
+        crystal_symmetry = self.box_map_ncs_au_crystal_symmetry,
         shift_cart = self.origin_shift)
 
       new_hm_list = []
@@ -1483,10 +1483,13 @@ class info_object:
 
   def shift_map_back(self, map_data = None,
       crystal_symmetry = None, shift_cart = None):
-    """Shift map back to original location"""
+    """Return a copy of map_data moved back to the original location.
+    The origin of map_data is its place in the shifted map; shift_cart (A),
+    converted to grid units, is subtracted from it."""
     from scitbx.matrix import col
     new_origin = self.origin_shift_grid_units(crystal_symmetry = crystal_symmetry,
       map_data = map_data, shift_cart = shift_cart, reverse = True)
+    new_origin = list(col(new_origin)+col(map_data.origin()))
     new_all = list(col(map_data.all())+col(new_origin))
     shifted_map_data = map_data.deep_copy()
     shifted_map_data.resize(flex.grid(new_origin, new_all))
@@ -1494,16 +1497,16 @@ class info_object:
 
   def origin_shift_grid_units(self, crystal_symmetry = None, map_data = None,
        shift_cart = None, reverse = False):
-    """Get origin shift in grid units from shift_cart"""
+    """Get origin shift in grid units from shift_cart (orthogonal, A)"""
     from scitbx.matrix import col
-    cell = crystal_symmetry.unit_cell().parameters()[:3]
+    shift_frac = crystal_symmetry.unit_cell().fractionalize(shift_cart)
     origin_shift_grid = []
-    for s, c, a in zip(shift_cart, cell, map_data.all()):
+    for s, a in zip(shift_frac, map_data.all()):
       if s<0:
         delta = -0.5
       else:
         delta = 0.5
-      origin_shift_grid.append( int(delta+ a*s/c))
+      origin_shift_grid.append( int(delta+ a*s))
     if reverse:
       return list(-col(origin_shift_grid))
     else:
@@ -5633,6 +5636,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
 
         print("\nRunning map-box again with boxed range ...", file = out)
         del box
+        map_data.reshape(unboxed_grid) # the origin of the map as given
         box = run_map_box(args, lower_bounds = lower_bounds,
           map_data = map_data,
           crystal_symmetry = crystal_symmetry,
@@ -5650,6 +5654,7 @@ def get_params(args, map_data = None, crystal_symmetry = None,
       lower_bounds, upper_bounds = get_bounds_for_helical_symmetry(params,
          crystal_symmetry = crystal_symmetry, box = box)
       print("\nRunning map-box again with restricted Z range ...", file = out)
+      map_data.reshape(unboxed_grid) # the origin of the map as given
       box = run_map_box(args,
         map_data = map_data,
         crystal_symmetry = crystal_symmetry,

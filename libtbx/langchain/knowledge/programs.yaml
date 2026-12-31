@@ -830,6 +830,25 @@ phenix.autobuild:
   description: "Iterative model building and refinement"
   category: model_building
   experiment_types: [xray]
+  # AutoBuild refines the model it builds.  A data file named for it
+  # stays the data file (it may carry the phases), and the locked
+  # R-free flag file goes into this slot beside it: AutoBuild merges
+  # the two, with the phases of the data file and the R-free flags of
+  # the file for refinement.  Not if a file was asked for there by
+  # name.  Read by _slot_for_locked_rfree_data in
+  # agent/command_builder.py.
+  locked_rfree_data_as: refinement_file
+  # The settings that go with the locked file in that slot, where the
+  # command does not set them already: the original observations of
+  # the file for refinement are refined against (without this
+  # AutoBuild takes the filtered amplitudes that phenix.refine wrote
+  # into the file).  Read by _settings_with_locked_rfree_data in
+  # agent/command_builder.py.  Not given with a locked file named
+  # *_refine_data.mtz (AutoBuild, AutoSol or predict_and_build
+  # wrote it): it may have no record of its original data, and
+  # AutoBuild would stop.
+  locked_rfree_data_settings:
+    refinement_data: original
   log_detection:
     markers: ["phenix.autobuild", "autobuild"]
     priority: 20  # After autobuild_denmod
@@ -891,6 +910,13 @@ phenix.autobuild:
         flag: "map_file="
         prefer_patterns: [map_coeffs, denmod_map]
         description: "MTZ with map coefficients for phase information"
+      refinement_file:
+        extensions: [.mtz, .sca, .hkl, .sdf]
+        flag: "refinement_file="
+        # only the locked R-free flag file (locked_rfree_data_as) or a
+        # file asked for by name
+        auto_fill: false
+        description: "Data for refinement; its R-free flags are used"
 
   # Input priorities for autobuild
   input_priorities:
@@ -924,7 +950,7 @@ phenix.autobuild:
       - r_free
       - r_work
 
-  command: "phenix.autobuild {data_mtz} {sequence} {model} {map_coeffs}"
+  command: "phenix.autobuild {data_mtz} {sequence} {model} {map_coeffs} {refinement_file}"
 
   defaults:
     nproc: 4
@@ -1492,6 +1518,15 @@ phenix.refine:
   description: "Refine atomic model against X-ray diffraction data"
   category: refinement
   experiment_types: [xray]
+  # After the first refinement the session locks the data file that holds
+  # the R-free flags.  With this set, a data file named for the program
+  # (by the language model, the user or an error recovery) gives way to
+  # the locked file, so that the test set does not change; the user is
+  # told.  Without it a named data file is used as named.  (When the
+  # command builder chooses the data file itself it takes the locked
+  # file for every program but those with skip_rfree_lock.)
+  # Read by _keeps_locked_rfree_data in agent/command_builder.py.
+  keep_locked_rfree_data: true
   log_detection:
     markers: ["phenix.refine"]
     priority: 20  # After real_space_refine

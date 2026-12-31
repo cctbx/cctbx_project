@@ -1,5 +1,5 @@
 from __future__ import absolute_import, division, print_function
-import io
+import io, json
 from libtbx.utils import null_out
 import iotbx.pdb
 from mmtbx.validation import cbetadev
@@ -61,6 +61,13 @@ def run_cbetadev(cb_lines, out=None):
                            apply_phi_psi_correction=True,
                            phi_psi_correction_strength=1.)
 
+def conformers(entries):
+  return [(x['model_id'], x['chain_id'], x['resname'], x['resseq'], x['icode'],
+           x['altloc']) for x in entries]
+
+def glu12_ab(model_id='', chain_id='A'):
+  return [(model_id, chain_id, 'GLU', '  12', ' ', altloc) for altloc in 'AB']
+
 def glu12(c):
   return dict((r.altloc, r.deviation) for r in c.results
               if r.resseq.strip() == '12')
@@ -76,6 +83,9 @@ def exercise_both_conformers_removed():
   text = out.getvalue()
   assert 'Outliers removed :     2   A  12 A, A  12 B' in text, text
   assert 'New outliers     :     0' in text, text
+  (js,) = json.loads(c.as_JSON())['summary_results'].values()
+  assert conformers(js['phi_psi_correction_outliers_removed']) == glu12_ab()
+  assert js['phi_psi_correction_new_outliers'] == []
 
 def exercise_both_conformers_new():
   out = io.StringIO()
@@ -89,9 +99,90 @@ def exercise_both_conformers_new():
   text = out.getvalue()
   assert 'New outliers     :     2   A  12 A, A  12 B' in text, text
 
+def exercise_two_models():
+  # the same residue in two models is told apart by its model id
+  lines = []
+  for i, cb_lines in enumerate([cb_removed, cb_new]):
+    model = [l for l in (pdb_template % cb_lines).splitlines()
+             if l.strip() and l != 'END']
+    lines += ['MODEL     %4d' % (i+1)] + model + ['ENDMDL']
+  h = iotbx.pdb.input(source_info=None, lines=lines).construct_hierarchy()
+  out = io.StringIO()
+  c = cbetadev.cbetadev(h, out=out, quiet=False,
+                        apply_phi_psi_correction=True,
+                        phi_psi_correction_strength=1.)
+  text = out.getvalue()
+  assert ('Outliers removed :     2   model "1" A  12 A, model "1" A  12 B'
+          in text), text
+  js = json.loads(c.as_JSON())['summary_results']
+  assert conformers(js['   1']['phi_psi_correction_outliers_removed']) == \
+    glu12_ab('   1'), js['   1']
+  assert js['   1']['phi_psi_correction_new_outliers'] == []
+  assert js['   2']['phi_psi_correction_outliers_removed'] == []
+  assert conformers(js['   2']['phi_psi_correction_new_outliers']) == \
+    glu12_ab('   2'), js['   2']
+
+def exercise_segids():
+  # chains told apart only by segid are told apart in the JSON, by the
+  # chain_id that flat_results gives
+  lines = []
+  for segid, shift in [('SEGA', 0), ('SEGB', 40)]:
+    for l in (pdb_template % cb_new).splitlines():
+      if not l.startswith('ATOM'): continue
+      l = '%s %s%8.3f%s' % (l[:21], l[22:30], float(l[30:38])+shift, l[38:])
+      lines.append('%-72s%s%s' % (l[:72], segid, l[76:]))
+    lines.append('TER')
+  h = iotbx.pdb.input(source_info=None, lines=lines).construct_hierarchy()
+  c = cbetadev.cbetadev(h, out=null_out(), quiet=True,
+                        apply_phi_psi_correction=True,
+                        phi_psi_correction_strength=1.)
+  js = json.loads(c.as_JSON())
+  (v,) = js['summary_results'].values()
+  new = conformers(v['phi_psi_correction_new_outliers'])
+  assert new == glu12_ab(chain_id='SEGA') + glu12_ab(chain_id='SEGB'), new
+  flat = conformers([r for r in js['flat_results'] if r['outlier']])
+  assert set(new) <= set(flat), flat
+
+def exercise_outlier_selection():
+  # outlier_selection gives the outliers' CB atoms
+  # with CG after CB, as in most files
+  cg = '''
+ATOM    101  CG AGLU A  12       7.900  24.900  31.300  0.50  8.00           C
+ATOM    101  CG BGLU A  12       7.900  24.900  31.300  0.50  8.00           C'''
+  h = iotbx.pdb.input(source_info=None,
+    lines=(pdb_template % (cb_new + cg)).splitlines()).construct_hierarchy()
+  c = cbetadev.cbetadev(h, out=null_out(), quiet=True,
+                        apply_phi_psi_correction=True,
+                        phi_psi_correction_strength=1.)
+  sel = c.outlier_selection()
+  assert len(sel) == c.n_outliers > 0, (len(sel), c.n_outliers)
+  atoms = h.atoms()
+  assert [atoms[i].name for i in sel] == [' CB ']*len(sel), \
+    [atoms[i].name for i in sel]
+
+def exercise_old_pickle():
+  # results pickled before n_fit and the residue in the outlier lists
+  from libtbx import group_args
+  c = run_cbetadev(cb_removed)
+  (model_id,) = c.phi_psi_correction.keys()
+  s = c.phi_psi_correction[model_id]
+  old = dict(s.__dict__)
+  del old['n_fit']
+  c.phi_psi_correction[model_id] = group_args(**old)
+  c.outliers_removed = [e[:2] for e in c.outliers_removed]
+  (js,) = json.loads(c.as_JSON())['summary_results'].values()
+  assert js['phi_psi_correction_fit_residues'] == js[
+    'phi_psi_correction_residues']
+  # not recorded, so not reported as empty
+  assert 'phi_psi_correction_outliers_removed' not in js, js
+
 def run():
   exercise_both_conformers_removed()
   exercise_both_conformers_new()
+  exercise_two_models()
+  exercise_segids()
+  exercise_outlier_selection()
+  exercise_old_pickle()
   print('OK')
 
 if __name__ == '__main__':

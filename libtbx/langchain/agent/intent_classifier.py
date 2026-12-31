@@ -908,13 +908,60 @@ def _detect_task(advice_lower):
     if (len(advice_lower) < 80
             and "structure" not in advice_lower
             and "solve" not in advice_lower):
-        for program, aliases in _PROGRAM_ALIASES.items():
-            for alias in aliases:
-                if re.search(alias, advice_lower,
-                             re.IGNORECASE):
-                    return program
+        return _first_program_named(advice_lower)
 
     return None
+
+
+# "Stop after", "stop at" or "stop once" right before what is named,
+# also a name written in full ("do not stop after phenix.xtriage").
+# "Stop the refinement early" is not such a stop.  The small words
+# between are those of the directive extractor's rule for a stop after
+# one refinement ("stop after one refinement", "after a single
+# refinement"), so that both read the same stop.  _CLAUSE_END: where
+# what is named after such a stop ends at the latest (an alias with a
+# gap in it can reach into the next clause).
+_STOP_RIGHT_BEFORE = re.compile(
+    r"\bstop\s+(?:after|at|once)\s+"
+    r"(?:(?:the|a|first|one|1|single)\s+)*"
+    r"(?:phenix\.)?$")
+_CLAUSE_END = re.compile(r"[,;:.!?](?:\s|$)|\s(?:and|then|but)\s")
+
+
+def _after_a_denied_stop(advice_lower, position):
+    """Say whether what is named at this place is where the text
+    says not to stop ("do not stop after the first refinement"), as
+    advice_words.denied_before reads the words before "stop"."""
+    stop = _STOP_RIGHT_BEFORE.search(advice_lower[:position])
+    return bool(stop) and advice_words.denied_before(
+        advice_lower[:stop.start()])
+
+
+def _first_program_named(advice_lower):
+    """The program of the first alias of the alias table that the
+    lower-case text has, as before; or None where the text has none.
+
+    None also where every program the text names is one it says not
+    to stop after ("do not stop after xtriage"): that text asks for
+    no single program.  A name inside such a name ("refine" in "do
+    not stop after real space refine") counts with it.  A text that
+    names another program too is read as before."""
+    mentions = [
+        (program, found.start(), found.end())
+        for program, aliases in _PROGRAM_ALIASES.items()
+        for alias in aliases
+        for found in re.finditer(alias, advice_lower, re.IGNORECASE)]
+    denied = []
+    for _, start, end in mentions:
+        if _after_a_denied_stop(advice_lower, start):
+            clause_end = _CLAUSE_END.search(advice_lower, start, end)
+            denied.append(
+                (start, clause_end.start() if clause_end else end))
+    if not mentions or all(
+            any(first <= start < last for first, last in denied)
+            for _, start, _ in mentions):
+        return None
+    return mentions[0][0]
 
 
 def _detect_method_constraint(advice_lower):

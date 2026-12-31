@@ -285,9 +285,9 @@ def get_anomeric_carbon(atom_group1, atom_group2, bonds, verbose=False):
     for ba in bonds.get(atom.i_seq, []):
       if ba.element.strip() in ["O"]:
         oxygens.append(ba)
-        residues.append(ba.parent())
+        residues.append(ba.parent().parent())
     if len(oxygens)==2:
-      if residues[0].id_str() != residues[1].id_str():
+      if residues[0].memory_id() != residues[1].memory_id():
         return atom, True
       else:
         # Eli changed this but not sure why
@@ -317,7 +317,8 @@ def get_any_linking_carbon(atom_group1, atom_group2, bonds, verbose=False):
     linking = False
     for ba in bonds.get(atom.i_seq, []):
       if ba.element.strip() in ["O"]:
-        if atom.parent().id_str() != ba.parent().id_str():
+        if (atom.parent().parent().memory_id() !=
+            ba.parent().parent().memory_id()):
           linking=True
         oxygens.append(ba)
         residues.append(ba.parent())
@@ -366,7 +367,8 @@ def get_C1_carbon(atom_group1,
         Check carbohydrate geometry.
                 """ % outl
                )
-  if oxygens[0].parent().id_str()!=oxygens[1].parent().id_str():
+  if (oxygens[0].parent().parent().memory_id() !=
+      oxygens[1].parent().parent().memory_id()):
     return c1, True
   else:
     return c1, False
@@ -390,7 +392,8 @@ def get_ring_oxygen(anomeric_carbon, bonds, element='O'):
     if ba.parent().id_str() == anomeric_carbon.parent().id_str():
       return ba
     # check in same residue group
-    if ba.parent().parent().id_str() == anomeric_carbon.parent().parent().id_str():
+    if (ba.parent().parent().memory_id() ==
+        anomeric_carbon.parent().parent().memory_id()):
       return ba
 
 def get_ring_oxygen_substitute(anomeric_carbon, bonds):
@@ -401,7 +404,8 @@ def get_ring_carbon(anomeric_carbon, bonds):
     if ba.element.strip() not in ["C"]: continue
     if ba.parent().id_str() == anomeric_carbon.parent().id_str():
       return ba
-    if ba.parent().parent().id_str() == anomeric_carbon.parent().parent().id_str():
+    if (ba.parent().parent().memory_id() ==
+        anomeric_carbon.parent().parent().memory_id()):
       return ba
 
 def get_anomeric_hydrogen(anomeric_carbon, bonds):
@@ -409,7 +413,8 @@ def get_anomeric_hydrogen(anomeric_carbon, bonds):
     if ba.element.strip() not in ["H"]: continue
     if ba.parent().id_str() == anomeric_carbon.parent().id_str():
       return ba
-    if ba.parent().parent().id_str() == anomeric_carbon.parent().parent().id_str():
+    if (ba.parent().parent().memory_id() ==
+        anomeric_carbon.parent().parent().memory_id()):
       return ba
 
 def get_link_oxygen(anomeric_carbon, bonds, verbose=False):
@@ -419,9 +424,8 @@ def get_link_oxygen(anomeric_carbon, bonds, verbose=False):
   for ba in bonds.get(anomeric_carbon.i_seq, []):
     if verbose: print(ba.quote())
     if ba.element.strip() not in ["O"]: continue
-    if ba.parent().id_str() != anomeric_carbon.parent().id_str():
-      return ba
-    if ba.parent().parent().id_str() != anomeric_carbon.parent().parent().id_str():
+    if (ba.parent().parent().memory_id() !=
+        anomeric_carbon.parent().parent().memory_id()):
       return ba
 
 def get_link_oxygen_on_distance(anomeric_carbon, atom_group1, atom_group2):
@@ -447,7 +451,8 @@ def get_link_carbon(anomeric_carbon, link_oxygen, bonds):
   for ba in bonds.get(link_oxygen.i_seq, []):
     if ba.element.strip() not in ["C"]: continue
     if ba.i_seq==anomeric_carbon.i_seq: continue
-    if ba.parent().id_str() != anomeric_carbon.parent().id_str():
+    if (ba.parent().parent().memory_id() !=
+        anomeric_carbon.parent().parent().memory_id()):
       return ba
 
 def get_link_carbon_on_distance(anomeric_carbon, atom_group1, atom_group2):
@@ -478,16 +483,72 @@ def get_link_phi_carbon(link_carbon, bonds):
     phi_carbon = ba
   return phi_carbon
 
+def get_conformer_i_seqs(atom_group1, atom_group2, altloc):
+  """
+  The atoms that make up a conformer of two residues.
+
+  Parameters
+  ----------
+  atom_group1, atom_group2 : iotbx.pdb.hierarchy.atom_group
+    One atom group of each residue.
+  altloc : str
+    The conformer. An atom that is not in it is used in the first conformer it
+    has. H and D at one position, as H1 in A and D1 in B, are one atom.
+
+  Returns
+  -------
+  set of int
+    The i_seqs of the atoms.
+  """
+  i_seqs = set()
+  for atom_group in [atom_group1, atom_group2]:
+    by_name = {}
+    for atom in atom_group.parent().atoms():
+      name = atom.name.strip()
+      if atom.element.strip()=="D" and name.startswith("D"):
+        name = "H" + name[1:]
+      by_name.setdefault(name, []).append(atom)
+    for atoms in by_name.values():
+      altlocs = [atom.parent().altloc.strip() for atom in atoms]
+      use = altloc if altloc in altlocs else altlocs[0]
+      for atom, atom_altloc in zip(atoms, altlocs):
+        if atom_altloc==use: i_seqs.add(atom.i_seq)
+  return i_seqs
+
 def get_glyco_link_atoms(atom_group1,
                          atom_group2,
                          link_carbon_dist=2.0,
                          verbose=False,
+                         altloc=None,
                          ):
+  """
+  The atoms of the link between two sugars.
+
+  Parameters
+  ----------
+  atom_group1, atom_group2 : iotbx.pdb.hierarchy.atom_group
+    One atom group of each sugar, those of the two atoms of the bond.
+  link_carbon_dist : float
+    Atoms within this distance are taken as bonded.
+  verbose : bool
+    Print the atoms found.
+  altloc : str or None
+    Use the atoms of this conformer, see get_conformer_i_seqs. None: any
+    conformer.
+
+  Returns
+  -------
+  glyco_link_class or None
+  """
   # maybe should be restraints based?
   bonds = linking_utils.get_bonded_from_atom_groups(atom_group1,
                                                     atom_group2,
                                                     link_carbon_dist,
     )
+  if altloc is not None:
+    in_conformer = get_conformer_i_seqs(atom_group1, atom_group2, altloc)
+    for i_seq in bonds:
+      bonds[i_seq] = [a for a in bonds[i_seq] if a.i_seq in in_conformer]
   rc = get_anomeric_carbon(atom_group1,
                            atom_group2,
                            bonds,
@@ -610,19 +671,22 @@ def apply_glyco_link_using_proxies_and_atoms(atom_group1,
     return outl
 
   ########
-  from mmtbx.monomer_library import glyco_utils
-  gla = glyco_utils.get_glyco_link_atoms(atom_group1,
-                                         atom_group2,
-                                         link_carbon_dist=link_carbon_dist,
-    )
-  # checks
-  if gla and not gla.is_correct():
-    gla = glyco_utils.get_glyco_link_atoms(atom_group2,
-                                           atom_group1,
-                                           link_carbon_dist=link_carbon_dist,
+  no_chirality = []
+  for altloc in linking_utils.get_link_altlocs(atom_group1, atom_group2):
+    gla = get_glyco_link_atoms(atom_group1,
+                               atom_group2,
+                               link_carbon_dist=link_carbon_dist,
+                               altloc=altloc,
       )
-  if gla and not gla.is_correct():
-    raise Sorry("""Failed to get all the atoms needed for glycosidic bond
+    # checks
+    if gla and not gla.is_correct():
+      gla = get_glyco_link_atoms(atom_group2,
+                                 atom_group1,
+                                 link_carbon_dist=link_carbon_dist,
+                                 altloc=altloc,
+        )
+    if gla and not gla.is_correct():
+      raise Sorry("""Failed to get all the atoms needed for glycosidic bond
 between
 
       group 1
@@ -630,10 +694,10 @@ between
       group 2
 %s
     """ % (atom_group_output(atom_group1), atom_group_output(atom_group2)
-    )
-    )
-  if gla is None:
-    raise Sorry("""Unspecified problem with carbohydrate groups. Could be that
+      )
+      )
+    if gla is None:
+      raise Sorry("""Unspecified problem with carbohydrate groups. Could be that
 the linking oxygen is on the linking residue instead of the docking residue.
 
     group 1
@@ -641,54 +705,64 @@ the linking oxygen is on the linking residue instead of the docking residue.
     group 2
 %s
     """ % (atom_group_output(atom_group1), atom_group_output(atom_group2)
-           )
-           )
-  if not gla.anomeric_carbon_linking:
-    raise Sorry("""The linking carbohydrate unit has the oxygen attached to the
+             )
+             )
+    if not gla.anomeric_carbon_linking:
+      raise Sorry("""The linking carbohydrate unit has the oxygen attached to the
 anomeric carbon.
 
   Consider replacing oxygen %s
   with an oxygen linked to  %s in the same residue
     %s""" % (gla.link_oxygen.quote(),
-             gla.link_carbon.quote(),
-             gla)
-             )
-  # the anomeric H from the restraint bonds: get_anomeric_hydrogen takes the
-  # first H within link_carbon_dist, and H added by reduce2 all sit at one
-  # point (6b0k 9RN: H1 is on C2, the C1 H is H9)
-  c = gla.anomeric_carbon
-  hs = [a for a in c.parent().atoms() if a.element.strip() in ('H', 'D')
-        and bond_params_table.lookup(c.i_seq, a.i_seq) is not None]
-  gla.anomeric_hydrogen = hs[0] if len(hs) == 1 else None
-  origin_id = origin_ids.get('link_%s' % gla.get_isomer(), None)
-  if not origin_id: origin_id=origin_ids['glycosidic custom']
-  i_seqs = [gla.anomeric_carbon.i_seq, gla.link_oxygen.i_seq]
-  bond_i_seqs = i_seqs
-  # bonds
-  _add_bond(i_seqs, bond_params_table, bond_asu_table, 1.439, 0.02, rt_mx_ji, origin_id)
-  # angles
-  for i_atoms, value, esd in [
-      [[gla.link_carbon, gla.link_oxygen,     gla.anomeric_carbon],   108.7,  3.],
-      [[gla.link_oxygen, gla.anomeric_carbon, gla.ring_oxygen],       112.3,  3.],
-      [[gla.link_oxygen, gla.anomeric_carbon, gla.ring_carbon],       109.47, 3.],
-      [[gla.link_oxygen, gla.anomeric_carbon, gla.anomeric_hydrogen], 109.47, 3.],
-    ]:
-    if None in i_atoms: continue
-    i_seqs = [atom.i_seq for atom in i_atoms]
-    _add_angle(i_seqs, geometry_proxy_registries, value, esd, origin_id)
-  # chiral; only the ring carbon can be missing here (is_correct checks the
-  # rest): 3evj NAG A 2 has no C2. Restrain the link without it.
-  note = None
-  i_seqs = gla.get_chiral_i_seqs()
-  if i_seqs is None:
-    note = 'link chirality not restrained: ring carbon bonded to %s missing' % (
-      gla.anomeric_carbon.name.strip())
-  else:
-    value = get_chiral_sign(gla.anomeric_carbon.parent().resname)
-    if value:
-      esd = 0.02
-      _add_chiral(i_seqs, geometry_proxy_registries, value, esd, origin_id)
+               gla.link_carbon.quote(),
+               gla)
+               )
+    # the anomeric H from the restraint bonds: get_anomeric_hydrogen takes the
+    # first H within link_carbon_dist, and H added by reduce2 all sit at one
+    # point (6b0k 9RN: H1 is on C2, the C1 H is H9)
+    c = gla.anomeric_carbon
+    in_conformer = get_conformer_i_seqs(atom_group1, atom_group2, altloc)
+    hs = [a for a in c.parent().parent().atoms()
+          if a.element.strip() in ('H', 'D')
+          and a.i_seq in in_conformer
+          and bond_params_table.lookup(c.i_seq, a.i_seq) is not None]
+    gla.anomeric_hydrogen = hs[0] if len(hs) == 1 else None
+    origin_id = origin_ids.get('link_%s' % gla.get_isomer(), None)
+    if not origin_id: origin_id=origin_ids['glycosidic custom']
+    i_seqs = [gla.anomeric_carbon.i_seq, gla.link_oxygen.i_seq]
+    bond_i_seqs = i_seqs
+    # bonds
+    _add_bond(i_seqs, bond_params_table, bond_asu_table, 1.439, 0.02, rt_mx_ji, origin_id)
+    # angles
+    for i_atoms, value, esd in [
+        [[gla.link_carbon, gla.link_oxygen,     gla.anomeric_carbon],   108.7,  3.],
+        [[gla.link_oxygen, gla.anomeric_carbon, gla.ring_oxygen],       112.3,  3.],
+        [[gla.link_oxygen, gla.anomeric_carbon, gla.ring_carbon],       109.47, 3.],
+        [[gla.link_oxygen, gla.anomeric_carbon, gla.anomeric_hydrogen], 109.47, 3.],
+      ]:
+      if None in i_atoms: continue
+      i_seqs = [atom.i_seq for atom in i_atoms]
+      _add_angle(i_seqs, geometry_proxy_registries, value, esd, origin_id)
+    # chiral; only the ring carbon can be missing here (is_correct checks the
+    # rest): 3evj NAG A 2 has no C2. Restrain the link without it.
+    i_seqs = gla.get_chiral_i_seqs()
+    if i_seqs is None:
+      no_chirality.append(altloc)
+    else:
+      value = get_chiral_sign(gla.anomeric_carbon.parent().resname)
+      if value:
+        esd = 0.02
+        _add_chiral(i_seqs, geometry_proxy_registries, value, esd, origin_id)
 
+  note = None
+  if no_chirality:
+    where = ''
+    if no_chirality != ['']:
+      where = ' in conformer%s %s' % ('s' if len(no_chirality) > 1 else '',
+                                      ', '.join(no_chirality))
+    note = 'link chirality not restrained%s: ' \
+      'ring carbon bonded to %s missing' % (
+        where, gla.anomeric_carbon.name.strip())
   return gla.get_isomer(), gla.as_cif(), bond_i_seqs, note
 
 def is_standard_glyco_link(key, link):

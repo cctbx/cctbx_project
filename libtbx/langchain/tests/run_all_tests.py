@@ -2617,8 +2617,12 @@ def main():
              "tst_graph_state_keys"),
             ("MR-SAD not requested",
              "tst_mr_sad_not_requested_goes_to_refine"),
+            ("R-free lock and a named data file",
+             "tst_rfree_lock_named_data"),
             ("Validation cleared by later model",
              "tst_validation_cleared_by_later_model"),
+            ("Ligand in the input model",
+             "tst_ligand_in_input_model"),
             # Log analysis replacement (Steps 1-3).  Each of the next
             # four SKIPS rather than fails when its data directory is
             # absent, and says so on its own last line.  A skip is not a

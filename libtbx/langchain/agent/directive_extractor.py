@@ -77,16 +77,19 @@ except ImportError:
 try:
     from libtbx.langchain.agent.advice_words import (
         ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
-        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, rejected_at)
+        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, denied_before,
+        rejected_at)
 except ImportError:
     from agent.advice_words import (
         ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
-        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, rejected_at)
+        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, denied_before,
+        rejected_at)
 try:
     from libtbx.langchain.agent.raw_advice_scanner import (
-        without_file_names)
+        map_file_names, without_file_names)
 except ImportError:
-    from agent.raw_advice_scanner import without_file_names
+    from agent.raw_advice_scanner import (
+        map_file_names, without_file_names)
 
 
 # =============================================================================
@@ -782,6 +785,10 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         directives = validate_directives(
             directives, log, user_advice=user_advice,
             raw_advice=raw_advice)
+        # No new R-free flags where the user's own text does not
+        # speak of flags (a language model added the setting)
+        _drop_unasked_rfree_flags(
+            directives, rules_raw, log, advice=user_advice)
 
         # v116.19a (Option A): narrow grounding guardrail — drop
         # LLM-fabricated after_program / prefer_programs in two cases:
@@ -856,8 +863,15 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
                 # _resolve_after_program callsite (the other two
                 # were already H18-aware via _apply_workflow_intent_fallback).
                 # The AF_7mjs production failure path.
-                _resolve_after_program(directives, _v172_source.lower(),
-                                       original_files=original_files)
+                # (the cryo-EM words are read in the names of the
+                # map files too, as without a language model)
+                _resolve_after_program(
+                    directives, _v172_source.lower(),
+                    original_files=original_files,
+                    experiment_text=" ; ".join(
+                        [_v172_source] + map_file_names(
+                            raw_advice if raw_advice
+                            else user_advice)).lower())
                 _sc_v172_after = directives.get("stop_conditions") or {}
                 if _sc_v172_after.get("after_program"):
                     log("DIRECTIVES: Filled in after_program=%s from raw "
@@ -984,14 +998,22 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # preventing it from reverting H18's earlier correction.
         # (without the names of files, as the reading without a
         # language model)
+        # (... and with the names of the map files for the words
+        # that say cryo-EM)
         _advice_for_intent = advice_no_names.lower()
         _apply_workflow_intent_fallback(
             directives, _advice_for_intent,
-            original_files=original_files)
+            original_files=original_files,
+            experiment_text=" ; ".join(
+                [_advice_for_intent]
+                + map_file_names(user_advice)).lower())
         _strike_rejected_programs(
             directives, _advice_for_intent,
             rejected_too=_skip_a_declined_ligand_fit(
                 directives, _advice_for_intent))
+        # (after every step that can set skip_validation)
+        _keep_the_validation_the_text_keeps(
+            directives, (rules_raw, user_advice), log)
 
         return directives
 
@@ -3505,7 +3527,19 @@ def validate_directives(
                     if isinstance(value, list):
                         # Validate program names in list
                         valid_list = []
+                        # (a list inside the list, as a language
+                        # model can write it, is taken apart; what
+                        # is no text is left out)
+                        names = []
                         for prog in value:
+                            names.extend(
+                                prog if isinstance(prog, (list, tuple))
+                                else [prog])
+                        for prog in names:
+                            if not isinstance(prog, str):
+                                _log("DIRECTIVES: Not a program name "
+                                     "in %s: %r" % (key, prog))
+                                continue
                             if prog in VALID_PROGRAMS:
                                 valid_list.append(prog)
                             else:
@@ -4546,7 +4580,8 @@ def _is_stop_after_requested(advice):
     return False
 
 
-def _resolve_after_program(directives, advice_lower, original_files=None):
+def _resolve_after_program(directives, advice_lower, original_files=None,
+                           experiment_text=None):
     """General after_program resolver.
 
     Corrects after_program based on how many workflow actions the
@@ -4572,6 +4607,11 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
     terse advice with no experiment-type tokens, causing it to
     silently revert a correct H18 correction.  When None or empty,
     falls back to the pre-H18 text-only heuristic (backward compat).
+
+    Optional ``experiment_text``: the text in which that heuristic
+    looks for the cryo-EM words (the advice with the names of its
+    map files, where advice_lower is without the names of files).
+    When None, advice_lower.
     """
     # If this is preprocessed text (has "Primary Goal:" header),
     # extract just that line for action detection.  The full
@@ -4623,13 +4663,20 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
 
     # FALLBACK signal — text heuristic.  Used only when files
     # weren't supplied OR are mixed (helper returned None).
+    # The cryo-EM words are read in experiment_text where that is
+    # given: the text with the names of its map files, in which a
+    # name may say cryo-EM ("cryoem_map.ccp4") where advice_lower is
+    # without the names.  The X-ray words are names of programs and
+    # methods, and are not read in the name of a file.
     if _exp is None:
+        if experiment_text is None:
+            experiment_text = advice_lower
         _is_cryoem = bool(re.search(
             r'cryo-?em|half.?map|\.mrc|\.map|full.?map|mtriage'
             r'|sharpen|map.sharpening|auto.sharpen'
             r'|resolve.cryo|dock.in.map|map.to.model'
             r'|density.modif\w*\s+map',
-            advice_lower))
+            experiment_text))
         _is_xray = bool(re.search(
             r'x-?ray|\.mtz|\.hkl|xtriage|phaser|autosol|'
             r'sad|mad|molecular.?replacement',
@@ -4756,6 +4803,27 @@ def _resolve_after_program(directives, advice_lower, original_files=None):
             "stop_after_predict"] = True
 
 
+def _keep_the_validation_the_text_keeps(directives, texts, log=None):
+    """The last word on skip_validation: where a text speaks of
+    skipping the validation only to deny it ("never skip
+    validation"), the directives do not skip it, whichever rule or
+    reply set that (the stop after the one task of a text sets it).
+    texts: the user's own text and the advice, lower case or not."""
+    stop = directives.get("stop_conditions")
+    if not isinstance(stop, dict) or not stop.get("skip_validation"):
+        return
+    for text in texts:
+        if isinstance(text, str) and _denies_skipping_validation(
+                without_file_names(text).lower()):
+            del stop["skip_validation"]
+            if not stop:
+                del directives["stop_conditions"]
+            if log:
+                log("DIRECTIVES: skip_validation taken out (the text"
+                    " says not to skip the validation)")
+            return
+
+
 def _program_is_rejected(advice_lower, program, found_by=()):
     """The intent classifier's program_is_not_the_task (rejected:
     "do not run phaser"; or asked for with more: "do not just run
@@ -4777,6 +4845,23 @@ def _program_is_rejected(advice_lower, program, found_by=()):
 _ASKS_TO_SKIP_VALIDATION = re.compile(VALIDATION_LEFT_OUT)
 
 
+def _asks_to_skip_validation(advice_lower):
+    """Say whether the lower-case text itself asks that the
+    validation is skipped.  A denied skip does not ("never skip
+    validation", "we cannot skip validation")."""
+    return any(
+        not denied_before(advice_lower[:found.start()])
+        for found in _ASKS_TO_SKIP_VALIDATION.finditer(advice_lower))
+
+
+def _denies_skipping_validation(advice_lower):
+    """Say whether the lower-case text speaks of skipping the
+    validation only to deny it ("never skip validation"): the stop
+    after the one task of a text then does not set skip_validation."""
+    return (bool(_ASKS_TO_SKIP_VALIDATION.search(advice_lower))
+            and not _asks_to_skip_validation(advice_lower))
+
+
 def _stop_after_rejected_task(directives, intent_result):
     """Where the text seemed to ask for one program and rejects it
     ("sharpen the map, no refinement"), put the stop after that
@@ -4793,6 +4878,102 @@ def _stop_after_rejected_task(directives, intent_result):
         after_program=task, skip_validation=True,
         stop_after_requested=True)
     return True
+
+
+# The setting that makes new R-free flags, in the directives, and the
+# words by which a text may speak of R-free flags or of a test set:
+# "free" (R-free, Rfree, R(free), free R, FreeR_flag, free set),
+# "flag", "test", "validation", "hold out" and "held-out", "withheld",
+# "set aside", "reserve", "leave out", "exclude", "subset",
+# "partition", "working set", "Rf", and a percentage ("5% of the
+# reflections").  The list is wide on purpose:
+# a word of it only keeps what the language model wrote.
+_RFREE_FLAGS_SETTING = "generate_rfree_flags"
+_SPEAKS_OF_RFREE_FLAGS = re.compile(
+    r"free|flag|\btest|validation|withh[eo]ld|reserv|subset|exclud"
+    r"|h[eo]ld[\s_-]*out|\bh[eo]ld\b[^.\n]{0,40}\bout\b"
+    r"|\bset\b[^.\n]{0,40}\baside\b|\ble(?:ave|ft)\s+out\b"
+    r"|%|percent|partition|\bwork(?:ing)?[\s_-]*sets?\b|\brf\b")
+# The setting written in the advice as true, with a PHIL path that a
+# later step (command_postprocessor.inject_user_params) puts on the
+# command unless the command already makes flags: one that starts with
+# data_manager or with the program's own scope.  The value is read as
+# the other boolean words of this module are (_bool_from_text), with
+# or without quotes (one or three); None is no request either.
+_RFREE_FLAGS_PATH_IN_ADVICE = re.compile(
+    r"(?<![\w.])(?:data_manager|refine\w*)\.(?:\w+\.)*"
+    r"r_free_flags\.generate\s*=\s*[\"']*(\w*)",
+    re.IGNORECASE)
+_PHIL_NONE = "none"
+
+
+def _rfree_flags_path_asks_for_flags(advice):
+    """Say whether the advice holds the setting with a PHIL path of
+    _RFREE_FLAGS_PATH_IN_ADVICE and a value that is not false.  A
+    value that is no boolean word counts as asked, as before."""
+    for found in _RFREE_FLAGS_PATH_IN_ADVICE.finditer(advice):
+        value = found.group(1)
+        if value.lower() == _PHIL_NONE:
+            continue
+        try:
+            if _bool_from_text(value):
+                return True
+        except ValueError:
+            return True
+    return False
+
+
+def _drop_unasked_rfree_flags(directives, text, log, advice=None):
+    """Take a true generate_rfree_flags out of the program settings
+    where the text does not speak of R-free flags at all
+    (_SPEAKS_OF_RFREE_FLAGS, read without the names of files).
+
+    text: the user's own text (the raw advice), or the advice where
+    there is none.  A language model that rewrites the advice can add
+    "if the MTZ has no R-free flags, generate them with
+    generate_rfree_flags=True" as a precaution of its own, and the
+    model that makes the directives then writes the setting: a file
+    that had flags got new ones (a live run, 2026-12-27).  The
+    command builder makes flags for a file that has none without
+    this setting.
+
+    Where the text has one of the words of _SPEAKS_OF_RFREE_FLAGS
+    (also "R-free" as a statistic), the setting is left as the model
+    gave it, and a false value is always left: what the text asks
+    for is not judged here.  Nothing is taken out either where the
+    advice (the rewrite) holds the setting as true with a PHIL path
+    of _RFREE_FLAGS_PATH_IN_ADVICE: a later step would put that path
+    on a command that makes no flags, in a form phenix.refine may
+    not take.
+
+    The program's entry stays in program_settings, empty if this
+    was its only setting: an entry there also makes the workflow
+    engine offer the program and reopens its stage of a plan."""
+    settings = directives.get("program_settings")
+    if (not isinstance(settings, dict) or not isinstance(text, str)
+            or _SPEAKS_OF_RFREE_FLAGS.search(
+                without_file_names(text).lower())
+            or (isinstance(advice, str)
+                and _rfree_flags_path_asks_for_flags(advice))):
+        return
+    for program in list(settings):
+        of_program = settings[program]
+        if not isinstance(of_program, dict):
+            continue
+        value = of_program.get(_RFREE_FLAGS_SETTING)
+        if isinstance(value, str):
+            try:
+                value = _bool_from_text(value)
+            except ValueError:
+                continue
+        # (True, or 1 as the command builder reads it)
+        if value != 1:
+            continue
+        log("DIRECTIVES: Dropped %s=%r for %s (the user's text does"
+            " not speak of R-free flags)" % (
+                _RFREE_FLAGS_SETTING, of_program[_RFREE_FLAGS_SETTING],
+                program))
+        del of_program[_RFREE_FLAGS_SETTING]
 
 
 def _skip_a_declined_ligand_fit(directives, advice_lower):
@@ -4872,7 +5053,7 @@ def _strike_rejected_programs(directives, advice_lower, found_by=None,
         # the stop point and the two flags that came with it (to
         # skip the validation: unless the text itself asks for that)
         struck = ["after_program", "stop_after_requested"]
-        if not _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
+        if not _asks_to_skip_validation(advice_lower):
             struck.append("skip_validation")
     if (sc.get("start_with_program")
             and rejected(sc["start_with_program"])):
@@ -4893,7 +5074,8 @@ def _strike_rejected_programs(directives, advice_lower, found_by=None,
 
 
 def _apply_workflow_intent_fallback(directives, advice_lower,
-                                    original_files=None):
+                                    original_files=None,
+                                    experiment_text=None):
     """Apply deterministic workflow intent patterns to directives.
 
     v115.09: Shared by both LLM and rules-based paths.  When the LLM
@@ -4916,6 +5098,9 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
             as the primary signal (v119.H18 files-win policy).
             Backward-compat: defaults to None for callsites that
             don't have file information.
+        experiment_text: optional str, passed on to
+            ``_resolve_after_program`` (the text its heuristic reads
+            the cryo-EM words in).
     """
     # Validation-only intent.
     # NOTE: "analysis only" deliberately omitted — it matches
@@ -4981,7 +5166,8 @@ def _apply_workflow_intent_fallback(directives, advice_lower,
     # v119.H18: pass original_files so files-win experiment-type
     # detection extends here too.
     _resolve_after_program(directives, advice_lower,
-                           original_files=original_files)
+                           original_files=original_files,
+                           experiment_text=experiment_text)
 
 
 # Lowest resolution (A) that the rules-only reader takes from a text
@@ -5062,8 +5248,16 @@ def extract_directives_simple(
     # or a setting word reads advice_lower, which is without the
     # names of files (refine PHASER.1.pdb is not Phaser; the
     # extension stays, so ".mrc" still says cryo-EM).  The readers
-    # of values read user_advice as it is.
+    # of values read user_advice as it is.  The words that say
+    # cryo-EM are read in advice_with_maps, which has the names of
+    # the map files after the text: the name of a map may tell what
+    # the file is ("cryoem_map.ccp4", "half_map_1.ccp4"); the name
+    # of a model or of a folder does not.  Each name stands by
+    # itself (" ; " between: no pattern of those words reads across
+    # it, so a name makes no phrase with the text or another name).
     advice_lower = without_file_names(user_advice).lower()
+    advice_with_maps = " ; ".join(
+        [advice_lower] + map_file_names(user_advice)).lower()
 
     # Extract resolution: the first number that the text gives as a
     # resolution (wordings in the order of _RESOLUTION_TEXT_PATTERNS, and
@@ -5344,7 +5538,11 @@ def extract_directives_simple(
             directives["stop_conditions"]["after_cycle"] = int(cycle_match.group(1))
 
         # "stop after first/one refinement" - also accept "stop after refinement"
-        if re.search(r'stop\s+after\s+(?:the\s+)?(?:first|one|1|a\s+single)?\s*refine', advice_lower):
+        # (not a stop that is denied: "do not stop after refinement")
+        if any(not denied_before(advice_lower[:found.start()])
+               for found in re.finditer(
+                   r'stop\s+after\s+(?:the\s+)?(?:first|one|1|a\s+single)?\s*refine',
+                   advice_lower)):
             directives["stop_conditions"]["after_program"] = "phenix.refine"
             # v116.x: this regex matches "stop after" — an explicit user stop.
             directives["stop_conditions"]["stop_after_requested"] = True
@@ -5353,7 +5551,7 @@ def extract_directives_simple(
                 directives["stop_conditions"]["max_refine_cycles"] = 1
 
         # "skip validation" or "don't validate" or "no validation"
-        if _ASKS_TO_SKIP_VALIDATION.search(advice_lower):
+        if _asks_to_skip_validation(advice_lower):
             directives["stop_conditions"]["skip_validation"] = True
 
         # Clean up empty stop_conditions
@@ -5361,7 +5559,7 @@ def extract_directives_simple(
             del directives["stop_conditions"]
 
     # Detect experiment type from context to help with density modification
-    is_cryoem = bool(re.search(r'cryo-?em|half.?map|\.mrc|\.map|full.?map|mtriage', advice_lower))
+    is_cryoem = bool(re.search(r'cryo-?em|half.?map|\.mrc|\.map|full.?map|mtriage', advice_with_maps))
     is_xray = bool(re.search(r'x-?ray|\.mtz|\.hkl|xtriage|phaser|autosol|sad|mad|molecular.?replacement', advice_lower))
 
     # NOTE (Fix 2, v115): Removed "Stop Condition:" parser that used to
@@ -5591,13 +5789,17 @@ def extract_directives_simple(
 
     # v115.09 Fix 3+4: Detect validation-only and MR-SAD intent
     # Calls shared helper (also used as post-LLM overlay).
-    _apply_workflow_intent_fallback(directives, advice_lower)
+    _apply_workflow_intent_fallback(
+        directives, advice_lower, experiment_text=advice_with_maps)
     _strike_rejected_programs(
         directives, advice_lower, _found_by,
         _skip_a_declined_ligand_fit(directives, advice_lower))
 
     # Extract unit_cell and space_group if mentioned
     _extract_crystal_symmetry_simple(user_advice, directives)
+
+    _keep_the_validation_the_text_keeps(
+        directives, (raw_advice, user_advice))
 
     # Strip internal flags before returning
     sc = directives.get("stop_conditions", {})

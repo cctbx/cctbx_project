@@ -335,6 +335,30 @@ def is_atom_group_pair_linked(atom_group1,
       return mon_lib_srv.link_link_id_dict[simple_key], swap, simple_key
   return None, None, None
 
+def get_link_altlocs(atom_group1, atom_group2):
+  '''
+  The conformers in which a link needs its own angles, torsions, chiralities
+  and planes.
+
+  Parameters
+  ----------
+  atom_group1, atom_group2 : iotbx.pdb.hierarchy.atom_group
+    The atom groups of the two atoms of the bond.
+
+  Returns
+  -------
+  list of str
+    The altloc of the bond, or all of the two residues if the bond is between
+    atoms in no conformer. [""] if nothing is split.
+  '''
+  altlocs = set(ag.altloc.strip() for ag in [atom_group1, atom_group2])
+  if altlocs == set([""]):
+    for atom_group in [atom_group1, atom_group2]:
+      for ag in atom_group.parent().atom_groups():
+        altlocs.add(ag.altloc.strip())
+  if len(altlocs)>1: altlocs.discard("")
+  return sorted(altlocs)
+
 def link_bonds_atoms(link, swap, a1, a2):
   '''
   True if a bond of link joins a1 and a2 by name. link, swap as from
@@ -590,53 +614,35 @@ def get_bonded_from_atom_groups(atom_group1,
           rc[atom2.i_seq].append(atom1)
   return rc
 
-def get_bonded(hierarchy,
-               atom,
+def get_bonded(atom,
                bond_cutoff=None,
                verbose=False,
                ):
-  atoms=None
-  if bond_cutoff:
-    bond_cutoff *= bond_cutoff
-    atoms = []
+  '''
+  The atoms of the residue of atom within bond_cutoff of it, or the closest one
+  if there is no bond_cutoff. For an atom in a conformer: the atoms of that
+  conformer or of none. For an atom in no conformer: only those of the first
+  atom group of its residue, so not its neighbours in a conformer.
+  '''
   target_atom_group = atom.parent()
-  target_residue_group = target_atom_group.parent()
-  target_chain = target_residue_group.parent()
-  target_model = target_chain.parent()
-  for model in hierarchy.models():
-    if model.id!=target_model.id: continue
-    if verbose: print('model: "%s"' % model.id)
-    for chain in model.chains():
-      if chain.id!=target_chain.id: continue
-      if verbose: print('chain: "%s"' % chain.id)
-      for residue_group in chain.residue_groups():
-        if residue_group.resseq!=target_residue_group.resseq: continue
-        if verbose: print('  residue_group: resseq="%s" icode="%s"' % (
-          residue_group.resseq, residue_group.icode))
-        yield_residue_group = False
-        for atom_group_i, atom_group in enumerate(residue_group.atom_groups()):
-          if atom_group.resname!=target_atom_group.resname: continue
-          if verbose: print('    atom_group: altloc="%s" resname="%s"' % (
-            atom_group.altloc, atom_group.resname))
-          if bond_cutoff:
-            for a in atom_group.atoms():
-              if a.name==atom.name: continue
-              d2 = get_distance2(atom, a)
-              if d2<=bond_cutoff:
-                atoms.append(a)
-            return atoms
-          else:
-            min_d2 = 1000
-            min_atom = None
-            for a in atom_group.atoms():
-              if a.name==atom.name: continue
-              d2 = get_distance2(atom, a)
-              if d2<min_d2:
-                min_d2 = d2
-                min_atom = a
-            if min_atom:
-              return min_atom
-  return None
+  altloc = target_atom_group.altloc.strip()
+  atom_groups = [ag for ag in target_atom_group.parent().atom_groups()
+                 if ag.resname==target_atom_group.resname]
+  if altloc: # its neighbours are in the same conformer or in none
+    atom_groups = [ag for ag in atom_groups
+                   if ag.altloc.strip() in ("", altloc)]
+  else:
+    atom_groups = atom_groups[:1]
+  others = []
+  for atom_group in atom_groups:
+    if verbose: print('    atom_group: altloc="%s" resname="%s"' % (
+      atom_group.altloc, atom_group.resname))
+    for a in atom_group.atoms():
+      if a.name!=atom.name: others.append(a)
+  if bond_cutoff:
+    return [a for a in others if get_distance2(atom, a)<=bond_cutoff**2]
+  if not others: return None
+  return min(others, key=lambda a: get_distance2(atom, a))
 
 def get_angles_from_included_bonds(hierarchy,
                                    bonds,
@@ -646,8 +652,7 @@ def get_angles_from_included_bonds(hierarchy,
   tmp = []
   for bond in bonds:
     for i, atom in enumerate(bond):
-      rc = get_bonded(hierarchy,
-                      atom,
+      rc = get_bonded(atom,
                       bond_cutoff=bond_cutoff,
                       verbose=verbose,
                       )
@@ -805,10 +810,10 @@ def print_apply(apply):
 def check_for_acid(hierarchy, carbon):
   oxygens=0
   carbons=0
-  bonds = get_bonded(hierarchy, carbon, bond_cutoff=1.8)
+  bonds = get_bonded(carbon, bond_cutoff=1.8)
   for ba in bonds:
     if ba.element.strip()=="O":
-      if len(get_bonded(hierarchy, ba, bond_cutoff=1.8))==1:
+      if len(get_bonded(ba, bond_cutoff=1.8))==1:
         oxygens+=1
   if carbon.element.strip()=="C":
     carbons=1
@@ -823,7 +828,7 @@ def check_valence_and_acid(hierarchy, atom):
     acid = check_for_acid(hierarchy, atom)
   if acid: return False
   if atom.element.strip() not in linking_setup.simple_valence: return True
-  bonds = get_bonded(hierarchy, atom, bond_cutoff=1.8)
+  bonds = get_bonded(atom, bond_cutoff=1.8)
   if len(bonds)==linking_setup.simple_valence[atom.element.strip()]:
     return False
   else:
@@ -836,7 +841,7 @@ def check_valence_and_acid(hierarchy, atom):
 
 def check_valence(hierarchy, atom):
   if atom.element.strip() not in linking_setup.simple_valence: return True
-  bonds = get_bonded(hierarchy, atom, bond_cutoff=1.8)
+  bonds = get_bonded(atom, bond_cutoff=1.8)
   if len(bonds)==linking_setup.simple_valence[atom.element.strip()]:
     return False
   return True

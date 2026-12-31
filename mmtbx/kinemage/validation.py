@@ -374,11 +374,12 @@ def _drop_unbonded_for_probe(model_manager, probe2, processed=False,
   clashscore2 has another rule for the same reason
   (mmtbx.validation.clashscore2.residues_without_restraints()): it keeps the
   residue and leaves out the clashes inside it, and goes by the lookup of H
-  placement, not by the bonds of the processed model. The two differ for a
+  placement, not by the bonds of the processed model. An H or D it removes
+  as here, from the same scan of the bonds (bonded_atoms()), but also one
+  that is bonded to H or D alone. The two differ for a
   residue the library knows but with an atom it does not (dropped here,
   scored there) and for UNL with restraint objects (kept here, its inner
   clashes left out there)."""
-  from scitbx.array_family import flex
   if not processed:
     # processed: restraints already made with probe2's parameters; leave the model as is.
     model_manager.get_hierarchy().atoms().reset_i_seq()
@@ -388,18 +389,9 @@ def _drop_unbonded_for_probe(model_manager, probe2, processed=False,
     model_manager.process(make_restraints=True,
       pdb_interpretation_params=probe2.getPdbInterpretationParams(
         use_neutron_distances))
-  geometry = model_manager.get_restraints_manager().geometry
-  simple, asu = geometry.get_all_bond_proxies(
-    sites_cart=model_manager.get_sites_cart())
-  n_atoms = model_manager.get_number_of_atoms()
-  bonded = flex.bool(n_atoms, False)
-  for proxy in simple:
-    bonded[proxy.i_seqs[0]] = True
-    bonded[proxy.i_seqs[1]] = True
-  for proxy in asu:
-    bonded[proxy.i_seq] = True
-    bonded[proxy.j_seq] = True
+  from mmtbx.validation.clashscore2 import bonded_atoms
   hd = model_manager.get_hd_selection()
+  bonded = bonded_atoms(model_manager, hd=hd)[0]
   bonded_or_h = bonded | hd
   keep = bonded | ~hd
   dropped = []

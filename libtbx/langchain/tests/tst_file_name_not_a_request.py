@@ -268,6 +268,76 @@ def test_what_stands_beside_the_name_is_still_read():
         assert _stop(text) == (after, None), (text, _stop(text))
 
 
+def test_a_name_still_tells_the_kind_of_experiment():
+    """The words that say cryo-EM are looked for in the names of
+    the map files too: a map named cryoem_map.ccp4 or
+    half_map_cryo.ccp4 says
+    cryo-EM, and a refinement asked for with it is a real-space
+    one, as it was before the names of files were taken out."""
+    for text in (
+            "Refine the model into cryoem_map.ccp4 and stop",
+            "Refine model.pdb against the half_map_cryo.ccp4 and stop",
+            "Refine the model into map.mrc and stop"):
+        assert _stop(text) == ("phenix.real_space_refine", None), (
+            text, _stop(text))
+    # ... and a density modification is that of a cryo-EM map
+    text = "denmod data.mtz half_map.ccp4"
+    assert _stop(text)[0] == "phenix.resolve_cryo_em", (
+        text, _stop(text))
+    # the same where a language model is asked, whatever it replies:
+    # the rules that are read after its reply see the names of the
+    # maps too
+    for text in (
+            "Refine the model into cryoem_map.ccp4 and stop",
+            "Refine model.pdb against the half_map_cryo.ccp4 and stop"):
+        for reply in (
+                {"stop_conditions": {
+                    "after_program": "phenix.real_space_refine",
+                    "stop_after_requested": True}},
+                {"stop_conditions": {"stop_after_requested": True}},
+                {}):
+            for raw in (None, text):
+                got = (_with_model(text, reply, raw_advice=raw).get(
+                    "stop_conditions") or {}).get("after_program")
+                assert got == "phenix.real_space_refine", (
+                    text, reply, raw, got)
+    # without such a word it is an X-ray refinement, as before
+    for text in ("Refine the model into sample.ccp4 and stop",
+                 "Refine PHASER.1.pdb and stop"):
+        assert _stop(text) == ("phenix.refine", None), (
+            text, _stop(text))
+    # only the name of a map says it: not the name of a model, and
+    # not a folder
+    for text in ("Refine half_map_model.pdb and stop",
+                 "Refine sharpened_model.pdb and stop",
+                 "Refine model.map_backup.pdb and stop",
+                 "Refine cryoem/model.pdb and stop",
+                 "Refine the model into cryoem/sample.ccp4 and stop"):
+        assert _stop(text) == ("phenix.refine", None), (
+            text, _stop(text))
+    assert raw_advice_scanner.map_file_names(
+        "Refine a/b/half_map_1.mrc.gz, cryoem_map.CCP4 and m.pdb"
+        " with full.map") == [
+            "half_map_1.mrc.gz", "cryoem_map.CCP4", "full.map"]
+    assert raw_advice_scanner.map_file_names("refine the model") == []
+    # a folder is no map file, whatever its name ends in
+    assert raw_advice_scanner.map_file_names(
+        "Use cryoem.ccp4/ for output and maps.mrc\\x.pdb") == []
+    text = "Use cryoem.ccp4/ for output; refine model.pdb and stop."
+    assert _stop(text) == ("phenix.refine", None), (text, _stop(text))
+    # the name of a map is read by itself: it makes no phrase with
+    # the words of the text ("density modification" and "map1.ccp4"
+    # are not the modification of a map)
+    text = "Use map1.ccp4. Stop after density modification"
+    assert _stop(text) == ("phenix.autobuild_denmod", None), (
+        text, _stop(text))
+    assert raw_advice_scanner.map_file_names(None) == []
+    # a program's name in the name of a map does not say X-ray
+    text = "Refine the model into phaser_map.mrc and stop"
+    assert _stop(text) == ("phenix.real_space_refine", None), (
+        text, _stop(text))
+
+
 def _context(text, directives=None):
     return _quiet(plan_generator._build_context, user_advice=text,
                   available_files=_FILES, directives=directives)
@@ -692,6 +762,7 @@ _TESTS = [
     test_refine_the_model_of_phaser_is_a_refinement,
     test_a_file_name_reads_as_any_other_name,
     test_what_stands_beside_the_name_is_still_read,
+    test_a_name_still_tells_the_kind_of_experiment,
     test_a_name_still_tells_what_the_file_is,
     test_what_is_no_file_name_is_read_as_before,
     test_without_file_names,

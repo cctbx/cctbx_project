@@ -685,6 +685,35 @@ files for non-water HETATM records, sets
 polder without a ligandfit step when the model
 already contains ligands.
 
+The workflow context has two keys, and they are not
+the same thing:
+
+- `has_ligand_fit`: a ligand was fitted in this
+  session (a `ligand_fit_output` file is there, or
+  `phenix.ligandfit` ran). It is evidence that the
+  analysis is past, it says a requested ligand fit is
+  no longer to do, and it sends the workflow to
+  `combine_ligand` (`phenix.pdbtools`) until the
+  ligand is joined to the model.
+- `has_ligand_in_model`: the above, or
+  `input_has_ligand`. `phenix.polder` asks for it
+  (`has: ligand_in_model` in `workflows.yaml`); the
+  automatic `phenix.ligandfit` of X-ray is not offered
+  with it (`not_has: ligand_in_model`), and the X-ray
+  workflow then does not wait in the refine step for
+  that fit (`workflow_engine.py`). In cryo-EM the
+  automatic fit is offered as before.
+
+`input_has_ligand` must not set `has_ligand_fit`: a
+HETATM residue in an input file (an ion, a modified
+residue, a ligand that came with the model) says
+nothing about what has been run. When it did, a
+refined model that came with a ligand was sent to
+`combine_ligand`, where `phenix.pdbtools` had no
+fitted ligand to add and the session ended; the
+analysis was passed over; and a ligand the user asked
+for was not fitted (`tst_ligand_in_input_model.py`).
+
 ### 3f. Plan Enforcement (v114.2)
 
 **Files:** `agent/graph_nodes.py` (plan_node,
@@ -1794,6 +1823,9 @@ phenix.new_program:
 | `gui_app_id_cryoem` | Cryo-EM variant app_id if the program uses a different GUI window |
 | `stop_directive_patterns` | Regex patterns for matching user stop-condition directives |
 | `ambiguous_bare_parameters` | Words that are ambiguous for the program without a scope (phenix.refine: `labels`, `generate`); a bare `word=value` is not added to its commands from advice or a strategy, and is removed from them, also when the value is a file name followed by array labels (`labels=/work/data.mtz:IOBS`); another value that looks like a file name is kept (`labels=data.mtz`) |
+| `keep_locked_rfree_data` | `true`: a data file named for the program (by the language model, the user or an error recovery) gives way to the session's locked R-free flag file, and the user is told (phenix.refine). Without it a named data file is used as named |
+| `locked_rfree_data_as` | The input slot in which the program takes the session's locked R-free flag file beside a data file that is another file (phenix.autobuild: `refinement_file`); the data file stays as it was chosen. A file asked for in that slot by name stays. Not a data slot (`data_mtz`, `hkl_file`, `data`), not a slot for several files (`multiple`), and not for a program with `keep_locked_rfree_data: true` |
+| `locked_rfree_data_settings` | Strategy flags and their values that the builder gives with the locked file in the slot of `locked_rfree_data_as`, where the command does not set them already (phenix.autobuild: `refinement_data: original`, so that the original observations of the file for refinement are used). Only strategy flags of the program, and only with `locked_rfree_data_as` |
 | `log_parsing:` | Patterns used by log_parsers.py AND session.py for metric extraction |
 | `log_parsing.*.display_name` | Used in session summary display |
 | `log_parsing.*.summary_format` | Format string for summary display |
@@ -2814,10 +2846,11 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 
 | File | Tests | Description |
 |------|-------|-------------|
-| `tst_directive_extractor.py` | 93 | Directive extraction and validation; crystal symmetry (unit_cell/space_group) extraction and normalisation; the space group read from a text (setting written onto the symbol, words after a symbol, no symbol) |
+| `tst_directive_extractor.py` | 97 | Directive extraction and validation; a program list with a list inside it; crystal symmetry (unit_cell/space_group) extraction and normalisation; the space group read from a text (setting written onto the symbol, words after a symbol, no symbol); a denied skip of the validation, with and without a language model; a denied stop |
 | `tst_transport.py` | 66 | REST transport sanitization |
 | `tst_run_outcome_words.py` | 12 | A history entry whose result has the client's status `IGNORED` is a failed run (`_is_failed_result`); no other word is a status; an ignored analysis of the data is passed and not offered again (ARCHITECTURE.md, "A result with the client's status") |
 | `tst_workflow_state.py` | 66 | Workflow state detection, done flags, refine counting, MR-SAD |
+| `tst_ligand_in_input_model.py` | 10 | A ligand in an input model is not a fitted ligand: no combine step, analysis first, a requested fit still offered and holding the automatic stop, polder offered; on the server the ligand slot takes a PDB file known to be a ligand (by its category or the client's hint) and otherwise the one PDB file that nothing says is something else (by its category, another slot, the history, the best files), so not an input model; where no PDB file stays, one that only its name put out stays; a fit that was not asked for is not offered for a model that holds its ligand |
 | `tst_best_files_tracker.py` | 50 | File tracking, scoring, model stage detection |
 | `tst_directive_validator.py` | 54 | Intent validation and modification |
 | `tst_new_programs.py` | 44 | YAML config for new programs (polder, map_sharpening, autobuild_denmod) |
@@ -2838,6 +2871,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
 | `tst_rfree_first_refine.py` | 8 | The client's R-free answer for a file is the flags phenix.refine accepts; the graph gives the per-file map to the builder for clients of protocol 11 while nothing is locked; a user's request for new flags is kept |
 | `tst_rfree_lock_reconciliation.py` | 18 | F1/F2 (v120.3–v120.4, #1421): any other data file selected over the locked R-free MTZ is replaced by it, and label settings of the data made for the replaced file are checked against it; the lock-as-slot case is untouched; a request for new flags on flagged data is taken out, also when written as a PHIL path |
+| `tst_rfree_lock_named_data.py` | 26 | A data file named for phenix.refine gives way to the locked R-free flag file (`keep_locked_rfree_data`); one named for phenix.autobuild stays, with the locked file as the file for refinement (`locked_rfree_data_as`) and `refinement_data=original` (`locked_rfree_data_settings`); a locked file found to be gone is not put into a command (phenix.autobuild with a named data file gets the command for that file alone), and the graph's fallback stops with the reason; a recovery setting stored for the locked file is not added where it stands beside the data file (ARCHITECTURE.md, "R-free Lock Reconciliation") |
 | `tst_rfree_lock_flag_settings.py` | 15 | When the locked R-free MTZ replaces the data file: the user is told (`get_user_notes()` to `state["warnings"]`), and an `xray_data.r_free_flags.test_flag_value` with which phenix.refine finds no flags in the locked file, and without which it finds them, is removed from the strategy; one that works stays, and nothing is removed when the locked file cannot be read; the advice does not bring back a removed setting, nor add a request for new R-free flags (`...r_free_flags.generate=True` or `=Auto`) while a file is locked; without a lock that request stays |
 | `tst_input_mtz_has_rfree_plumbing.py` | 7 | input_mtz_has_rfree tri-state survives the client→server wire (False not dropped) |
 | `tst_ligand_file_named.py` | 8 | For phenix.ligandfit with no ligand chosen (`_ligand_named_in_advice`): where the residue code that BUILD finds in the advice is the beginning of the name of a ligand file of the session ("Fit ATP.pdb into the density"), that file is the ligand (`_ligand_file_named_at`, `_known_ligand_files`: the ligand categories and the client's best ligand files), not the code `ATP`; the file is found also in quotes or brackets and by its whole path, with a second ligand file in the session; a code at a place that is plainly declined is passed over and the next place decides ("Do not fit ADP. Fit ATP." and "Do not fit ligand code ADP. Fit ATP." name ATP; "Do not just fit ATP." declines nothing and names ATP), and an advice that only declines names no ligand; "replace" is no fitting word and "any" no code; a residue code, and the name of a file that is no ligand file of the session, are read as before (but "Fit ANY.pdb" with no such ligand file names nothing). Commands from the real `graph_nodes.build` |
@@ -2848,7 +2882,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_session_directives.py` | 12 | Session-level directive handling |
 | `tst_state_serialization.py` | 12 | State packaging/unpackaging |
 | `tst_summary_display.py` | 12 | Summary formatting |
-| `tst_advice_preprocessing.py` | 11 | README discovery, advice processing |
+| `tst_advice_preprocessing.py` | 13 | README discovery, advice processing; the prompt asks for no setting that the user did not ask for; a true `generate_rfree_flags` from the language model is taken out where the user's text does not speak of R-free flags |
 | `tst_metric_patterns.py` | 11 | Log parsing patterns |
 | `tst_history_analysis.py` | 19 | History analysis, anomalous workflow support; which program an entry ran (`_program_of_entry`: its name, else the first word of its command) |
 | `tst_session_summary.py` | 12 | Session summary generation, STOP cycle exclusion, working directory in output, failure diagnosis reference |
@@ -2856,10 +2890,10 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_yaml_tools.py` | 9 | YAML validation and inspection |
 | `tst_dry_run.py` | 8 | Dry run manager functionality |
 | `tst_session_tools.py` | 7 | Session management utilities |
-| `tst_intent_classifier.py` | 52 | The four intents; MR as a word and in a file name; a `phenix.` program name under the package name; directives without the classifier; a rejected program is not the task, the stop, the start or preferred, and nothing is put in its place; a full program name in another spelling (`phenix.ligand_fit`) is a mention of the program |
+| `tst_intent_classifier.py` | 53 | The four intents; MR as a word and in a file name; a `phenix.` program name under the package name; directives without the classifier; a rejected program is not the task, the stop, the start or preferred, and nothing is put in its place; a full program name in another spelling (`phenix.ligand_fit`) is a mention of the program; a denied stop names no task |
 | `tst_advice_words.py` | 18 | The words by which the advice is read are written once (`agent/advice_words.py`): each table written out word by word; the same texts put to every reader (the shared rule `reading_at`, the classifier, the directives, the plan, the reader of a ligand fit, the BUILD step's ligand); a "just" word asks for more; a denied rejecting word and a stated limit are no order (`NO_ORDER`: no skip, no stop, not the task); a list reaches a name only through steps; the small words that may stand between; a long list read in a bounded time; an order not to stop in each spelling of "don't"; the directive extractor's count of steps is as it was (`STEP_NOT_COUNTED_WORDS`), so a rejection adds no stop; every name of a program, in every spelling that the classifier's patterns match, and every action keyword is a step of a list; a "just" word before a thing that begins with its verb; the skip list keeps its forms and asks the shared rule at each program name; the two "just" forms that ask for a stop (`STOP_BY_A_JUST_WORD`); what counts as another fit after a refusal |
 | `tst_advice_consequences.py` | 4 | Advice texts followed to what the agent does (the stages of the plan, the programs offered after a step, or the command), each with its intended result (`advice_consequences_corpus.json`); no text that was right on the commit of master named in `advice_consequences_known.json` is wrong now, and a text listed there as wrong is still wrong; `--report` prints the counts, `--record now` writes the list again |
-| `tst_file_name_not_a_request.py` | 9 | The name of a file is not a request (`refine PHASER.1.pdb` is a refinement): directives, plan, engine, the steps after a language model's reply; what stands beside the name is still read; a name still tells what the file is (`refine_001.pdb` is a placed model); `without_file_names` |
+| `tst_file_name_not_a_request.py` | 10 | The name of a file is not a request (`refine PHASER.1.pdb` is a refinement): directives, plan, engine, the steps after a language model's reply; what stands beside the name is still read; a name still tells what the file is (`refine_001.pdb` is a placed model; the name of a map, `cryoem_map.ccp4`, says cryo-EM); `without_file_names`, `map_file_names` |
 | `tst_fitted_file_is_a_ligand.py` | 4 | A ligand file that is to be fitted keeps its word for the ligand when the names of files are taken out (`fit ATP.pdb` reads as `fit ATP`: no stop after the refinement of `Refine and fit ATP.pdb into the density.`), every other name is `x.pdb` as before; a constraint of the directives is read without the names of files (`Refine and validate autobuild_001.pdb.` given back by a language model asks for no rebuild), a rebuild that a constraint asks for is planned as before |
 | `tst_template.py` | 5 | Template builder |
 | `tst_phase_findings_folder.py` | 4 | Audit findings files are written under the current working directory |

@@ -34,18 +34,6 @@ def _apply_link_using_proxies(link,
                               ):
   assert origin_id
   ######################################
-  def _get_altlocs(atom_groups):
-    # the conformers that need their own angles, torsions, chiralities and
-    # planes: that of the bond, or all of the two residues if the bond is
-    # between atoms in no conformer
-    altlocs = set(ag.altloc.strip() for ag in atom_groups)
-    if altlocs == set([""]):
-      for atom_group in atom_groups:
-        for ag in atom_group.parent().atom_groups():
-          altlocs.add(ag.altloc.strip())
-    if len(altlocs)>1: altlocs.discard("")
-    return sorted(altlocs)
-  ######################################
   def _get_atoms(atom_group, altloc):
     # atoms of atom_group and, for a conformer, the rest of the residue in it:
     # the atoms in no conformer, or those of altloc if atom_group has no letter
@@ -180,7 +168,8 @@ def _apply_link_using_proxies(link,
     bond_i_seqs.append(i_seqs)
   #
   altlocs = [None] # without a bond only the atoms of the two atom groups
-  if bond_i_seqs: altlocs = _get_altlocs([atom_group1, atom_group2])
+  if bond_i_seqs:
+    altlocs = linking_utils.get_link_altlocs(atom_group1, atom_group2)
   #
   for altloc, angle in product(altlocs, link.angle_list):
     i_seqs = _get_restraint_i_seqs(atom_group1,

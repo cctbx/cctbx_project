@@ -947,11 +947,42 @@ class maps(object):
 
         self.difference_map = self.difference_map * mask_p1
 
-  def _get_real_map(self, map_type):
+  def _work_coefficients(self, map_type):
+    """
+    Map coefficients of working reflections only.
+
+    Free reflections are in no map of water update: these maps decide where
+    water is added and which water stays, and a model changed to fit the
+    free reflections has R-free that is biased low. This is for all map
+    types (model map included: maps that are compared are from the same
+    reflections). With anomalous data a reflection is left out if it or
+    its Friedel mate is free. With twinned data the free reflections are
+    left out of the detwinned coefficients.
+
+    Parameters
+    ----------
+    map_type : str
+        Map type, like "mFobs-DFmodel".
+
+    Returns
+    -------
+    cctbx.miller.array
+        Map coefficients without free reflections.
+    """
     coeffs = self.e_map.map_coefficients(
       map_type     = map_type,
       fill_missing = False,
       isotropize   = True)
+    flags = self.fmodel.r_free_flags()
+    free = flags.select(flags.data()).set()
+    if(free.anomalous_flag()):
+      free = free.as_non_anomalous_set().unique_under_symmetry()
+      if(coeffs.anomalous_flag()):
+        free = free.generate_bivoet_mates().map_to_asu()
+    return coeffs.lone_set(other = free)
+
+  def _get_real_map(self, map_type):
+    coeffs = self._work_coefficients(map_type = map_type)
     fft_map = coeffs.fft_map(crystal_gridding = self.crystal_gridding)
     sigma = fft_map.statistics().sigma() # before scaling
     fft_map.apply_sigma_scaling()
@@ -2849,6 +2880,8 @@ class manager(object):
       update_f_mask  = True)
     return result
 
+  h_at_peak_max_dist = 0.25 # see _move_misplaced_h
+
   def _move_misplaced_h(self):
     """
     Move H of water that are not at difference map peaks to the peaks.
@@ -2860,10 +2893,16 @@ class manager(object):
     of water. The two peaks found define where H should be: at the peaks, or,
     if restraints define ideal geometry of the water, at the sites that have
     the ideal geometry and the orientation of the peaks (see _build_h). If an
-    H is further than add_hydrogens.min_dist from where it should be, both H
+    H is further than h_at_peak_max_dist from where it should be, both H
     are moved there and get occupancy of their O. H are left as they are if
     no two peaks are found, and in filter_only mode (final clean up: no
     refinement follows).
+
+    h_at_peak_max_dist is 0.25 A: H placed at peaks are within 0.03 A of
+    where the peaks of the next update put them (6uf7, 0.84 A; up to 0.17 A
+    for calculated data at 0.9 A, where peaks are closer to O than H are),
+    and H that are 0.3-0.4 A away (20-25 degrees off) do not get there by
+    refinement: they stay, with occupancy below that of their O.
     """
     if(self.params.mode == "filter_only"): return
     ahp = self.params.add_hydrogens
@@ -2939,7 +2978,7 @@ class manager(object):
       a, b = [matrix.col(s) for s in h_sites]
       h1, h2 = [matrix.col(h.xyz) for h in h_atoms]
       if(abs(h1-a)+abs(h2-b) > abs(h1-b)+abs(h2-a)): a, b = b, a
-      if(max(abs(h1-a), abs(h2-b)) < ahp.min_dist): continue # H are at peaks
+      if(max(abs(h1-a), abs(h2-b)) < self.h_at_peak_max_dist): continue
       for h, site in zip(h_atoms, [a, b]):
         sites_cart[h.i_seq] = site.elems
         occupancies[h.i_seq] = o_atom.occ
