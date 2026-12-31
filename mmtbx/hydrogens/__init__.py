@@ -792,6 +792,10 @@ def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
     raise Sorry("Restraints were not found for the following residues:" +
                 "".join(" " + r for r in missed))
   model = o.get_model()
+  # which H were in the input and the parent of each, while the restraints
+  # describe the hierarchy and before the names of the input come back:
+  # placement knows the H by the names it gave them
+  origins = o.h_origins() if model.has_hd() else None
   _name_symmetric_atoms_as_input(model, o.renamed_symmetric_atoms)
   # Optimize H orientations (and flips if do_flips) on the freshly placed model:
   # it already carries restraints from place_hydrogens. ORDER MATTERS -- the
@@ -839,6 +843,11 @@ def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
   # Delete any hydrogens that we've been asked to delete.
   for a in opt.getHydrogensToDelete():
     a.parent().remove_atom(a)
+  # an added H on its own symmetry mate is left out, as in reduce2
+  for line in reduce_hydrogen.own_mate_log_lines(
+      reduce_hydrogen.leave_out_h_on_own_mate(model.get_hierarchy(),
+        model.crystal_symmetry(), origins)):
+    print(line, file=log)
   # The Optimizer set up a riding H manager; atoms are removed here and sorted
   # by the caller, so it does not describe the returned model.
   model.unset_riding_h_manager()
