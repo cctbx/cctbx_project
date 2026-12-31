@@ -497,15 +497,18 @@ def _icode_gol_ab(resid, dx=0.0):
   return (_icode_gol_lines('A', resid, dx=dx, occ=0.5, altloc='A')
     + _icode_gol_lines('A', resid, dx=dx + 0.3, occ=0.5, altloc='B'))
 
-def _icode_manager(lines):
+def _icode_manager(lines, overlap_dist=None):
   '''
-  The manager after run() for the model given as lines.
+  The manager after run() for the model given as lines, with
+  alt_conf.overlap_dist if given.
   '''
   model = mmtbx.model.manager(
     model_input=iotbx.pdb.input(lines=lines, source_info=None), log=null_out())
   model.process(make_restraints=True)
   params = vlmod.master_params().extract().validate_ligands
   params.ligand_code = []
+  if overlap_dist is not None:
+    params.alt_conf.overlap_dist = overlap_dist
   vl = vlmod.manager(model=model, fmodel=None, map_manager=None, params=params,
                      log=null_out())
   vl.run()
@@ -905,8 +908,13 @@ def run_test56():
   along y, and the water HOH A 3 near O1. The ligand is the partner, and the
   split is flagged, whichever of the two comes first in the file, and also
   when the water is the nearer of the two. Of two waters the nearer is the
-  partner. Of a water and an ion at the same distance, with the same chain
-  id, number and altloc, the same one is the partner in both file orders.
+  partner, also when it has the higher residue number, and when it is the
+  nearer only through a symmetry operator (P 1 2 1, 0.4 A through the
+  two-fold axis against 1.8 A in the model as written). Of a water and an
+  ion at the same distance, with the same chain id, number and altloc, the
+  same one is the partner in both file orders. A water that the selection
+  finds just outside alt_conf.overlap_dist is the partner when alone, and
+  comes after a water inside.
   '''
   print('test56')
   gol_1 = _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6)
@@ -941,19 +949,36 @@ def run_test56():
     ac_1.reason
   assert ac_1.partner.is_ligand is True
   assert ac_1.flag == 'inspect', ac_1.flag
-  # two waters, 0.50 A and 1.79 A from O1
-  hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ', (6.482, 7.294, 5.563),
-                              0.4, 'O')]
-  hoh_3 = [_partner_atom_line('O', 'B', 'HOH', '   3 ', (6.482, 6.000, 5.563),
+  # two waters, 1.79 A and 0.50 A from O1: the nearer has the higher number.
+  # Then P 1 2 1: HOH A 3 is 0.40 A from O1 through -x,y,-z only.
+  hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ', (6.482, 6.000, 5.563),
                               0.2, 'O')]
-  for lines in (gol_1 + hoh_2 + hoh_3, gol_1 + hoh_3 + hoh_2):
-    vl = _icode_manager([_icode_cryst1] + lines)
+  for cryst1, xyz in ((_icode_cryst1, (6.482, 7.294, 5.563)),
+                      (_icode_cryst1 + ' 2 1', (33.518, 7.394, 34.437))):
+    hoh_3 = [_partner_atom_line('O', 'B', 'HOH', '   3 ', xyz, 0.4, 'O')]
+    for lines in (gol_1 + hoh_2 + hoh_3, gol_1 + hoh_3 + hoh_2):
+      vl = _icode_manager([cryst1] + lines)
+      assert len(vl) == 1, len(vl)
+      ac = vl[0].get_alt_conf()
+      assert ac.reason == 'altloc A; partner modelled as HOH A 3 (altloc B)', \
+        (cryst1, ac.reason)
+      assert approx_equal(ac.occupancy.occ_sum, 1.0), ac.occupancy.occ_sum
+      assert ac.flag == 'ok', ac.flag
+  # overlap_dist 1.2345678 is written as 1.23457 into the selection; HOH A 2
+  # is 1.2345692 A from O1, HOH A 3 0.50 A
+  hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ', (6.488, 6.560, 5.600),
+                              0.4, 'O')]
+  hoh_3 = [_partner_atom_line('O', 'B', 'HOH', '   3 ', (6.482, 7.294, 5.563),
+                              0.2, 'O')]
+  for lines, partner, occ_sum in ((gol_1 + hoh_2, 2, 1.0),
+                                  (gol_1 + hoh_2 + hoh_3, 3, 0.8),
+                                  (gol_1 + hoh_3 + hoh_2, 3, 0.8)):
+    vl = _icode_manager([_icode_cryst1] + lines, overlap_dist=1.2345678)
     assert len(vl) == 1, len(vl)
     ac = vl[0].get_alt_conf()
-    assert ac.reason == 'altloc A; partner modelled as HOH A 2 (altloc B)', \
-      ac.reason
-    assert approx_equal(ac.occupancy.occ_sum, 1.0), ac.occupancy.occ_sum
-    assert ac.flag == 'ok', ac.flag
+    assert ac.state == 'split_residue', ac.state
+    assert ac.partner.resseq == partner, ac.reason
+    assert approx_equal(ac.occupancy.occ_sum, occ_sum), ac.occupancy.occ_sum
   # HOH B 1 and K B 1, both 2**0.5 A from O1 at (10, 10, 5.563). Whether the
   # two distances are equal as floating point numbers depends on the platform.
   cryst1 = _icode_cryst1.replace('40.000', '32.000')
@@ -983,8 +1008,8 @@ def run_test57():
   The occupancy of the partner is that of its atoms other than H and D. GOL
   A 1 (altloc A, 0.60) with the water HOH A 2 in altloc B, O at 0.70: the sum
   is 1.30 and flagged, with two H at 0.25 on the water, without them, and
-  with two D. A sum at the tolerance (1.02) is not flagged, for a partner and
-  for two conformers in one residue; 1.03 is.
+  with two D. A sum at the tolerance (0.98, 1.02) is not flagged, for a
+  partner and for two conformers in one residue; 1.03 is.
   '''
   print('test57')
   gol_1 = _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6)
@@ -1013,7 +1038,7 @@ def run_test57():
   assert results[0] == ('altloc A; partner modelled as HOH A 2 (altloc B); '
     'occupancies sum to 1.30'), results[0]
   for occ, occ_h, ok in ((0.32, None, True), (0.32, 0.7, True),
-                         (0.33, None, False)):
+                         (0.33, None, False), (0.28, None, True)):
     hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ',
                                 (6.300, 9.000, 5.300), 0.7, 'O')]
     if occ_h is not None:
@@ -1029,7 +1054,7 @@ def run_test57():
     assert ac.occupancy.sum_ok is ok, (occ, occ_h, ac.occupancy.occ_sum)
     assert ac.flag == ('ok' if ok else 'inspect'), (occ, occ_h, ac.flag)
   for occ_a, occ_b, ok in ((0.49, 0.49, True), (0.60, 0.42, True),
-                           (0.52, 0.51, False)):
+                           (0.52, 0.51, False), (0.60, 0.38, True)):
     vl = _icode_manager([_icode_cryst1]
       + _icode_gol_lines('A', '   1 ', altloc='A', occ=occ_a)
       + _icode_gol_lines('A', '   1 ', altloc='B', dx=0.3, occ=occ_b))

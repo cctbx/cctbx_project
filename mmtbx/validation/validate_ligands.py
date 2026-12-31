@@ -1173,7 +1173,9 @@ class ligand_result(object):
     '''
     The atom group that models this ligand as another residue, in another
     altloc. Of several, a ligand comes before a non-ligand, then the
-    nearest: the order of the atoms in the file does not decide.
+    nearest: the order of the atoms in the file does not decide. The distance
+    is the shortest between non-H atoms through any symmetry operator, the
+    identity included, as the candidates are found.
     '''
     get_class = iotbx.pdb.common_residue_names_get_class
     own_altloc = self.altloc.strip()
@@ -1201,17 +1203,37 @@ class ligand_result(object):
       candidates[ag.memory_id()] = ag
     if not candidates:
       return None
-    sites_ligand = atoms.select(self.ligand_isel_noH).extract_xyz()
+    # Per candidate the shortest squared distance to the ligand, through any
+    # symmetry operator. The pairs come as the selection above finds its
+    # atoms, with the same cutoff. A candidate without a pair (the selection
+    # rounds the cutoff, and reads the sites of the hierarchy) lies at the
+    # cutoff.
+    n_ligand = self.ligand_isel_noH.size()
+    isel = self.ligand_isel_noH.deep_copy()
+    owners = []
+    for key, ag in candidates.items():
+      for atom in ag.atoms():
+        if atom.element_is_hydrogen(): continue
+        isel.append(atom.i_seq)
+        owners.append(key)
+    asu_mappings = self._xrs.select(isel).asu_mappings(
+      buffer_thickness=overlap_dist)
+    pg = crystal.neighbors_fast_pair_generator(
+      asu_mappings=asu_mappings, distance_cutoff=overlap_dist)
+    dist_sq = {}
+    for pair in pg:
+      i, j = sorted((pair.i_seq, pair.j_seq))
+      if i < n_ligand <= j:
+        key = owners[j - n_ligand]
+        dist_sq[key] = min(pair.dist_sq, dist_sq.get(key, pair.dist_sq))
     def is_ligand(ag):
       return get_class(name=ag.resname) not in _LIGAND_EXCLUDE_CLASSES
     def rank(ag):
-      # the distance is between the atoms as they are in the model: no
-      # symmetry operator applied
       prg = ag.parent()
       sites = flex.vec3_double(
         [a.xyz for a in ag.atoms() if not a.element_is_hydrogen()])
       return (not is_ligand(ag),
-              sites.min_distance_between_any_pair(sites_ligand),
+              dist_sq.get(ag.memory_id(), overlap_dist**2),
               prg.parent().id, prg.resseq_as_int(), prg.icode, ag.altloc,
               ag.resname, sorted(sites))
     ag = min(candidates.values(), key=rank)
@@ -1222,8 +1244,7 @@ class ligand_result(object):
       icode     = prg.icode.strip(),
       altloc    = ag.altloc,
       resname   = ag.resname.strip(),
-      occ       = flex.mean(flex.double(
-        [a.occ for a in ag.atoms() if not a.element_is_hydrogen()])),
+      occ       = self._conformer_occ(ag.altloc.strip(), prg),
       is_ligand = is_ligand(ag))
 
   def _symmetry_overlap(self, sym_overlap_dist):
