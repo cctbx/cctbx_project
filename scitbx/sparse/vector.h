@@ -264,7 +264,7 @@ private:
   template <class ElementIterator, typename ReferenceType>
   class base_iterator
     : public boost::iterator_facade<base_iterator<ElementIterator, ReferenceType>,
-                                    ElementIterator,
+                                    value_type,
                                     boost::random_access_traversal_tag,
                                     ReferenceType>
   {
@@ -290,7 +290,7 @@ private:
 
     void advance(int n) { p += n; }
 
-    int distance_to(base_iterator const &i) const { return p - i.p; }
+    int distance_to(base_iterator const &i) const { return i.p - p; }
   };
 
 public:
