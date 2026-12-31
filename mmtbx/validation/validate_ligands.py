@@ -109,7 +109,7 @@ frag_consistency {
 alt_conf {
   overlap_dist = 2.0
     .type = float
-    .help = "Distance (A) for the symmetry-aware 'within' search that pairs a ligand's alternate conformation modelled under a different residue number. Provisional default; tunable."
+    .help = "Distance (A) for the symmetry-aware 'within' search that pairs a ligand's alternate conformation modelled as a different residue. Provisional default; tunable."
   sym_overlap_dist = 1.5
     .type = float
     .help = "Tight coincidence cutoff (A) for detecting a ligand's own crystallographic-symmetry mate overlapping it (special position / symmetry axis). Below ordinary packing contacts (~2.4 A). Provisional default; tunable."
@@ -287,15 +287,20 @@ def _alt_conf_short(ac):
     return 'lone %s' % ac.altloc.strip()
   if ac.state == 'split_residue':
     if ac.partner is not None:
-      return 'split %s -> %s %d %s' % (
+      return 'split %s -> %s %d%s %s' % (
         ac.altloc.strip(), ac.partner.chain, ac.partner.resseq,
-        ac.partner.altloc.strip())
+        _partner_icode(ac.partner), ac.partner.altloc.strip())
     return 'split %s' % ac.altloc.strip()
   return '-'
 
+def _partner_icode(partner):
+  '''The insertion code; '' for a result saved before the field existed.'''
+  return getattr(partner, 'icode', '')
+
 def _partner_id_str(partner):
-  return '%s %s %d (altloc %s)' % (
-    partner.resname, partner.chain, partner.resseq, partner.altloc.strip())
+  return '%s %s %d%s (altloc %s)' % (
+    partner.resname, partner.chain, partner.resseq, _partner_icode(partner),
+    partner.altloc.strip())
 
 def percent_bad_at_atom_centers(fofc_map_values, cutoff=FOFC_SIGMA_CUTOFF):
   '''
@@ -540,7 +545,8 @@ class manager(list):
     by_key = {}
     for lr in self:
       rg = lr._atoms_ligand[0].parent().parent()
-      key = (rg.parent().id.strip(), rg.resseq_as_int(), lr.altloc.strip())
+      key = (rg.parent().id.strip(), rg.resseq_as_int(), rg.icode.strip(),
+             lr.resname, lr.altloc.strip())
       by_key[key] = lr
     order = []
     emitted = set()
@@ -551,7 +557,8 @@ class manager(list):
       emitted.add(id(lr))
       ac = lr.get_alt_conf()
       if ac.state == 'split_residue' and ac.partner is not None:
-        pk = (ac.partner.chain, ac.partner.resseq, ac.partner.altloc.strip())
+        pk = (ac.partner.chain, ac.partner.resseq, _partner_icode(ac.partner),
+              ac.partner.resname, ac.partner.altloc.strip())
         plr = by_key.get(pk)
         if plr is not None and id(plr) not in emitted:
           order.append(plr)
@@ -1163,9 +1170,12 @@ class ligand_result(object):
     return flex.mean(occs)
 
   def _find_split_partner(self, overlap_dist):
+    '''
+    The atom group that models this ligand as another residue, in another
+    altloc. Of several, a ligand comes before a non-ligand, then the
+    nearest: the order of the atoms in the file does not decide.
+    '''
     get_class = iotbx.pdb.common_residue_names_get_class
-    rg = self._atoms_ligand[0].parent().parent()
-    own_resseq = rg.resseq_as_int()
     own_altloc = self.altloc.strip()
     sel = ("within(%g, (%s)) and not (%s) "
            "and not (altloc ' ') and not (element H or element D)"
@@ -1174,25 +1184,47 @@ class ligand_result(object):
     if isel.size() == 0:
       return None
     atoms = self._ph.atoms()
+    candidates = {}
     for i_seq in isel:
       ag  = atoms[i_seq].parent()
-      prg = ag.parent()
-      if prg.resseq_as_int() == own_resseq:
+      if ag.memory_id() in candidates:
         continue
+      prg = ag.parent()
+      # this also leaves out the ligand's own residue: its only altloc with
+      # non-H atoms is own_altloc
       alt = ag.altloc.strip()
       if not alt or alt == own_altloc:
         continue
-      p_altlocs = set(a.altloc for a in prg.atom_groups() if a.altloc.strip())
-      if len(p_altlocs) != 1:
+      # an altloc on H atoms alone is no conformer, here and in get_alt_conf()
+      if len(_altlocs_with_heavy_atoms(prg)) != 1:
         continue
-      return group_args(
-        chain     = prg.parent().id.strip(),
-        resseq    = prg.resseq_as_int(),
-        altloc    = ag.altloc,
-        resname   = ag.resname.strip(),
-        occ       = flex.mean(ag.atoms().extract_occ()),
-        is_ligand = get_class(name=ag.resname) not in _LIGAND_EXCLUDE_CLASSES)
-    return None
+      candidates[ag.memory_id()] = ag
+    if not candidates:
+      return None
+    sites_ligand = atoms.select(self.ligand_isel_noH).extract_xyz()
+    def is_ligand(ag):
+      return get_class(name=ag.resname) not in _LIGAND_EXCLUDE_CLASSES
+    def rank(ag):
+      # the distance is between the atoms as they are in the model: no
+      # symmetry operator applied
+      prg = ag.parent()
+      sites = flex.vec3_double(
+        [a.xyz for a in ag.atoms() if not a.element_is_hydrogen()])
+      return (not is_ligand(ag),
+              sites.min_distance_between_any_pair(sites_ligand),
+              prg.parent().id, prg.resseq_as_int(), prg.icode, ag.altloc,
+              ag.resname, sorted(sites))
+    ag = min(candidates.values(), key=rank)
+    prg = ag.parent()
+    return group_args(
+      chain     = prg.parent().id.strip(),
+      resseq    = prg.resseq_as_int(),
+      icode     = prg.icode.strip(),
+      altloc    = ag.altloc,
+      resname   = ag.resname.strip(),
+      occ       = flex.mean(flex.double(
+        [a.occ for a in ag.atoms() if not a.element_is_hydrogen()])),
+      is_ligand = is_ligand(ag))
 
   def _symmetry_overlap(self, sym_overlap_dist):
     xrs = self._xrs_ligand_noH
@@ -1265,8 +1297,7 @@ class ligand_result(object):
       return self._alt_conf
     p = self.params.alt_conf
     rg = self._atoms_ligand[0].parent().parent()
-    altlocs = sorted(set(ag.altloc for ag in rg.atom_groups()
-                         if ag.altloc.strip()))
+    altlocs = sorted(_altlocs_with_heavy_atoms(rg))
     own_altloc = self.altloc.strip()
 
     partner = None
@@ -1280,7 +1311,7 @@ class ligand_result(object):
 
     if state == 'alt_conf':
       resnames = sorted(set(ag.resname.strip() for ag in rg.atom_groups()
-                            if ag.altloc.strip()))
+                            if ag.altloc in altlocs))
       hetero = len(resnames) > 1
     elif state == 'split_residue':
       resnames = sorted(set([self.resname, partner.resname]))
@@ -1306,7 +1337,8 @@ class ligand_result(object):
         self_occ    = self_occ,
         partner_occ = partner_occ,
         occ_sum     = occ_sum,
-        sum_ok      = abs(occ_sum - 1.0) <= p.occ_tol)
+        # 1.e-6: a sum at the tolerance is not flagged for roundoff
+        sum_ok      = abs(occ_sum - 1.0) <= p.occ_tol + 1.e-6)
     symmetry = self._symmetry_overlap(p.sym_overlap_dist)
 
     inspect = (state == 'lone_altloc'
@@ -2145,6 +2177,7 @@ class ligand_result(object):
         partner  = (group_args(
                       chain     = ac.partner.chain,
                       resseq    = _i(ac.partner.resseq),
+                      icode     = ac.partner.icode,
                       altloc    = ac.partner.altloc,
                       resname   = ac.partner.resname,
                       is_ligand = bool(ac.partner.is_ligand))

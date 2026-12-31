@@ -14,6 +14,7 @@ import iotbx.pdb
 import mmtbx.model
 from cctbx import maptbx, miller
 from iotbx.map_manager import map_manager as map_manager_class
+from libtbx import group_args
 from libtbx.test_utils import approx_equal
 from libtbx.utils import null_out, Sorry
 from mmtbx.regression.tst_validate_ligands import find_lr
@@ -41,15 +42,21 @@ def run():
   run_test37()
   run_test38()
   run_test43()
+  run_test44()
   run_test45()
   run_test46()
   run_test47()
+  run_test48()
+  run_test49()
   run_test50()
   run_test51()
   run_test52()
   run_test53()
   run_test54()
   run_test55()
+  run_test56()
+  run_test57()
+  run_test58()
 
 # ------------------------------------------------------------------------------
 
@@ -452,13 +459,14 @@ _icode_gol = [('C1', 6.578,  9.079, 4.959), ('C2', 6.404, 10.193, 5.989),
               ('O2', 6.628, 11.463, 5.370), ('O3', 4.905, 11.289, 7.512)]
 
 def _icode_gol_lines(chain, resid, dx=0.0, occ=1.0, b=20.0, n_atoms=6,
-                     altloc=' '):
+                     altloc=' ', dy=0.0):
   '''
   A glycerol (its first n_atoms atoms) with the residue number and insertion
-  code given (five characters), shifted by dx.
+  code given (five characters), shifted by dx and dy.
   '''
   return ['HETATM%5d  %-3s%sGOL %s%s   %8.3f%8.3f%8.3f%6.2f%6.2f           %s'
-          % (i + 1, name, altloc, chain, resid, x + dx, y, z, occ, b, name[0])
+          % (i + 1, name, altloc, chain, resid, x + dx, y + dy, z, occ, b,
+             name[0])
           for i, (name, x, y, z) in enumerate(_icode_gol[:n_atoms])]
 
 def _icode_ala_lines(chain, resid):
@@ -571,6 +579,68 @@ def run_test43():
     'chain A and resseq 1 and resname GOL ',
     'chain A and resseq 2 and resname GOL ']
 
+def _partner_split_gol(chain_b, resid_b):
+  '''
+  The manager for a glycerol modelled as altloc A in GOL A 1 and as altloc B,
+  0.3 A away in x and y, in the chain and residue given (five characters),
+  occupancy 0.50 each.
+  '''
+  vl = _icode_manager([_icode_cryst1]
+    + _icode_gol_lines('A', '   1 ', altloc='A', occ=0.5)
+    + _icode_gol_lines(chain_b, resid_b, altloc='B', dx=0.3, dy=0.3, occ=0.5))
+  assert len(vl) == 2, len(vl)
+  return vl
+
+def run_test44():
+  '''
+  A ligand split over two residues that differ only in the insertion code
+  (altloc A in GOL A 1, altloc B in GOL A 1A) is a split residue: each
+  conformer names the other as its partner, with the insertion code. A
+  partner without the field icode, as in a result saved by an earlier
+  version, is written without one.
+  '''
+  print('test44')
+  vl = _partner_split_gol('A', '   1A')
+  ac_a, ac_b = [lr.get_alt_conf() for lr in vl]
+  for ac, icode, altloc in ((ac_a, 'A', 'B'), (ac_b, '', 'A')):
+    assert ac.state == 'split_residue', ac.state
+    assert ac.partner.resseq == 1 and ac.partner.icode == icode, \
+      (ac.partner.resseq, ac.partner.icode)
+    assert ac.partner.altloc.strip() == altloc
+    assert approx_equal(ac.occupancy.occ_sum, 1.0)
+    assert ac.occupancy.sum_ok
+    assert ac.flag == 'inspect', ac.flag
+  assert ac_a.reason == 'altloc A; partner modelled as GOL A 1A (altloc B)', \
+    ac_a.reason
+  assert ac_b.reason == 'altloc B; partner modelled as GOL A 1 (altloc A)', \
+    ac_b.reason
+  assert vlmod._alt_conf_short(ac_a) == 'split A -> A 1A B', \
+    vlmod._alt_conf_short(ac_a)
+  assert vlmod._alt_conf_short(ac_b) == 'split B -> A 1 A', \
+    vlmod._alt_conf_short(ac_b)
+  snaps = [lr.as_picklable_snapshot().alt_conf for lr in vl]
+  assert [s.partner.icode for s in snaps] == ['A', ''], \
+    [s.partner.icode for s in snaps]
+  # the control, altloc B in residue 2: the text is unchanged
+  vl = _partner_split_gol('A', '   2 ')
+  ac_a, ac_b = [lr.get_alt_conf() for lr in vl]
+  assert ac_a.reason == 'altloc A; partner modelled as GOL A 2 (altloc B)', \
+    ac_a.reason
+  assert ac_b.reason == 'altloc B; partner modelled as GOL A 1 (altloc A)', \
+    ac_b.reason
+  assert ac_a.partner.icode == '' and ac_b.partner.icode == ''
+  assert vlmod._alt_conf_short(ac_a) == 'split A -> A 2 B', \
+    vlmod._alt_conf_short(ac_a)
+  # a saved partner without the field
+  old = group_args(chain='A', resseq=2, altloc='B', resname='GOL',
+                   is_ligand=True)
+  assert not hasattr(old, 'icode')
+  assert vlmod._partner_id_str(old) == 'GOL A 2 (altloc B)', \
+    vlmod._partner_id_str(old)
+  ac_old = group_args(state='split_residue', altloc='A', partner=old)
+  assert vlmod._alt_conf_short(ac_old) == 'split A -> A 2 B', \
+    vlmod._alt_conf_short(ac_old)
+
 def run_test45():
   '''
   Two ligands whose insertion codes differ only in case (GOL A 1a and
@@ -615,6 +685,104 @@ def run_test47():
   assert [lr.sel_str for lr in vl] == [_icode_sel_str], \
     [lr.sel_str for lr in vl]
   assert len(vl[0].ligand_isel_noH) == 6
+
+def run_test48():
+  '''
+  A residue with the ligand's own number can be its partner. GOL A 1A (altloc
+  A) and GOL B 1A (altloc B) name each other, with the chain. The water HOH
+  B 1 is the partner of GOL A 1. GOL B 1 is the partner of GOL A 1, and not
+  the water HOH A 3. The water HOH A 1 after TER is the partner of GOL A 1.
+  '''
+  print('test48')
+  vl = _icode_manager([_icode_cryst1]
+    + _icode_gol_lines('A', '   1A', altloc='A', occ=0.5)
+    + _icode_gol_lines('B', '   1A', altloc='B', dx=0.3, dy=0.3, occ=0.5))
+  assert len(vl) == 2, len(vl)
+  ac_a, ac_b = [lr.get_alt_conf() for lr in vl]
+  for ac, chain in ((ac_a, 'B'), (ac_b, 'A')):
+    assert ac.state == 'split_residue', ac.state
+    assert (ac.partner.chain, ac.partner.resseq, ac.partner.icode) == \
+      (chain, 1, 'A'), (ac.partner.chain, ac.partner.resseq, ac.partner.icode)
+    assert approx_equal(ac.occupancy.occ_sum, 1.0)
+  assert ac_a.reason == 'altloc A; partner modelled as GOL B 1A (altloc B)', \
+    ac_a.reason
+  assert ac_b.reason == 'altloc B; partner modelled as GOL A 1A (altloc A)', \
+    ac_b.reason
+  # a water with the ligand's number in chain B
+  gol_1 = _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6)
+  vl = _icode_manager([_icode_cryst1] + gol_1
+    + [_partner_atom_line('O', 'B', 'HOH', '   1 ', (6.300, 9.000, 5.300),
+                          0.4, 'O', chain='B')])
+  assert len(vl) == 1, len(vl)
+  ac = vl[0].get_alt_conf()
+  assert ac.state == 'split_residue', ac.state
+  assert ac.reason == 'altloc A; partner modelled as HOH B 1 (altloc B)', \
+    ac.reason
+  assert approx_equal(ac.occupancy.occ_sum, 1.0)
+  assert ac.flag == 'ok', ac.flag
+  # a ligand with the ligand's number in chain B, and a water in chain A
+  vl = _icode_manager([_icode_cryst1] + gol_1
+    + _icode_gol_lines('B', '   1 ', altloc='B', dy=1.4, occ=0.4)
+    + [_partner_atom_line('O', 'B', 'HOH', '   3 ', (6.482, 6.000, 5.563),
+                          0.4, 'O')])
+  assert len(vl) == 2, len(vl)
+  ac = vl[0].get_alt_conf()
+  assert ac.reason == 'altloc A; partner modelled as GOL B 1 (altloc B)', \
+    ac.reason
+  assert ac.partner.is_ligand is True
+  assert ac.flag == 'inspect', ac.flag
+  ac = vl[1].get_alt_conf()
+  assert ac.reason == 'altloc B; partner modelled as GOL A 1 (altloc A)', \
+    ac.reason
+  # a water with the ligand's chain id and number, after TER
+  vl = _icode_manager([_icode_cryst1] + gol_1 + ['TER']
+    + [_partner_atom_line('O', 'B', 'HOH', '   1 ', (6.300, 9.000, 5.300),
+                          0.4, 'O')])
+  assert len(vl) == 1, len(vl)
+  ac = vl[0].get_alt_conf()
+  assert ac.state == 'split_residue', ac.state
+  assert ac.reason == 'altloc A; partner modelled as HOH A 1 (altloc B)', \
+    ac.reason
+  assert approx_equal(ac.occupancy.occ_sum, 1.0)
+  assert ac.flag == 'ok', ac.flag
+
+def run_test49():
+  '''
+  Display order with insertion codes. The split pair GOL A 1 (altloc A) and
+  GOL A 1A (altloc B) has an unrelated ligand between them in the file, and a
+  distant GOL A 1B with altloc B follows: the partner 1A is moved next to
+  residue 1; 1B is not taken for it. A water partner HOH A 1A (altloc B)
+  moves no row: a distant GOL A 1A (altloc B) stays where it is.
+  '''
+  print('test49')
+  vl = _icode_manager([_icode_cryst1]
+    + _icode_gol_lines('A', '   1 ', altloc='A', occ=0.5)
+    + _icode_gol_lines('A', '   5 ', dx=15.0)
+    + _icode_gol_lines('A', '   1A', altloc='B', dx=0.3, dy=0.3, occ=0.5)
+    + _icode_gol_lines('A', '   1B', altloc='B', dy=15.0, occ=0.5))
+  assert len(vl) == 4, len(vl)
+  states = [lr.get_alt_conf().state for lr in vl]
+  assert states == ['split_residue', 'single', 'split_residue',
+                    'lone_altloc'], states
+  order = [id(lr) for lr in vl._ordered_for_display()]
+  assert order == [id(vl[i]) for i in (0, 2, 1, 3)], \
+    [[id(lr) for lr in vl].index(i) for i in order]
+  vl = _icode_manager([_icode_cryst1]
+    + _icode_gol_lines('A', '   1 ', altloc='A', occ=0.5)
+    + [_partner_atom_line('O', 'B', 'HOH', '   1A', (6.300, 9.000, 5.300),
+                          0.5, 'O')]
+    + _icode_gol_lines('A', '   5 ', dx=15.0)
+    + ['TER']
+    + _icode_gol_lines('A', '   1A', altloc='B', dy=15.0, occ=0.5))
+  assert len(vl) == 3, len(vl)
+  acs = [lr.get_alt_conf() for lr in vl]
+  states = [ac.state for ac in acs]
+  assert states == ['split_residue', 'single', 'lone_altloc'], states
+  assert acs[0].reason == 'altloc A; partner modelled as HOH A 1A (altloc B)', \
+    acs[0].reason
+  order = [id(lr) for lr in vl._ordered_for_display()]
+  assert order == [id(lr) for lr in vl], \
+    [[id(lr) for lr in vl].index(i) for i in order]
 
 def run_test50():
   '''
@@ -708,6 +876,225 @@ def run_test55():
   assert lines[2].startswith('  "chain A and resseq 1 and resname GOL and '
     'resid 1(" is not a valid selection: '), msg
   assert lines[3] == _icode_last_line, msg
+
+# ------------------------------------------------------------------------------
+
+def _partner_atom_line(name, altloc, resname, resid, xyz, occ, element,
+                       chain='A'):
+  '''
+  One atom with the residue number and insertion code given (five
+  characters).
+  '''
+  return ('HETATM   90  %-3s%s%s %s%s   %8.3f%8.3f%8.3f%6.2f 20.00           %s'
+          % ((name, altloc, resname, chain, resid) + tuple(xyz)
+             + (occ, element)))
+
+def _partner_alt_conf(vl, resseq):
+  '''
+  get_alt_conf() of the one ligand of chain A with the residue number given.
+  '''
+  lrs = [lr for lr in vl
+         if lr.sel_str.startswith('chain A and resseq %d and ' % resseq)]
+  assert len(lrs) == 1, [lr.sel_str for lr in vl]
+  return lrs[0].get_alt_conf()
+
+def run_test56():
+  '''
+  The partner of a split residue does not depend on the file order. GOL A 1
+  (altloc A, 0.60) has two eligible partners in altloc B: GOL A 2, 1.4 A
+  along y, and the water HOH A 3 near O1. The ligand is the partner, and the
+  split is flagged, whichever of the two comes first in the file, and also
+  when the water is the nearer of the two. Of two waters the nearer is the
+  partner. Of a water and an ion at the same distance, with the same chain
+  id, number and altloc, the same one is the partner in both file orders.
+  '''
+  print('test56')
+  gol_1 = _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6)
+  gol_2 = _icode_gol_lines('A', '   2 ', altloc='B', dy=1.4, occ=0.4)
+  hoh_3 = [_partner_atom_line('O', 'B', 'HOH', '   3 ', (6.482, 6.000, 5.563),
+                              0.4, 'O')]
+  reasons = []
+  for lines in (gol_1 + gol_2 + hoh_3, gol_1 + hoh_3 + gol_2,
+                hoh_3 + gol_2 + gol_1):
+    vl = _icode_manager([_icode_cryst1] + lines)
+    assert len(vl) == 2, len(vl)
+    ac_1, ac_2 = _partner_alt_conf(vl, 1), _partner_alt_conf(vl, 2)
+    assert ac_1.state == 'split_residue', ac_1.state
+    assert (ac_1.partner.resname, ac_1.partner.chain, ac_1.partner.resseq,
+      ac_1.partner.altloc) == ('GOL', 'A', 2, 'B'), ac_1.reason
+    assert ac_1.partner.is_ligand is True
+    assert approx_equal(ac_1.occupancy.occ_sum, 1.0)
+    assert ac_1.flag == 'inspect', ac_1.flag
+    assert ac_2.state == 'split_residue', ac_2.state
+    assert (ac_2.partner.resname, ac_2.partner.chain, ac_2.partner.resseq,
+      ac_2.partner.altloc) == ('GOL', 'A', 1, 'A'), ac_2.reason
+    reasons.append((ac_1.reason, ac_2.reason))
+  assert reasons[0] == reasons[1] == reasons[2], reasons
+  assert reasons[0] == ('altloc A; partner modelled as GOL A 2 (altloc B)',
+    'altloc B; partner modelled as GOL A 1 (altloc A)'), reasons[0]
+  # the water 0.50 A from O1, GOL A 2 0.62 A from the ligand
+  vl = _icode_manager([_icode_cryst1] + gol_1 + gol_2
+    + [_partner_atom_line('O', 'B', 'HOH', '   3 ', (6.482, 7.294, 5.563),
+                          0.4, 'O')])
+  ac_1 = _partner_alt_conf(vl, 1)
+  assert ac_1.reason == 'altloc A; partner modelled as GOL A 2 (altloc B)', \
+    ac_1.reason
+  assert ac_1.partner.is_ligand is True
+  assert ac_1.flag == 'inspect', ac_1.flag
+  # two waters, 0.50 A and 1.79 A from O1
+  hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ', (6.482, 7.294, 5.563),
+                              0.4, 'O')]
+  hoh_3 = [_partner_atom_line('O', 'B', 'HOH', '   3 ', (6.482, 6.000, 5.563),
+                              0.2, 'O')]
+  for lines in (gol_1 + hoh_2 + hoh_3, gol_1 + hoh_3 + hoh_2):
+    vl = _icode_manager([_icode_cryst1] + lines)
+    assert len(vl) == 1, len(vl)
+    ac = vl[0].get_alt_conf()
+    assert ac.reason == 'altloc A; partner modelled as HOH A 2 (altloc B)', \
+      ac.reason
+    assert approx_equal(ac.occupancy.occ_sum, 1.0), ac.occupancy.occ_sum
+    assert ac.flag == 'ok', ac.flag
+  # HOH B 1 and K B 1, both 2**0.5 A from O1 at (10, 10, 5.563). Whether the
+  # two distances are equal as floating point numbers depends on the platform.
+  cryst1 = _icode_cryst1.replace('40.000', '32.000')
+  gol_1 = _icode_gol_lines('A', '   1 ', altloc='A', dx=3.518, dy=2.206,
+                           occ=0.6)
+  hoh = [_partner_atom_line('O', 'B', 'HOH', '   1 ', (9, 9, 5.563), 0.4, 'O',
+                            chain='B')]
+  k = [_partner_atom_line('K', 'B', '  K', '   1 ', (11, 9, 5.563), 0.2, 'K',
+                          chain='B')]
+  results = []
+  tie = True
+  for lines in (gol_1 + hoh + ['TER'] + k, gol_1 + k + ['TER'] + hoh):
+    vl = _icode_manager([cryst1] + lines)
+    assert len(vl) == 1, len(vl)
+    xyz = [a.xyz for a in vl[0].model.get_hierarchy().atoms()]
+    d = [sum((u - v)**2 for u, v in zip(xyz[i], xyz[3])) for i in (6, 7)]
+    tie = tie and d[0] == d[1]
+    ac = vl[0].get_alt_conf()
+    results.append((ac.reason, round(ac.occupancy.occ_sum, 6), ac.flag))
+  assert results[0] == results[1], results
+  if tie:
+    assert results[0] == ('altloc A; partner modelled as K B 1 (altloc B); '
+      'occupancies sum to 0.80', 0.8, 'inspect'), results[0]
+
+def run_test57():
+  '''
+  The occupancy of the partner is that of its atoms other than H and D. GOL
+  A 1 (altloc A, 0.60) with the water HOH A 2 in altloc B, O at 0.70: the sum
+  is 1.30 and flagged, with two H at 0.25 on the water, without them, and
+  with two D. A sum at the tolerance (1.02) is not flagged, for a partner and
+  for two conformers in one residue; 1.03 is.
+  '''
+  print('test57')
+  gol_1 = _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6)
+  results = []
+  for element in ('H', None, 'D'):
+    hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ',
+                                (6.300, 9.000, 5.300), 0.7, 'O')]
+    if element is not None:
+      hoh_2 += [
+        _partner_atom_line(element + '1', 'B', 'HOH', '   2 ',
+                           (6.420, 9.960, 5.300), 0.25, element),
+        _partner_atom_line(element + '2', 'B', 'HOH', '   2 ',
+                           (5.340, 8.850, 5.300), 0.25, element)]
+    vl = _icode_manager([_icode_cryst1] + gol_1 + hoh_2)
+    assert len(vl) == 1, len(vl)
+    ac = vl[0].get_alt_conf()
+    assert ac.state == 'split_residue', ac.state
+    assert ac.partner.resname == 'HOH' and ac.partner.is_ligand is False
+    assert approx_equal(ac.partner.occ, 0.7), ac.partner.occ
+    assert approx_equal(ac.occupancy.partner_occ, 0.7)
+    assert approx_equal(ac.occupancy.occ_sum, 1.3), ac.occupancy.occ_sum
+    assert ac.occupancy.sum_ok is False
+    assert ac.flag == 'inspect', ac.flag
+    results.append(ac.reason)
+  assert results[0] == results[1] == results[2], results
+  assert results[0] == ('altloc A; partner modelled as HOH A 2 (altloc B); '
+    'occupancies sum to 1.30'), results[0]
+  for occ, occ_h, ok in ((0.32, None, True), (0.32, 0.7, True),
+                         (0.33, None, False)):
+    hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ',
+                                (6.300, 9.000, 5.300), 0.7, 'O')]
+    if occ_h is not None:
+      hoh_2 += [
+        _partner_atom_line('H1', 'B', 'HOH', '   2 ', (6.420, 9.960, 5.300),
+                           occ_h, 'H'),
+        _partner_atom_line('H2', 'B', 'HOH', '   2 ', (5.340, 8.850, 5.300),
+                           occ_h, 'H')]
+    vl = _icode_manager([_icode_cryst1]
+      + _icode_gol_lines('A', '   1 ', altloc='A', occ=occ) + hoh_2)
+    ac = vl[0].get_alt_conf()
+    assert approx_equal(ac.occupancy.occ_sum, occ + 0.7), ac.occupancy.occ_sum
+    assert ac.occupancy.sum_ok is ok, (occ, occ_h, ac.occupancy.occ_sum)
+    assert ac.flag == ('ok' if ok else 'inspect'), (occ, occ_h, ac.flag)
+  for occ_a, occ_b, ok in ((0.49, 0.49, True), (0.60, 0.42, True),
+                           (0.52, 0.51, False)):
+    vl = _icode_manager([_icode_cryst1]
+      + _icode_gol_lines('A', '   1 ', altloc='A', occ=occ_a)
+      + _icode_gol_lines('A', '   1 ', altloc='B', dx=0.3, occ=occ_b))
+    assert len(vl) == 2, len(vl)
+    for lr in vl:
+      ac = lr.get_alt_conf()
+      assert ac.state == 'alt_conf', ac.state
+      assert ac.occupancy.sum_ok is ok, (occ_a, occ_b, ac.occupancy.occ_sum)
+      assert ac.flag == ('ok' if ok else 'inspect'), (occ_a, occ_b, ac.flag)
+
+def run_test58():
+  '''
+  An altloc on a hydrogen atom alone starts no partner search. GOL A 1 with
+  its six non-H atoms without altloc, and the water HOH A 2 in altloc A next
+  to it: a single conformation without partner, with H11 in altloc A and
+  without it. The same with H11 in altlocs A and B, as reduce2 writes the H
+  next to a split neighbour. An H with another residue name in altloc C does
+  not make the conformers A and B different chemical entities. A water with
+  O in altloc B and H1 in altloc C is a partner.
+  '''
+  print('test58')
+  gol_1 = _icode_gol_lines('A', '   1 ', occ=0.6)
+  h11 = [_partner_atom_line('H11', 'A', 'GOL', '   1 ', (6.120, 9.210, 4.030),
+                            0.6, 'H')]
+  hoh_2 = [_partner_atom_line('O', 'A', 'HOH', '   2 ', (6.300, 9.000, 5.300),
+                              0.4, 'O')]
+  h11_b = [_partner_atom_line('H11', 'B', 'GOL', '   1 ',
+                              (7.560, 9.150, 4.490), 0.6, 'H')]
+  reasons = []
+  for lines in (gol_1 + h11 + hoh_2, gol_1 + hoh_2, gol_1 + h11 + h11_b):
+    vl = _icode_manager([_icode_cryst1] + lines)
+    assert len(vl) == 1, len(vl)
+    ac = vl[0].get_alt_conf()
+    assert ac.state == 'single', ac.state
+    assert ac.partner is None
+    assert ac.altlocs == [], ac.altlocs
+    assert ac.flag == 'ok', ac.flag
+    reasons.append(ac.reason)
+  assert reasons == ['single conformation'] * 3, reasons
+  vl = _icode_manager([_icode_cryst1]
+    + _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6)
+    + _icode_gol_lines('A', '   1 ', altloc='B', dx=0.3, occ=0.4)
+    + [_partner_atom_line('H1', 'C', 'HOH', '   1 ', (8.000, 8.000, 4.000),
+                          0.4, 'H')])
+  assert len(vl) == 2, len(vl)
+  for lr in vl:
+    ac = lr.get_alt_conf()
+    assert ac.state == 'alt_conf', ac.state
+    assert ac.altlocs == ['A', 'B'], ac.altlocs
+    assert ac.resnames == ['GOL'], ac.resnames
+    assert ac.hetero is False
+    assert ac.reason == 'alt confs A/B', ac.reason
+    assert ac.flag == 'ok', ac.flag
+  vl = _icode_manager([_icode_cryst1]
+    + _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6)
+    + [_partner_atom_line('O', 'B', 'HOH', '   2 ', (6.300, 9.000, 5.300),
+                          0.4, 'O'),
+       _partner_atom_line('H1', 'C', 'HOH', '   2 ', (6.420, 9.960, 5.300),
+                          0.4, 'H')])
+  assert len(vl) == 1, len(vl)
+  ac = vl[0].get_alt_conf()
+  assert ac.reason == 'altloc A; partner modelled as HOH A 2 (altloc B)', \
+    ac.reason
+  assert approx_equal(ac.occupancy.occ_sum, 1.0), ac.occupancy.occ_sum
+  assert ac.flag == 'ok', ac.flag
 
 # ------------------------------------------------------------------------------
 
