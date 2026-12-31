@@ -541,6 +541,16 @@ def test_new_rfree_flags_not_where_the_text_is_silent():
             " Pick a new random 5% of the reflections for validation.",
             " Make a new R<sub>free</sub> set.",
             " If the file has no R-free flags, generate them.",
+            # (one word of the list each, and no other)
+            " Reserve 1000 reflections anew.",
+            " Exclude 1000 reflections anew.",
+            " Make a new holdout.",
+            " Leave out 1000 reflections anew.",
+            " Pick 5% anew.",
+            " Pick five percent anew.",
+            " Repartition the data.",
+            " Make new working sets.",
+            " Pick new Rf reflections.",
             ):
         directives, logged = _directives_with_model(
             _FLAGS_RUN_REWRITE, _FLAGS_RUN_WORDS + said, _FLAGS_RUN_REPLY)
@@ -570,7 +580,10 @@ def test_new_rfree_flags_not_where_the_text_is_silent():
     # out (a later step would put the path on the command)
     for path in ("data_manager.r_free_flags.generate=True",
                  "Data_Manager.r_free_flags.generate = True",
-                 "refinement.input.xray_data.r_free_flags.generate=True"):
+                 "refinement.input.xray_data.r_free_flags.generate=True",
+                 # (a true value in quotes, as PHIL takes it)
+                 'data_manager.r_free_flags.generate="True"',
+                 'data_manager.r_free_flags.generate="""True"""'):
         directives, logged = _directives_with_model(
             _FLAGS_RUN_REWRITE + "\n" + path,
             _FLAGS_RUN_WORDS, _FLAGS_RUN_REPLY)
@@ -579,7 +592,14 @@ def test_new_rfree_flags_not_where_the_text_is_silent():
     # (not for a path that the later step leaves alone, or a false one)
     for path in ("xray_data.r_free_flags.generate=True",
                  "phenix.refine.xray_data.r_free_flags.generate=True",
-                 "data_manager.r_free_flags.generate = False"):
+                 "data_manager.r_free_flags.generate = False",
+                 # (each value that PHIL reads as false)
+                 "data_manager.r_free_flags.generate=off",
+                 "data_manager.r_free_flags.generate=Off",
+                 "data_manager.r_free_flags.generate=no",
+                 "data_manager.r_free_flags.generate=None",
+                 'data_manager.r_free_flags.generate="False"',
+                 "data_manager.r_free_flags.generate='false'"):
         directives, logged = _directives_with_model(
             _FLAGS_RUN_REWRITE + "\n" + path,
             _FLAGS_RUN_WORDS, _FLAGS_RUN_REPLY)
