@@ -8854,6 +8854,20 @@ run X", "just do X", "just run X") are named in the same module
 (`STOP_BY_A_JUST_WORD`), spelled as they were; the table of "just"
 words is not read for them.
 
+Whether the words before a skip of the validation or a stop refuse it
+is asked of `refused_at` in `advice_words.py`, by the directive
+extractor and the intent classifier alike. It reads a word that says
+"not" right before the mention (`denied_before`) as a refusal, but for
+one closed form that only suggests: a text that is nothing but "Why
+not ...?" or "There is no reason not to ..." and the skip or stop,
+with or without the heading that the agent writes before the user's
+words (`USERS_WORDS_HEADING`). The step of a stop is named in one
+word, which is the program's own name or one of its aliases to the end
+of the word ("MR", "xtriage", "map_sharpening"; not "autobuilding",
+"refinements"). A suggestion with any other text around it (a README
+after the user's words, the sentence repeated in the prepared advice)
+is read as a refusal, as before.
+
 One form looks like a rejection and is none. With "just" or "only"
 right after a rejecting word that denies ("do not just run phaser",
 "don't only run autobuild", "never just run autosol") the text asks for

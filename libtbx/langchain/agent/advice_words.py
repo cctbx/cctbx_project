@@ -555,6 +555,8 @@ STEP_NOT_COUNTED_BEFORE = any_of(*STEP_NOT_COUNTED_WORDS) + r"\s*$"
 # validate"), as it did before rejections were read in one place.
 VALIDATION_LEFT_OUT_WORDS = (r"skip", r"no", r"don'?t")
 VALIDATION_LEFT_OUT = any_of(*VALIDATION_LEFT_OUT_WORDS) + r"\s+validat"
+# (the rest of the word, where a reader needs the end of the mention)
+VALIDATION_WORD_END = r"(?:e|ion|ing)?"
 
 # What the words right before a name say of it (reading_at)
 REJECTED = "rejected"
@@ -769,6 +771,54 @@ def denied_before(before):
     bool
     """
     return bool(_DENIED_BEFORE.search(before))
+
+
+# The heading that advice_preprocessor.combine_raw_advice writes
+# before the user's own words, in lower case (the agent hands the
+# advice on with it; tests/tst_directive_extractor.py holds the two
+# together).
+USERS_WORDS_HEADING = "user instructions:"
+# "Why not stop after MR?", "There is no reason not to skip
+# validation.": a text that is this one sentence, and nothing more,
+# suggests what it names in one word; its "not" refuses nothing.
+_SUGGESTED_BEFORE = re.compile(
+    r"^\s*(?:" + re.escape(USERS_WORDS_HEADING) + r"\s*)?"
+    r"(?:why\s+not|there(?:\s+is|['\u2019]s)\s+no\s+reason\s+not\s+to)"
+    r"\s+$")
+# Closing marks, and the end
+_THE_TEXT_ENDS = re.compile(r"\s*[.?!]*\s*$")
+
+
+def refused_at(advice_lower, start, end):
+    """Say whether the words before a mention of one skip or stop
+    in a lower-case text ("skip validation", "stop after MR")
+    refuse it, as denied_before reads them.
+
+    A suggestion refuses nothing: a text that begins "why not" or
+    "there is no reason not to" (after the heading of the user's
+    words, if it has one) right before the mention, and ends with
+    the mention and closing marks.  It has no words that could take
+    the suggestion back, deny it or limit it ("why not skip
+    validation?  Actually, do not skip it"; "... only if it has
+    been run").  Every other text is read as denied_before reads
+    it.
+
+    Parameters
+    ----------
+    advice_lower : str
+        The text, in lower case.
+    start : int
+        Where the mention starts.
+    end : int
+        Where the mention ends.
+
+    Returns
+    -------
+    bool
+    """
+    return denied_before(advice_lower[:start]) and not (
+        _SUGGESTED_BEFORE.search(advice_lower[:start])
+        and _THE_TEXT_ENDS.match(advice_lower, end))
 
 
 def reading_at(advice_lower, position, things=None):
