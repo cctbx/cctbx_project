@@ -89,6 +89,22 @@ namespace scitbx { namespace sparse {
         SCITBX_ASSERT(*p == w[p.index()])(p.index())(*p);
       }
     }
+    {
+      unsigned n = 1000;
+      vector<double> v(n);
+      v[900] += 1.;
+      v[3] = 2.;
+      v[900] += 3.;
+      v[3] += 4.;
+      v.compact();
+      SCITBX_ASSERT(v[3] == 6.)(v[3]);
+      SCITBX_ASSERT(v[900] == 4.)(v[900]);
+      af::shared<double> w(n);
+      w[3] = 6.; w[900] = 4.;
+      for (vector<double>::iterator p=v.begin(); p != v.end(); ++p) {
+        SCITBX_ASSERT(*p == w[p.index()])(p.index())(*p);
+      }
+    }
   }
 
   /// Permuted vector expression
@@ -106,6 +122,22 @@ namespace scitbx { namespace sparse {
     SCITBX_ASSERT(v == v0);
     u.permute(p);
     SCITBX_ASSERT(u == v);
+  }
+
+  /// Permuting a compact vector, then reading it
+  void exercise_permutation_of_compact_vector() {
+    unsigned const n = 10;
+    std::vector<int> p(n);
+    af::init(p) = 5, 6, 0, 1, 2, 3, 4, 7, 8, 9;
+    vector<double> v(n);
+    v[0] = 1.;
+    v[1] = 2.;
+    v[2] = 3.;
+    v.compact();
+    v.permute(p);
+    SCITBX_ASSERT(v[5] == 1.)(v[5]);
+    SCITBX_ASSERT(v[6] == 2.)(v[6]);
+    SCITBX_ASSERT(v[0] == 3.)(v[0]);
   }
 
 
@@ -236,6 +268,7 @@ int main() {
   exercise_operations_with_dense_matrices();
   exercise_vector_element_assignment();
   exercise_permutation();
+  exercise_permutation_of_compact_vector();
   exercise_vector_linear_algebra();
   exercise_matrix_times_dense_vector();
   exercise_matrix_transpose_times_dense_vector();
