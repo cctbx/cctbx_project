@@ -1101,7 +1101,7 @@ def test_restraint_file_that_fits_no_orders():
   """A thiazolium file of aromatic bonds and charge 0: the templates stop,
   the consensus is +1."""
   model = get_model(pdb_thiazolium, cif_thiazolium)
-  assert_stops(model, "fit no bond orders", method="templates")
+  assert_stops(model, "fit its formal charges", method="templates")
   assert charges(model).total == 1
 
 
@@ -1184,10 +1184,13 @@ def test_template_perception():
   cyclopentadienide keeps C1-, SO4 and NO3 of unknown bond orders are -2 and
   -1, a nitrobenzenesulfonate -1 (nitro N+), heme of unknown or aromatic
   bonds -4 (two N-), in-chain ASP -1 and ALA 0 with C and N open. The C1- of
-  a cyclopentadienide stays with each C on an Fe. A bond the file states
-  single can become double (the middle bond of four C with 3, 1, 1 and 3 H,
-  the others unknown); a stated double is held (benzene with C2-C3 double
-  and the other ring bonds unknown)."""
+  a cyclopentadienide stays with each C on an Fe. A single bond the file
+  states in a ring of atoms that each have an aromatic bond can become double
+  (a six-ring with C3-C4 and C6-C1 single and its other bonds aromatic); a
+  stated order is held otherwise (benzene with C2-C3 double, or C1-C2
+  single, and the other ring bonds unknown). The atoms of a stated single
+  bond are solved together: a pyridinium carboxylate with every charge
+  given as 0, its ring aromatic and its C-O bonds unknown, is N+ and O-."""
   ring = ["C1", "C2", "C3", "C4", "C5"]
   atoms = [(n, "C", "-1" if n == "C1" else "0") for n in ring]
   atoms += [("H" + n[1], "H", "0") for n in ring]
@@ -1230,16 +1233,34 @@ def test_template_perception():
     assert q == expected, (code, template.charges)
     assert [n for n, v in sorted(template.open_valences.items()) if v] == \
       ["C", "N"], (code, template.open_valences)
-  q, template = file_template(*four_carbons((3, 1, 1, 3), 1))
-  assert (q, template.bonds["C2"]["C3"]) == (0, 2), template.bonds["C2"]
   ring = [f"C{k}" for k in range(1, 7)]
   atoms = [(n, "C", "0") for n in ring] + [("H" + n[1], "H", "0") for n in ring]
-  bonds = [(ring[k], ring[(k + 1) % 6], 2 if k == 1 else None)
+  bonds = [(ring[k], ring[(k + 1) % 6], 1 if k in (2, 5) else "aromatic")
            for k in range(6)]
   bonds += [(n, "H" + n[1], 1) for n in ring]
   q, template = file_template(atoms, bonds)
   orders = [template.bonds[ring[k]][ring[(k + 1) % 6]] for k in range(6)]
-  assert (q, orders) == (0, [1, 2, 1, 2, 1, 2]), orders
+  assert q == 0 and orders in ([1, 2, 1, 2, 1, 2], [2, 1, 2, 1, 2, 1]), orders
+  for stated, order in ((1, 2), (0, 1)):
+    bonds = [(ring[k], ring[(k + 1) % 6], order if k == stated else None)
+             for k in range(6)]
+    bonds += [(n, "H" + n[1], 1) for n in ring]
+    q, template = file_template(atoms, bonds)
+    orders = [template.bonds[ring[k]][ring[(k + 1) % 6]] for k in range(6)]
+    assert (q, orders) == (0, [1, 2, 1, 2, 1, 2]), (stated, orders)
+  ring = ["N1", "C2", "C3", "C4", "C5", "C6"]
+  atoms = [(n, n[0], "0") for n in ring + ["C7", "O1", "O2", "C8"]]
+  bonds = [(ring[k], ring[(k + 1) % 6], "aromatic") for k in range(6)]
+  bonds += [("N1", "C8", 1), ("C3", "C7", 1), ("C7", "O1", None),
+            ("C7", "O2", None)]
+  for n, count in (("C2", 1), ("C4", 1), ("C5", 1), ("C6", 1), ("C8", 3)):
+    for k in range(count):
+      atoms.append((f"H{n[1]}{k}", "H", "0"))
+      bonds.append((n, f"H{n[1]}{k}", 1))
+  q, template = file_template(atoms, bonds)
+  charged = sorted((n, c) for n, c in template.charges.items() if c)
+  assert (q, template.bonds["C3"]["C7"]) == (0, 1), template.bonds["C3"]
+  assert charged in ([("N1", 1), ("O1", -1)], [("N1", 1), ("O2", -1)]), charged
 
 
 def test_nitro_group_without_charges():
@@ -1261,10 +1282,14 @@ def test_template_perception_that_stops():
   """No template where a bond order is unknown or aromatic and the file has
   no charges (SO4, NO3, heme), nor where its charges fit no bond orders (a
   sulfate of charges 0, acetate with CH3 +1) or no valence; nor where no
-  orders fit with a double or triple bond the file states (four C with 2, 1,
-  1 and 2 H and the middle bond double, or with 2, 0, 0 and 2 H and the
-  middle bond triple, the others unknown). The C- of a cyclopentadienide
-  stays on the C the file gives it to."""
+  orders fit with a bond order the file states (four C with 2, 1, 1 and 2 H
+  and the middle bond double, with 2, 0, 0 and 2 H and the middle bond
+  triple, or with 3, 1, 1 and 3 H and the middle bond single, the others
+  unknown). A stated single bond also stays single where only one of its
+  atoms has an aromatic bond (the last four C with C1-C2 aromatic), and
+  where it joins two aromatic rings in no ring of atoms with aromatic bonds
+  (fulvalene, and fulvalene with a CH2 that bridges A2 and B2). The C- of a
+  cyclopentadienide stays on the C the file gives it to."""
   for code, unknown in (("SO4", ("S",)), ("NO3", ("N",))):
     atoms, bonds = ccd_entries(code, unknown=unknown, charges=None)
     assert_no_template(atoms, bonds, "no formal charges")
@@ -1272,18 +1297,36 @@ def test_template_perception_that_stops():
                              charges=None)
   assert_no_template(atoms, bonds, "no formal charges")
   atoms, bonds = ccd_entries("SO4", unknown=("S",), charges={})
-  assert_no_template(atoms, bonds, "fit no bond orders")
+  assert_no_template(atoms, bonds, "fit its formal charges")
   atoms = [(n, e, "1" if n == "CH3" else "0") for n, e in (("CH3", "C"),
            ("C", "C"), ("O", "O"), ("OXT", "O"), ("H1", "H"), ("H2", "H"),
            ("H3", "H"))]
   bonds = [("CH3", "C", 1), ("C", "O", None), ("C", "OXT", None)]
   bonds += [("CH3", h, 1) for h in ("H1", "H2", "H3")]
-  assert_no_template(atoms, bonds, "fit no bond orders")
+  assert_no_template(atoms, bonds, "fit its formal charges")
   bonds[1:3] = [("C", "O", 2), ("C", "OXT", 1)]
   assert_no_template(atoms, bonds, "fits no valence")
-  for n_h, order in (((2, 1, 1, 2), 2), ((2, 0, 0, 2), 3)):
+  for n_h, order in (((2, 1, 1, 2), 2), ((2, 0, 0, 2), 3), ((3, 1, 1, 3), 1)):
     atoms, bonds = four_carbons(n_h, order)
-    assert_no_template(atoms, bonds, "fit no bond orders")
+    assert_no_template(atoms, bonds, "fit its formal charges")
+  atoms, bonds = four_carbons((3, 1, 1, 3), 1)
+  bonds[0] = ("C1", "C2", "aromatic")
+  assert_no_template(atoms, bonds, "fit its formal charges")
+  rings = [[f"{r}{k}" for k in range(1, 6)] for r in "AB"]
+  atoms = [(n, "C", "0") for ring in rings for n in ring]
+  bonds = [("A1", "B1", 1)]
+  for ring in rings:
+    bonds += [(ring[k], ring[(k + 1) % 5], "aromatic") for k in range(5)]
+    for n in ring[1:]:
+      atoms.append(("H" + n, "H", "0"))
+      bonds.append((n, "H" + n, 1))
+  assert_no_template(atoms, bonds, "fit its formal charges")
+  atoms = [a for a in atoms if a[0] not in ("HA2", "HB2")]
+  atoms += [("CX", "C", "0"), ("HX1", "H", "0"), ("HX2", "H", "0")]
+  bonds = [b for b in bonds if b[1] not in ("HA2", "HB2")]
+  bonds += [("A2", "CX", 1), ("B2", "CX", 1), ("CX", "HX1", 1),
+            ("CX", "HX2", 1)]
+  assert_no_template(atoms, bonds, "fit its formal charges")
   ring = [f"C{k}" for k in range(1, 6)]
   atoms = [(n, "C", "-1" if n == "C1" else "0") for n in ring]
   atoms += [("H" + n, "H", "0") for n in ring]
@@ -1431,7 +1474,7 @@ def test_perception_of_groups():
   steps = formal_charges._unit_search_steps
   formal_charges._unit_search_steps = 1
   try:
-    assert_no_template(atoms, bonds, "fit no bond orders")
+    assert_no_template(atoms, bonds, "fit its formal charges")
   finally:
     formal_charges._unit_search_steps = steps
 

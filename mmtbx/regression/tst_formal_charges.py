@@ -209,6 +209,18 @@ def test_search_bound():
   assert found is None, found
 
 
+def test_bonds_that_stay_single():
+  """closed_shells puts no pi bond on a bond given as single: propene, whose
+  C=C is the bond the search comes to from its higher atom, has no closed
+  shell with it."""
+  propene = (("C",) * 3, (3, 2, 1), ((0, 2), (1, 2)), (False,) * 3,
+             (None,) * 3, (0,) * 3)
+  found = formal_charges.closed_shells(*propene)
+  assert found[0][2] == {(0, 2): 0, (1, 2): 1}, found
+  found = formal_charges.closed_shells(*propene, single=((1, 2),))
+  assert not found, found
+
+
 def test_bonds_from_capping():
   """With capping's bonds for its dangling atoms as extra_sigma_bonds, a
   truncated residue, which stops as it is, has the charge of the capped one:
@@ -653,6 +665,7 @@ if __name__ == "__main__":
     test_resonance_bound()
     test_no_resonance_form()
     test_search_bound()
+    test_bonds_that_stay_single()
     test_bonds_from_capping()
     test_bonds_for_missing_atoms()
     test_lost_like_atoms()

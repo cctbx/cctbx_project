@@ -580,13 +580,16 @@ def _free_unit(elements, caps, bonds, metal_bound, fixed, unpaired):
     return None, "no closed shell", False, ()
   return _unit_choice(elements, caps, bonds, metal_bound, unpaired, best)
 
-def closed_shells(elements, caps, bonds, metal_bound, fixed, unpaired):
+def closed_shells(elements, caps, bonds, metal_bound, fixed, unpaired,
+                  single=()):
   """The closed shells with the fewest charged atoms of atoms joined by bonds.
 
   Parameters
   ----------
   elements, caps, bonds, metal_bound, fixed, unpaired
     As _free_unit has them.
+  single : iterable
+    Those of bonds that stay single: they take no pi bond.
 
   Returns
   -------
@@ -603,7 +606,7 @@ def closed_shells(elements, caps, bonds, metal_bound, fixed, unpaired):
                           unpaired)
   if not all(options):
     return {}
-  return _unit_search(neighbours, options, any(metal_bound)).run()
+  return _unit_search(neighbours, options, any(metal_bound), single).run()
 
 def _unit_options(elements, caps, neighbours, metal_bound, fixed, unpaired):
   """Per atom of a unit, its sorted states [(counted, short, charge, pi
@@ -647,16 +650,17 @@ class _unit_search(object):
 
   Atoms are visited in breadth-first order; each takes an option
   (_unit_options) and puts the pi bonds it still needs on its bonds to
-  later atoms, 0 to 2 each. Branches with more counted charges than the
-  best so far are cut. A structure without charges ends the search, unless
-  uncounted: the unit has an atom bonded to a metal, whose anions do not
-  count.
+  later atoms, 0 to 2 each, none on a bond listed in single (closed_shells).
+  Branches with more counted charges than the best so far are cut. A
+  structure without charges ends the search, unless uncounted: the unit has
+  an atom bonded to a metal, whose anions do not count.
   """
 
-  def __init__(self, neighbours, options, uncounted):
+  def __init__(self, neighbours, options, uncounted, single):
     n = len(options)
     self.options = options
     self.uncounted = uncounted
+    self.single = set(single)
     self.most = []
     for k in range(n):
       self.most.append(max([o[3] for o in options[k]]))
@@ -682,16 +686,20 @@ class _unit_search(object):
       return None
     return self.best
 
-  def spread(self, atoms, need):
-    """Ways to put need pi bonds on the bonds to atoms, 0 to 2 each."""
+  def spread(self, k, atoms, need):
+    """Ways to put need pi bonds on the bonds of atom k to atoms, 0 to 2
+    each, none on a bond listed in single."""
     if need == 0:
       yield (0,) * len(atoms)
       return
     if not atoms:
       return
     l = atoms[0]
-    for p in range(min(2, need, self.most[l] - self.received[l]), -1, -1):
-      for rest in self.spread(atoms[1:], need - p):
+    most = min(2, need, self.most[l] - self.received[l])
+    if (min(k, l), max(k, l)) in self.single:
+      most = 0
+    for p in range(most, -1, -1):
+      for rest in self.spread(k, atoms[1:], need - p):
         yield (p,) + rest
 
   def search(self, i, count):
@@ -715,7 +723,7 @@ class _unit_search(object):
     for option in self.options[k]:
       need = option[3] - self.received[k]
       self.chosen[k] = option
-      for ps in self.spread(later, need):
+      for ps in self.spread(k, later, need):
         for l, p in zip(later, ps):
           self.received[l] += p
           self.pi_bonds[(min(k, l), max(k, l))] = p

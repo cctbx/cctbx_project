@@ -101,6 +101,18 @@ class residue_template(object):
     self.as_given = as_given
     self.leaving = leaving
 
+def _in_ring(bonds, members, first, second):
+  """Whether the bond of first and second is in a ring of members: both are
+  members and stay joined without it through members alone (bonds: {name:
+  {name: order}})."""
+  if first not in members:
+    return False
+  joined = {}
+  for n in members:
+    joined[n] = [other for other in bonds[n] if other in members and
+                 (n, other) not in ((first, second), (second, first))]
+  return second in formal_charges.connected(first, joined)
+
 def _perceived_orders(resname, elements, charges, bonds, n_h, metal_bound):
   """{name: {name: order}} of a restraint file, with orders for its deloc,
   coval and aromatic bonds that fit its charges; template_error where none do.
@@ -116,14 +128,23 @@ def _perceived_orders(resname, elements, charges, bonds, n_h, metal_bound):
   triple bond the file states between atoms of these bonds is held as it is:
   it joins no atoms into a set and counts at its two atoms as a bond to an
   atom outside, so a set can split at it; each set is solved at the total of
-  its own charges. A bond the file states single can take a higher order
-  (double for a ring bond given as single among aromatic ones).
+  its own charges. A single bond the file states stays single, and its atoms
+  stay in one set, so that a file that gives every charge as 0 can still get
+  a charge on each side of the bond, at the file's total (a pyridinium
+  carboxylate: N+ and O-). The exception is a single bond in a ring of atoms
+  that each have an aromatic bond in the file, which can take a higher order
+  (in GeoStd, a ring bond given as single among aromatic ones; not a bond
+  between two aromatic rings that lies in no such ring, as in fulvalene).
   """
+  aromatic = set(n for n in bonds if "aromatic" in bonds[n].values())
   held = set()
+  single = set()
   for n in bonds:
     for other, order in bonds[n].items():
       if order in (2, 3):
         held.add((n, other))
+      elif order == 1 and not _in_ring(bonds, aromatic, n, other):
+        single.add((n, other))
   bonds = _kekulized(elements, charges, bonds, n_h)
   unknown = set(n for n in bonds if None in bonds[n].values() or
                 "aromatic" in bonds[n].values())
@@ -138,6 +159,7 @@ def _perceived_orders(resname, elements, charges, bonds, n_h, metal_bound):
     position = dict((n, k) for k, n in enumerate(names))
     caps = []
     pairs = []
+    stay_single = []
     for n in names:
       cap = n_h[n]
       # bonds at most: their order, or 2 to O and S, 3 to others, if unknown
@@ -148,6 +170,8 @@ def _perceived_orders(resname, elements, charges, bonds, n_h, metal_bound):
           cap += order
         elif n < other:
           pairs.append((position[n], position[other]))
+          if (n, other) in single:
+            stay_single.append(pairs[-1])
         if order is not None and order != "aromatic":
           most += order
         elif elements[other] in ("O", "S"):
@@ -164,13 +188,12 @@ def _perceived_orders(resname, elements, charges, bonds, n_h, metal_bound):
       if found is None:
         shells = formal_charges.closed_shells([elements[n] for n in names],
           caps, pairs, [n in metal_bound for n in names], fixed,
-          [0] * len(names))
+          [0] * len(names), stay_single)
         if shells:
           found = shells.get(sum(given))
     if found is None:
-      raise template_error(f"{resname}: its formal charges and stated double "
-        f"and triple bonds fit no bond orders for its deloc, coval or "
-        f"aromatic bonds")
+      raise template_error(f"{resname}: no orders of its deloc, coval or "
+        f"aromatic bonds fit its formal charges and the orders it states")
     score, shell, pi_bonds = found
     charges.update(zip(names, shell))
     for (k, l), pi in pi_bonds.items():
@@ -233,8 +256,8 @@ def make_template(key, atoms, bond_list, leaving=(), polymer=None):
     the charge of a heavy atom and its bond orders do not give it
     (_charges_from_orders), or has one that fits no valence (a CCD entry's
     takes the charge of its valence), or has deloc, coval or aromatic bonds
-    for which no orders fit its charges and its stated double and triple
-    bonds (_perceived_orders).
+    for which no orders fit its charges and its stated bond orders
+    (_perceived_orders).
   """
   from cctbx.eltbx import chemical_elements
   from mmtbx.monomer_library.cif_types import formal_charge_and_problem
