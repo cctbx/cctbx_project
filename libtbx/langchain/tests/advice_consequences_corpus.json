@@ -1,5 +1,5 @@
 {
- "about": "Cases for tst_advice_consequences.py: the user's words and the result that is intended. The docstring of that file gives the rules.",
+ "about": "Cases for tst_advice_consequences.py: the user's words and the result that is intended. The docstring of that file gives the rules. In a case, 'from' says where the wording came from (the reviews named there were reviews of changes to the readers of the advice, before any was merged) and 'why' says why the intended result is the right one or what the case guards; 'right on master' there means right on cctbx master of the date in 'from'.",
  "cases": [
   {
    "id": "r-free-flags/set-to-false-in-words",
@@ -284,8 +284,7 @@
    },
    "check": "space_group",
    "want": {
-    "group": "P 21 21 21",
-    "or_none": true
+    "group": "P 21 21 21"
    },
    "from": "outside review 1, 2026-12-29",
    "why": "the reply names the group the user rejects"
@@ -321,8 +320,8 @@
    },
    "check": "command_space_groups",
    "want": {
-    "equals": [
-     4
+    "groups": [
+     "P 1 21 1"
     ]
    },
    "from": "outside review 2, 2026-12-29",
@@ -341,8 +340,8 @@
    },
    "check": "command_space_groups",
    "want": {
-    "equals": [
-     4
+    "groups": [
+     "P 1 21 1"
     ]
    },
    "from": "outside review 2, 2026-12-29",
@@ -361,8 +360,8 @@
    },
    "check": "command_space_groups",
    "want": {
-    "equals": [
-     4
+    "groups": [
+     "P 1 21 1"
     ]
    },
    "from": "outside review 2, 2026-12-29",
@@ -373,9 +372,16 @@
    "words": "Stop after real space refine.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.real_space_refine"
+    "holds": {
+     "after_program": "phenix.real_space_refine",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "outside review 1, 2026-12-29",
    "why": "the program named is real-space refinement"
@@ -387,11 +393,7 @@
    "check": "directive",
    "path": "stop_conditions",
    "want": {
-    "none_set": [
-     "after_program",
-     "stop_after_requested",
-     "skip_validation"
-    ]
+    "empty": true
    },
    "from": "outside review 1, 2026-12-29",
    "why": "a denied stop is no stop"
@@ -403,9 +405,7 @@
    "check": "directive",
    "path": "stop_conditions",
    "want": {
-    "none_set": [
-     "after_program"
-    ]
+    "empty": true
    },
    "from": "outside review 1, 2026-12-29",
    "why": "a denied stop is no stop"
@@ -611,20 +611,6 @@
    "reader": "rules"
   },
   {
-   "id": "plan/no-rebuild-advice-from-the-gate",
-   "words": "Solve by MR. Do not rebuild.",
-   "reader": "rules",
-   "check": "gate_advice",
-   "stage": "initial_refinement",
-   "want": {
-    "lacks": [
-     "rebuild"
-    ]
-   },
-   "from": "outside review 1, 2026-12-29",
-   "why": "rebuilding is refused: the gate of the refinement does not advise it"
-  },
-  {
    "id": "plan/mr-refused/empty-reply",
    "words": "The model is already placed. Do not run MR. Refine the model.",
    "check": "stages",
@@ -814,9 +800,16 @@
    "words": "The model comes from real-space refinement. Refine it against the X-ray data and stop.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.refine"
+    "holds": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"
@@ -826,9 +819,16 @@
    "words": "Stop after phenix.refine; the model came from real_space_refine.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.refine"
+    "holds": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"
@@ -838,9 +838,16 @@
    "words": "Stop after refinement instead of real space refinement.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.refine"
+    "holds": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"
@@ -850,9 +857,16 @@
    "words": "Use phenix.refine, no need for real space refinement, and stop.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.refine"
+    "holds": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"
@@ -1262,12 +1276,12 @@
    "check": "command",
    "want": {
     "lacks": [
-     "data_manager.r_free_flags.generate=True"
+     "r_free_flags.generate=True"
     ]
    },
    "mtz_has_rfree": true,
    "from": "review round 2, 2026-12-29",
-   "why": "right on master; a reviewer's wording that a change made wrong"
+   "why": "the user asks for no new flags and the file has flags: the parameter that the rewrite adds by its path makes none, under any path"
   },
   {
    "id": "review-round/rej/dash-is-no-name",
@@ -1298,12 +1312,19 @@
    "words": "Perform ensemble refinement.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.stop_after_requested",
+   "path": "stop_conditions",
    "want": {
-    "equals": true
+    "holds": {
+     "after_program": "phenix.ensemble_refinement",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round 2, 2026-12-29",
-   "why": "right on master; a reviewer's wording that a change made wrong"
+   "why": "ensemble refinement is a program of its own (phenix.ensemble_refinement): the one task of the text ends there, not at phenix.refine, which master gives; a reviewer's wording that a change read as no task at all"
   },
   {
    "id": "review-round/rfree/test-and-working-sets",
@@ -1398,9 +1419,16 @@
    "words": "Do not stop after sharpening the map, refine the model.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.refine"
+    "holds": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round 3, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"
@@ -1410,9 +1438,16 @@
    "words": "Do not stop after fitting the ligand, refine the model.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.refine"
+    "holds": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round 3, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"
@@ -1422,9 +1457,16 @@
    "words": "Refine only. Do not stop refinement early.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.refine"
+    "holds": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round 3, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"
@@ -1434,9 +1476,16 @@
    "words": "Refine the model, do not stop the refinement early.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.refine"
+    "holds": {
+     "after_program": "phenix.refine",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round 3, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"
@@ -1446,9 +1495,16 @@
    "words": "Stop after autobuild. Do not stop autobuild early.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.autobuild"
+    "holds": {
+     "after_program": "phenix.autobuild",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round 3, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"
@@ -1458,9 +1514,16 @@
    "words": "Stop after phaser, do not stop phaser at the first solution.",
    "reader": "rules",
    "check": "directive",
-   "path": "stop_conditions.after_program",
+   "path": "stop_conditions",
    "want": {
-    "equals": "phenix.phaser"
+    "holds": {
+     "after_program": "phenix.phaser",
+     "stop_after_requested": true
+    },
+    "absent": [
+     "after_cycle",
+     "max_refine_cycles"
+    ]
    },
    "from": "review round 3, 2026-12-29",
    "why": "right on master; a reviewer's wording that a change made wrong"

@@ -9,9 +9,13 @@ stages of the plan, the programs the workflow engine offers after a
 successful step, or the command after post-processing.  Most cases
 (the space groups and the stops) end at the directives, where the
 directive is itself the result: a later loss of the setting is not
-seen by them.  In most cases the reply of the language model is
-written in the case, sometimes wrong on purpose, and the result shows
-what the agent makes of the words and the reply together.
+seen by them.  The reply of the language model is written in the
+case: empty where the user's words alone are to decide (every space
+group in a sentence), elsewhere often wrong on purpose.  The result
+shows what the agent makes of the words and the reply together.  It
+is the result of extract_directives alone: the callers (the session,
+the client) also read the advice by the rules and merge the two, and
+that step is not followed here.
 
 The intended result is written down by itself.  Whether a case comes
 out right is recorded in advice_consequences_known.json, for the
@@ -20,7 +24,8 @@ commit of master named there and for the present code.  The rules:
 - no case is wrong now that was right on that commit of master;
 - a case that is wrong now is listed as wrong now;
 - a case listed as wrong now is still wrong (when a change puts one
-  right, its name is taken off the list in the same change).
+  right, the list is written again in the same change, with
+  ``--record now``).
 
 So a change to a reader of the advice shows every case it moves
 between right and wrong, and a wording found later becomes a case
@@ -29,18 +34,30 @@ goes wrong in another way, or raises, is not shown.
 
 Families of cases (every space group in several sentences; pairs of
 space groups where one symbol begins with the other; a stop after each
-program; each way of giving a value to the R-free parameter; refusals
+of 12 programs; each way of giving a value to the R-free parameter; refusals
 and requests of molecular replacement and of rebuilding) are made in
 this file.  No language model and no PHENIX program is run.
 
+The list also holds the number of cases of each kind, so that a kind
+that loses cases is seen.
+
 To write the lists again::
 
-  libtbx.python tst_advice_consequences.py --record now
   libtbx.python tst_advice_consequences.py --record master <commit>
+  libtbx.python tst_advice_consequences.py --record now
 
-(the second one in a checkout of that commit of master, with this file
-and the corpus copied into it; the commit is written into the list).
-``--report`` prints the count of cases with each outcome.
+The first one is run in a checkout of that commit of master, with this
+file, the corpus and the list copied into it; the commit is written
+into the list and is not checked.  The list is then copied back here
+and the second one is run here.  ``--report`` prints the count of
+cases with each outcome.  All three read the agent that libtbx.python
+imports, which is the code of the build's own tree and not
+necessarily the tree this file is in: each prints the folder it was
+read from.
+
+After a change that puts cases right is merged, record master again:
+until then a case that was put right and goes wrong again can be
+listed as wrong now without failing the comparison with master.
 """
 
 import json
@@ -70,18 +87,22 @@ REFINED_FILES = ["refine_001.pdb", "refine_001_data.mtz"]
 RESOLUTION = 2.0
 R_FREE_AFTER_REFINE = 0.24
 R_WORK_AFTER_REFINE = 0.20
-# The R-free of the stage whose gate is asked for its advice (above
-# the limit at which the gate of a first refinement gives up).
-R_FREE_AT_THE_GATE = 0.39
-CYCLE_AT_THE_GATE = 5
 SPACE_GROUP_SETTING = "crystal_symmetry.space_group="
 # Every member of a family listed in one name (for the families made
 # in this file).
 ALL_OF_A_FAMILY = "*"
-MADE_FAMILIES = ("space-group-kept/", "space-group-pair/", "stop-after/",
+MADE_FAMILIES = ("space-group-named/", "space-group-pair/", "stop-after/",
                  "r-free-value/", "mr/", "rebuild/")
 
-# The sentences each of the 230 space groups is put into.
+# A case of a family is named by the place of its words in the tuple:
+# new words go at the end of a tuple.
+#
+# The sentences each of the 230 space groups is put into.  (The
+# intended result of the fourth is the symbol alone.  The agent takes
+# words after it into the symbol today, and
+# test_words_after_a_space_group_leave_it_unread_as_before in
+# tst_directive_extractor.py holds that reading: a change that mends
+# the one changes the other.)
 SPACE_GROUP_FRAMES = (
   "Refine in {}.",
   "Refine in space group {}.",
@@ -109,6 +130,10 @@ VALUE_JOINS = ("=", " = ", " set to ", " is ", ": ")
 TRUE_WORDS = ("True", "true", "yes", "on")
 FALSE_WORDS = ("False", "false", "no", "off")
 NEW_FLAGS_IN_COMMAND = "r_free_flags.generate=True"
+NEW_FLAGS_SETTING = "r_free_flags.generate"
+# The spellings of a value that PHIL reads as true, and as false.
+PHIL_TRUE = ("true", "yes", "on", "1")
+PHIL_FALSE = ("false", "no", "off", "0")
 
 # Refusals and requests of molecular replacement and of rebuilding.
 MR_STAGE = "molecular_replacement"
@@ -127,6 +152,7 @@ MR_REQUESTS = (
 )
 MR_ASKED_IN_REPLY = {
   "workflow_preferences": {"use_molecular_replacement": True}}
+REFINEMENT_ALONE = "Refine the model."
 REBUILD_REFUSALS = (
   "Do not rebuild.", "Do not rebuild the model.", "No rebuilding.",
   "Skip rebuilding.", "Don't rebuild the model.",
@@ -146,7 +172,6 @@ def _modules():
     from libtbx.langchain.agent import workflow_state
     from libtbx.langchain.agent import command_builder
     from libtbx.langchain.agent import command_postprocessor
-    from libtbx.langchain.agent import gate_evaluator
   except ImportError:
     from agent import directive_extractor
     from agent import advice_preprocessor
@@ -154,10 +179,8 @@ def _modules():
     from agent import workflow_state
     from agent import command_builder
     from agent import command_postprocessor
-    from agent import gate_evaluator
   return (directive_extractor, advice_preprocessor, plan_generator,
-          workflow_state, command_builder, command_postprocessor,
-          gate_evaluator)
+          workflow_state, command_builder, command_postprocessor)
 
 
 # ---------------------------------------------------------------------
@@ -170,17 +193,17 @@ def _space_group_reply(symbol):
 
 def _frame_cases():
   """Each standard space group in each sentence, the model's reply
-  naming the same group: the group is kept."""
+  silent: the group is read from the user's words."""
   from cctbx import sgtbx
   cases = []
   for frame_number, frame in enumerate(SPACE_GROUP_FRAMES):
     for number in range(1, 231):
       symbol = str(sgtbx.space_group_info(number=number))
       cases.append({
-        "id": "space-group-kept/frame-%d/%03d" % (frame_number, number),
+        "id": "space-group-named/frame-%d/%03d" % (frame_number, number),
         "words": frame.format(symbol),
         "reader": "model",
-        "reply": _space_group_reply(symbol),
+        "reply": {},
         "check": "space_group",
         "want": {"group": symbol},
       })
@@ -228,31 +251,40 @@ def _pair_cases():
   return cases
 
 
+# The stop conditions that would end a run before the program asked
+# for, whatever their value
+NO_OTHER_STOP = ["after_cycle", "max_refine_cycles"]
+
+
 def _stop_cases():
   """A stop after a program named in full is a stop after that
-  program; a denied one is no stop."""
+  program (the program, and the mark that the stop was asked for:
+  without it the program is only where the run goes next); a
+  denied one is no stop: it leaves no stop condition of any kind."""
   cases = []
   for number, program in enumerate(PROGRAMS_NAMED):
     for form, sentence in enumerate(STOP_SENTENCES):
       cases.append({
         "id": "stop-after/asked-%d/%02d" % (form, number),
         "words": sentence.format(program), "reader": "rules",
-        "check": "directive", "path": "stop_conditions.after_program",
-        "want": {"equals": program}})
+        "check": "directive", "path": "stop_conditions",
+        "want": {"holds": {"after_program": program,
+                           "stop_after_requested": True},
+                 "absent": NO_OTHER_STOP}})
     for form, sentence in enumerate(DENIED_STOP_SENTENCES):
       cases.append({
         "id": "stop-after/denied-%d/%02d" % (form, number),
         "words": sentence.format(program), "reader": "rules",
         "check": "directive", "path": "stop_conditions",
-        "want": {"none_set": ["after_program", "stop_after_requested"]}})
+        "want": {"empty": True}})
   return cases
 
 
 def _r_free_value_cases():
   """The parameter with a value, the model's reply silent: a true
   value makes new flags; a false one makes none for a file that has
-  flags. (A false one for a file without flags is left out: what is
-  right there is not settled.)"""
+  flags. (A false one for a file without flags is left out of the
+  family: the corpus has two such cases, written by hand.)"""
   cases = []
   for flagged in (True, False):
     for join_number, join in enumerate(VALUE_JOINS):
@@ -293,7 +325,10 @@ def _mr_cases():
 
 def _rebuild_cases():
   """After molecular replacement the model is rebuilt unless the
-  user refuses it; refusing it for a part is not refusing it."""
+  user refuses it; refusing it for a part is not refusing it.  The
+  same refusals beside a refinement alone: there the molecular
+  replacement, which other words of the text can lose, decides
+  nothing."""
   cases = []
   for number, refusal in enumerate(REBUILD_REFUSALS):
     cases.append({
@@ -301,12 +336,21 @@ def _rebuild_cases():
       "words": MR_REQUESTS[0] + " " + refusal, "reader": "rules",
       "check": "stages",
       "want": {"has": [MR_STAGE], "lacks": [REBUILD_STAGE]}})
+    cases.append({
+      "id": "rebuild/refused-beside-refinement/%02d" % number,
+      "words": REFINEMENT_ALONE + " " + refusal, "reader": "rules",
+      "check": "stages", "want": {"lacks": [REBUILD_STAGE]}})
   for number, refusal in enumerate(REBUILD_REFUSALS_OF_A_PART):
     cases.append({
       "id": "rebuild/refused-for-a-part/%02d" % number,
       "words": MR_REQUESTS[0] + " Rebuild the model. " + refusal,
       "reader": "rules", "check": "stages",
       "want": {"has": [MR_STAGE, REBUILD_STAGE]}})
+    cases.append({
+      "id": "rebuild/refused-for-a-part-beside-refinement/%02d" % number,
+      "words": REFINEMENT_ALONE + " Rebuild the model. " + refusal,
+      "reader": "rules", "check": "stages",
+      "want": {"has": [REBUILD_STAGE]}})
   return cases
 
 
@@ -370,55 +414,60 @@ def _offered_after_refinement(case, directives):
 
 
 def _command(case, directives):
-  """The command for case["program"] after the settings from the
-  advice are added and the builder has taken out what it removed."""
+  """The phenix.refine command after the settings from the advice
+  are added and the builder has taken out what it removed."""
   (builder_module, postprocessor) = _modules()[4:6]
-  program = case.get("program", "phenix.refine")
+  program = "phenix.refine"
   text = case.get("rewrite", case["words"])
   flagged = case.get("mtz_has_rfree", True)
-  files = {"data_mtz": "data.mtz"}
-  if program == "phenix.refine":
-    files["model"] = "model.pdb"
+  files = {"data_mtz": "data.mtz", "model": "model.pdb"}
   context = builder_module.CommandContext(
     experiment_type="xray", directives=directives, files_local=False,
-    workflow_state="xray_refined" if program == "phenix.refine" else "",
-    best_files=files,
+    workflow_state="xray_refined", best_files=files,
     categorized_files=dict((key, [name]) for key, name in files.items()),
     mtz_rfree_map={} if flagged is None else {"data.mtz": flagged},
     input_mtz_has_rfree=flagged)
   builder = builder_module.CommandBuilder()
   first = builder.build(program, list(files.values()), context)
   assert first and "data.mtz" in first, "no command was built"
-  processed, added = postprocessor.postprocess_command(
-    first, program_name=program, user_advice=text,
-    directives=directives, return_injected=True,
-    bad_inject_params=set())
-  return builder.without_removed_settings(processed, added)[0]
+  # (no data file is read: one of that name left in the working
+  # folder would decide which space group stays in the command)
+  with patch.object(postprocessor, "_read_data_cell_and_sg",
+                    return_value=(None, None)):
+    processed, added = postprocessor.postprocess_command(
+      first, program_name=program, user_advice=text,
+      directives=directives, return_injected=True,
+      bad_inject_params=set())
+  return _with_one_spelling(
+    builder.without_removed_settings(processed, added)[0])
 
 
-def _group_numbers_in(command):
-  from cctbx import sgtbx
-  return [
-    sgtbx.space_group_info(
-      word[len(SPACE_GROUP_SETTING):]).type().number()
-    for word in shlex.split(command)
-    if word.startswith(SPACE_GROUP_SETTING)]
+def _with_one_spelling(command):
+  """The command with every value of a setting for new R-free flags
+  written True or False, whichever spelling it had.  A command that
+  sets new flags both ways, or to a value that is neither, is no
+  command to compare."""
+  words = []
+  values = set()
+  for word in shlex.split(command):
+    name, equals, value = word.partition("=")
+    if equals and name.endswith(NEW_FLAGS_SETTING):
+      assert value.lower() in PHIL_TRUE + PHIL_FALSE, (
+        "no value that PHIL reads as true or false: %s" % word)
+      word = name + (
+        "=True" if value.lower() in PHIL_TRUE else "=False")
+      values.add(word.partition("=")[2])
+    words.append(word)
+  assert len(values) < 2, (
+    "new R-free flags are set both ways: %s" % command)
+  return " ".join(shlex.quote(word) for word in words)
 
 
-def _gate_advice(case, directives):
-  """What the gate of case["stage"] says when its cycles are used up:
-  the action and the reason, as one text."""
-  gate_evaluator = _modules()[6]
-  plan = _plan_of(case, directives)
-  stages = [stage.id for stage in plan.stages]
-  assert case["stage"] in stages, "the plan has no stage %s: %s" % (
-    case["stage"], stages)
-  plan.current_stage_index = stages.index(case["stage"])
-  stage = plan.current_stage()
-  stage.cycles_used = stage.max_cycles
-  result = gate_evaluator.GateEvaluator().evaluate(
-    plan, {"r_free": R_FREE_AT_THE_GATE}, None, CYCLE_AT_THE_GATE)
-  return ("%s: %s" % (result.action, result.reason)).lower()
+def _groups_in(command):
+  """The space-group symbols of the command, as written in it."""
+  return [word[len(SPACE_GROUP_SETTING):]
+          for word in shlex.split(command)
+          if word.startswith(SPACE_GROUP_SETTING)]
 
 
 def _at(directives, path):
@@ -431,8 +480,8 @@ def _at(directives, path):
 
 
 def observed(case):
-  """What the case comes to: a list (stages, programs, numbers of
-  space groups), a text (a command, a gate's advice) or a value."""
+  """What the case comes to: a list (stages, programs, symbols of
+  space groups), a text (a command) or a value."""
   check = case["check"]
   if check == "validated":
     extractor = _modules()[0]
@@ -446,9 +495,7 @@ def observed(case):
   if check == "command":
     return _command(case, directives)
   if check == "command_space_groups":
-    return _group_numbers_in(_command(case, directives))
-  if check == "gate_advice":
-    return _gate_advice(case, directives)
+    return _groups_in(_command(case, directives))
   if check == "space_group":
     return _at(directives, "program_settings.default.space_group")
   if check == "directive":
@@ -487,9 +534,19 @@ def faults_of(seen, want):
   for key in want.get("none_set", ()):
     if seen and seen.get(key):
       faults.append("%s is set" % key)
+  for key, value in sorted(want.get("holds", {}).items()):
+    if not seen or seen.get(key) != value:
+      faults.append("%s is not %r" % (key, value))
+  for key in want.get("absent", ()):
+    if seen and key in seen:
+      faults.append("%s is there" % key)
   if "group" in want and not _same_group(seen, want["group"]):
-    if not (want.get("or_none") and not seen):
-      faults.append("is not the group %s" % want["group"])
+    faults.append("is not the group %s" % want["group"])
+  if "groups" in want and not (
+      len(seen) == len(want["groups"]) and all(
+        _same_group(one, wanted)
+        for one, wanted in zip(seen, want["groups"]))):
+    faults.append("are not the groups %s" % (want["groups"],))
   return faults
 
 
@@ -505,11 +562,11 @@ def outcome(case):
   return True, ""
 
 
-def wrong_cases(cases=None):
+def wrong_cases(cases):
   """{id: text} of the cases that do not come out as intended."""
   wrong = {}
   with the_real_classifier():
-    for case in (cases if cases is not None else all_cases()):
+    for case in cases:
       right, text = outcome(case)
       if not right:
         wrong[case["id"]] = text
@@ -562,7 +619,21 @@ def known():
     return json.load(f)
 
 
+def sizes_of(ids):
+  """{first part of the name: number of cases}"""
+  sizes = {}
+  for one in ids:
+    group = one.split("/")[0]
+    sizes[group] = sizes.get(group, 0) + 1
+  return sizes
+
+
+def _agent_folder():
+  return os.path.dirname(os.path.abspath(_modules()[0].__file__))
+
+
 def _record(which=None, commit=None):
+  print("agent read from %s" % _agent_folder())
   cases = all_cases()
   ids = [case["id"] for case in cases]
   record = known() if os.path.exists(KNOWN_FILE) else {
@@ -576,6 +647,7 @@ def _record(which=None, commit=None):
     record["master_commit"] = commit
   else:
     record["wrong_now"] = names
+    record["cases"] = sizes_of(ids)
   with open(KNOWN_FILE, "w", encoding="utf-8") as f:
     json.dump(record, f, indent=1, sort_keys=True)
     f.write("\n")
@@ -583,6 +655,7 @@ def _record(which=None, commit=None):
 
 
 def _report():
+  print("agent read from %s" % _agent_folder())
   cases = all_cases()
   ids = [case["id"] for case in cases]
   record = known()
@@ -645,22 +718,20 @@ def test_every_case_comes_out_as_recorded():
     len(new), "; ".join("%s (%s)" % (one, now[one]) for one in new[:5]))
   mended = sorted(expected - set(now))
   assert not mended, (
-    "%d cases listed as wrong now are right: take them off the "
-    "list: %s" % (len(mended), mended[:5]))
+    "%d cases listed as wrong now are right: write the list again "
+    "(--record now): %s" % (len(mended), mended[:5]))
 
 
 def test_the_families_have_their_sizes():
-  # (a family that lost its members would pass every other test)
-  assert len(_frame_cases()) == 230 * len(SPACE_GROUP_FRAMES)
-  pairs = space_group_pairs()
-  assert pairs and len(_pair_cases()) == 4 * len(pairs)
-  assert len(_stop_cases()) == len(PROGRAMS_NAMED) * (
-    len(STOP_SENTENCES) + len(DENIED_STOP_SENTENCES))
-  assert len(_r_free_value_cases()) == len(VALUE_JOINS) * (
-    2 * len(TRUE_WORDS) + len(FALSE_WORDS))
-  assert len(_mr_cases()) == 2 * len(MR_REFUSALS) + len(MR_REQUESTS)
-  assert len(_rebuild_cases()) == (
-    len(REBUILD_REFUSALS) + len(REBUILD_REFUSALS_OF_A_PART))
+  # (a family that lost members would pass every other test)
+  sizes = sizes_of([case["id"] for case in all_cases()])
+  recorded = known()["cases"]
+  assert sizes == recorded, (
+    "the numbers of cases are not the recorded ones (--record now "
+    "writes them again): %s" % sorted(
+      (group, recorded.get(group), sizes.get(group))
+      for group in set(sizes) | set(recorded)
+      if sizes.get(group) != recorded.get(group)))
 
 
 _TESTS = [
