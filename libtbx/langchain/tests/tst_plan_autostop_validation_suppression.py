@@ -314,6 +314,26 @@ def test_after_program_takes_priority_over_validate_step():
                  "after_program suppression takes priority: should NOT stop")
 
 
+def test_after_program_named_in_a_path_has_not_run():
+    """A folder named after the awaited program is no run of it: the
+    plan step reads the program of each cycle, not its file paths."""
+    command = "phenix.refine /d/ligandfit_reference/model.pdb data.mtz"
+    state = _make_state(should_stop=True, step="refine",
+                        after_program="phenix.ligandfit")
+    state["history"] = [{"program": "phenix.refine", "command": command}]
+    assert_false(plan_node(state).get("stop", False),
+                 "ligandfit has not run: should NOT stop")
+    # once it has run, the stop is taken
+    state = _make_state(should_stop=True, step="refine",
+                        after_program="phenix.ligandfit")
+    state["history"] = [
+        {"program": "phenix.refine", "command": command},
+        {"program": "phenix.ligandfit",
+         "command": "phenix.ligandfit model.pdb data.mtz"}]
+    assert_true(plan_node(state).get("stop", False),
+                "ligandfit has run: should stop")
+
+
 def test_no_should_stop_means_no_chain_runs():
     """When should_stop=False, the entire elif chain is skipped.
     PLAN proceeds to normal LLM/rules planning."""
