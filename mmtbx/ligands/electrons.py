@@ -1647,6 +1647,60 @@ Inputs:
                       total_charge = self.total_charge,
                       )
 
+class _formal_charges_distribution(dict):
+  """formal_charges.model_charges (attribute formal_charges) with the
+  methods of electron_distribution that callers of run use: {i_seq: -formal
+  charge} of the charged atoms only (get and in know no other atom); [i_seq]
+  is 0 for another atom of the model, and any other key a KeyError."""
+
+  def __init__(self, result):
+    self.formal_charges = result
+    self.hierarchy = result.hierarchy
+    for i_seq, charge in result.atom_charges.items():
+      self[i_seq] = -charge
+
+  def __missing__(self, i_seq):
+    """0, the electrons of an atom of the model without a charge; KeyError
+    for another key (the (i_seq, j_seq) of a bond, an i_seq outside the
+    model)."""
+    if i_seq in range(self.hierarchy.atoms_size()):
+      return 0
+    raise KeyError(i_seq)
+
+  def __repr__(self):
+    return self.show()
+
+  def get_total_charge(self):
+    """The total formal charge."""
+    return self.formal_charges.get_total_charge()
+
+  def get_charged_atoms(self):
+    """[[atom, electrons]] of the charged atoms, in the order of the model."""
+    atoms = self.hierarchy.atoms()
+    return [[atoms[i], electrons] for i, electrons in sorted(self.items())]
+
+  def show(self):
+    """The charged atoms with their charges, the disagreements and the
+    totals no template confirms (show_disagreements, show_unchecked), as
+    text."""
+    text = "".join(f"  {atom.quote()} {-electrons:+d}\n"
+                   for atom, electrons in self.get_charged_atoms())
+    if not text:
+      text = "  no charged atoms\n"
+    return text + self.show_disagreements() + self.show_unchecked()
+
+  def show_disagreements(self):
+    """formal_charges.disagreements, one per line, as text: the units that
+    are their templates, where the templates' charges were preferred to
+    another or a tied total of the atoms and bonds."""
+    return "".join(f"  {disagreement}: the templates' charges are taken\n"
+                   for disagreement in self.formal_charges.disagreements)
+
+  def show_unchecked(self):
+    """The totals no template confirms, one per line, as text."""
+    return "".join(f"  not checked by a template: {unchecked}\n"
+                   for unchecked in self.formal_charges.unchecked)
+
 def run(pdb_filename=None,
         raw_records=None,
         pdb_hierarchy=None,
@@ -1656,11 +1710,80 @@ def run(pdb_filename=None,
         cif_objects=None,
         model=None,
         extra_sigma_bonds=None,
+        specific_atom_charges=None,
+        specific_atom_multiplicities=None,
+        engine="legacy",
+        log=None,
         ):
-  # model: an already processed model manager with restraints
+  """The net formal charge of a model, or the charges of its atoms.
+
+  Parameters
+  ----------
+  pdb_filename, raw_records, pdb_hierarchy, crystal_symmetry, cif_objects
+    The input a model is made from where none is given.
+  return_formal_charges : bool
+    Return the electrons of the atoms, not the total charge.
+  verbose : bool
+    Print the charges (engine="formal_charges": to log).
+  model : mmtbx.model.manager
+    An already processed model with restraints.
+  extra_sigma_bonds : dict
+    {i_seq: n}, single bonds to atoms not in the model.
+  specific_atom_charges, specific_atom_multiplicities : list
+    As in formal_charges.run; engine="formal_charges" only. A multiplicity of
+    2 puts an unpaired electron on an atom of its selection other than a
+    metal: select the atom that has it.
+  engine : str
+    "legacy" (electron_distribution) or "formal_charges"
+    (formal_charges.run), which takes the model as it is. Among its stops
+    (formal_charges module docstring): a C short of a bond (a C-terminus
+    without OXT; give the bond in extra_sigma_bonds), a model with two or
+    more altlocs or MODELs, a residue without H whose template has H on a
+    C. It charges an N, O or S for an H it lacks (a water without H is O2-:
+    leave such waters out).
+  log : file object
+    Where engine="formal_charges" prints: with verbose, show (the charges
+    and the two lists below), else, when it returns the total,
+    formal_charges.disagreements and formal_charges.unchecked (Returns).
+    sys.stdout by default.
+
+  Returns
+  -------
+  int or dict
+    The total charge, or with return_formal_charges a dict of electrons,
+    {i_seq: -charge} (an O- is 1). engine="legacy": an electron_distribution,
+    which also has uncharged atoms and the bonds, {(i_seq, j_seq): order}.
+    engine="formal_charges": the charged atoms only, with get_total_charge,
+    get_charged_atoms and show, and the attribute formal_charges, the
+    formal_charges.model_charges of the run. Check formal_charges.unchecked:
+    the charges no template confirms (a conjugated dication or dianion is read
+    as neutral, a radical as a closed shell), and formal_charges.disagreements:
+    the units that are their templates, where the templates' charges were
+    preferred to another or a tied total of the atoms and bonds (not every
+    unit where the templates decide: formal_charges.model_charges). run
+    prints both to log when it returns the total; with return_formal_charges
+    only with verbose.
+
+  Raises
+  ------
+  Sorry
+    Where formal_charges.run stops; with engine="legacy" for a metal without
+    a charge, conformers of different total charge or an i_seq in
+    extra_sigma_bonds that the model lacks.
+  ValueError
+    For an unknown engine, or specific_atom_charges or
+    specific_atom_multiplicities with engine="legacy".
+  """
+  if engine not in ("legacy", "formal_charges"):
+    raise ValueError(f"electrons.run: unknown engine {engine!r}")
+  if engine == "legacy" and (specific_atom_charges or
+                             specific_atom_multiplicities):
+    raise ValueError("electrons.run passes specific_atom_charges and "
+      "specific_atom_multiplicities on only with engine='formal_charges'")
   if model is not None:
     return _run_electrons(model, return_formal_charges, verbose,
-      extra_sigma_bonds)
+      extra_sigma_bonds, engine, specific_atom_charges,
+      specific_atom_multiplicities, log)
   # legacy from Q|R...
   if pdb_filename:
     # Read file into pdb_input class
@@ -1673,7 +1796,7 @@ def run(pdb_filename=None,
 
   # create a model manager
   from io import StringIO
-  log = StringIO()
+  process_log = StringIO()
   default_scope = mmtbx.model.manager.get_default_pdb_interpretation_scope()
   working_params = default_scope.extract()
   # optional???
@@ -1683,7 +1806,7 @@ def run(pdb_filename=None,
     pdb_hierarchy = pdb_hierarchy,
     crystal_symmetry = crystal_symmetry,
     restraint_objects=cif_objects,
-    log = log,
+    log = process_log,
   )
   model.process(make_restraints=True,
     pdb_interpretation_params = working_params)
@@ -1692,9 +1815,24 @@ def run(pdb_filename=None,
   grm = model.get_restraints_manager()
   t0=time.time()
   return _run_electrons(model, return_formal_charges, verbose,
-    extra_sigma_bonds)
+    extra_sigma_bonds, engine, specific_atom_charges,
+    specific_atom_multiplicities, log)
 
-def _run_electrons(model, return_formal_charges, verbose, extra_sigma_bonds):
+def _run_electrons(model, return_formal_charges, verbose, extra_sigma_bonds,
+                   engine, specific_atom_charges, specific_atom_multiplicities,
+                   log):
+  if engine == "formal_charges":
+    from mmtbx.ligands import formal_charges
+    distribution = _formal_charges_distribution(formal_charges.run(model,
+      extra_sigma_bonds=extra_sigma_bonds,
+      specific_atom_charges=specific_atom_charges,
+      specific_atom_multiplicities=specific_atom_multiplicities))
+    if verbose: print(distribution.show(), end="", file=log)
+    if return_formal_charges: return distribution
+    if not verbose:
+      print(distribution.show_disagreements(), end="", file=log)
+      print(distribution.show_unchecked(), end="", file=log)
+    return distribution.get_total_charge()
   atom_valences = electron_distribution(
     model.get_hierarchy(),
     model.get_restraints_manager().geometry,
