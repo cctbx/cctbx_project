@@ -18,6 +18,17 @@ node writes without a declaration is gone at the next node.
     two counts that were written, llm_consecutive_failures and
     _stuck_count, were never there to be read: a count of failed plans
     was not declared, and perceive runs once in an invoke.)
+  - the context that build and fallback give the command builder
+    (agent/command_builder.py CommandContext, made by hand in three
+    places of graph_nodes.py: build for the planned program, build for a
+    program that has to run first, and fallback): which facts of the run
+    reach it, field by field, and which fields stay at their default
+    although the state of the test holds a value (LEFT_OUT_IN_BUILD and
+    the lists after it; also the experiment type, while the session has
+    none of its own).  The lists record how the code is, not how it
+    should be: a change that gives the builder one more fact, or one
+    fewer, has to change a list here, or what _given_in_build expects
+    (the experiment type).
   - every other top-level key that agent/graph_nodes.py writes as
     {**state, "key": ...}, dict(state, key=...), state["key"] = ... or
     state.update({"key": ...}) is declared, or is in NOT_CARRIED below
@@ -34,6 +45,8 @@ Run with: libtbx.python tests/tst_graph_state_keys.py
 """
 
 import ast
+import copy
+import dataclasses
 import os
 import sys
 
@@ -41,7 +54,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from libtbx.langchain.agent import graph_nodes
+from libtbx.langchain.agent.command_builder import CommandContext
+from libtbx.langchain.agent.contract import CURRENT_PROTOCOL_VERSION
+from libtbx.langchain.agent import mtz_inspector
 from libtbx.langchain.agent.graph_state import AgentState
+from libtbx.langchain.agent.mtz_inspector import RFREE_MAP_BY_PATH
 
 try:
   from langgraph.graph import StateGraph, END
@@ -126,12 +143,17 @@ def _state(files, **session_facts):
 
 
 class _Recorded(object):
-  """Replace nodes of agent/graph.py by ones that record what they get."""
+  """Replace nodes of agent/graph.py by ones that record what they get.
+
+  What is recorded is copied (copy.deepcopy), so a node that changes a
+  dict of the state in place changes none of it.  current is the name
+  of the node that runs, or None."""
 
   def __init__(self, names):
     self.names = names
     self.at_entry = {}
     self.returned = {}
+    self.current = None
     self._saved = {}
 
   def __enter__(self):
@@ -147,9 +169,13 @@ class _Recorded(object):
   def _wrapped(self, name):
     node = self._saved[name]
     def recording_node(state):
-      self.at_entry.setdefault(name, []).append(dict(state))
-      result = node(state)
-      self.returned.setdefault(name, []).append(dict(result))
+      self.at_entry.setdefault(name, []).append(copy.deepcopy(state))
+      self.current = name
+      try:
+        result = node(state)
+      finally:
+        self.current = None
+      self.returned.setdefault(name, []).append(copy.deepcopy(result))
       return result
     return recording_node
 
@@ -206,23 +232,56 @@ def _written_keys(text):
 
 
 class _BuilderContexts(object):
-  """Record files_local of every context a command builder is given."""
+  """Record every context a command builder is given.
 
-  def __init__(self, first_build_needs=None):
-    self.files_local = []
+  records: (node, program, {field: value given}), in the order built;
+  the node is that of nodes (a _Recorded), or None.
+  The values are copied when they are recorded.
+
+  first_build_needs: a program.  The first build (in the node in_node,
+  if one is given) gives no command and says that program has to run
+  first.
+  no_command_in: a node in which every build gives no command (after
+  three attempts of build the graph goes to fallback).
+  """
+
+  def __init__(self, first_build_needs=None, in_node=None, nodes=None,
+               no_command_in=None):
+    self.records = []
     self._first_build_needs = first_build_needs
+    self._in_node = in_node
+    self._nodes = nodes
+    self._no_command_in = no_command_in
     self._saved = None
+
+  @property
+  def files_local(self):
+    return [given["files_local"] for _, _, given in self.records]
+
+  def given(self, node):
+    """What the builder was given in that node, call by call."""
+    return [given for name, _, given in self.records if name == node]
 
   def __enter__(self):
     recorder = self
     builder_class, context_class = graph_nodes._get_command_builder()
     class recording_builder(builder_class):
       def build(self, program, available_files, context):
-        recorder.files_local.append(context.files_local)
-        if recorder._first_build_needs and len(recorder.files_local) == 1:
+        node = recorder._nodes.current if recorder._nodes else None
+        first = not [r for r in recorder.records
+                     if recorder._in_node is None or r[0] == node]
+        given = dict(
+          (name, copy.deepcopy(getattr(context, name)))
+          for name in _field_names() if name not in NOT_COMPARED)
+        given["log"] = context.log
+        recorder.records.append((node, program, given))
+        if (recorder._first_build_needs and first
+            and recorder._in_node in (None, node)):
           # as a program that cannot be built before another has run
           self._prerequisite_program = recorder._first_build_needs
           self._prerequisite_reason = "Resolution"
+          return None
+        if recorder._no_command_in and node == recorder._no_command_in:
           return None
         return builder_class.build(
           self, program, available_files, context)
@@ -357,11 +416,17 @@ def test_builder_contexts_get_files_local():
     assert contexts.files_local == [expected, expected], \
       contexts.files_local
     # a file that think put in is looked for too (a path, or a list)
+    # and it is among the builder's files of its kind, also for a
+    # program that has to run first
     for override in (FILE_HERE, [CLIENT_FILES[1], FILE_HERE]):
-      with _BuilderContexts() as contexts:
+      with _BuilderContexts(first_build_needs="phenix.xtriage") as contexts:
         graph_nodes.build(
           dict(planned, think_file_overrides={"model": override}))
-      assert contexts.files_local == [True], contexts.files_local
+      assert contexts.files_local == [True, True], contexts.files_local
+      models = override if isinstance(override, list) else [override]
+      for _, _, given in contexts.records:
+        assert given["categorized_files"]["model"] == models, (
+          given["categorized_files"]["model"])
     with _BuilderContexts() as contexts:
       graph_nodes.build(
         dict(planned, think_file_overrides={"model": CLIENT_FILES[1]}))
@@ -370,6 +435,413 @@ def test_builder_contexts_get_files_local():
       graph_nodes.fallback(dict(planned))
     assert contexts.files_local, "fallback built no command"
     assert set(contexts.files_local) == {expected}, contexts.files_local
+  print("  PASSED")
+
+
+# What build and fallback give the command builder.  The lists of
+# fields that are left out record how the code is, not how it should
+# be.  CommandContext.from_state, which the graph does not use, fills
+# the first three fields of LEFT_OUT_IN_BUILD, and mtz_inspection where
+# the state holds it or the data file can be read
+# (test_from_state_fills_what_the_graph_leaves_out).
+
+# Fields that the graph leaves at their default for the planned
+# program, although the state of the test holds a value.
+LEFT_OUT_IN_BUILD = (
+  # session_info.  Of these three the request of a client carries only
+  # input_mtz_has_rfree (agent/contract.py: the other two are not
+  # transported), so in a real run only that one is there to give.
+  "rfree_resolution",
+  "model_hetatm_residues",
+  "input_mtz_has_rfree",
+  # from_state reads the data file's arrays (INSPECTION in these runs,
+  # see _Run), or takes them from the state; the graph does neither.
+  # (Taken from the state they would be None here too: AgentState does
+  # not declare the key, which the last test below checks.)
+  "mtz_inspection",
+)
+# For a program that has to run first the files and the strategy are
+# chosen anew, so the plan's are not given ...
+NOT_GIVEN_ON_PURPOSE = ("llm_files", "llm_strategy")
+# ... and these are left out as well.
+LEFT_OUT_OF_PREREQUISITE = LEFT_OUT_IN_BUILD + (
+  "recovery_strategies",
+  "mtz_rfree_map",
+)
+# Fallback plans without the LLM's files and strategy
+# (NOT_GIVEN_ON_PURPOSE), and leaves these out.
+LEFT_OUT_IN_FALLBACK = LEFT_OUT_IN_BUILD + (
+  "recovery_strategies",
+)
+# The log function is the node's own: only that there is one is checked.
+NOT_COMPARED = ("log",)
+# What an inspection of the data file gives while the graph runs (_Run)
+INSPECTION = {"is_multi_array": True}
+# The experiment type is the session's own (the client sets it after
+# the first reply that names one).  A session without one gets the
+# default in all three places, although the workflow state holds the
+# type that perceive found (from_state gives that one).
+WITHOUT_A_SESSION_TYPE = ("experiment_type",)
+
+DATA, MODEL = CLIENT_FILES[:2]
+# The runs: without and with a locked file with R-free flags (changes
+# to the session_info of _session_facts)
+RUNS = ({}, {"rfree_mtz": DATA})
+# One finished cycle, so that the cycle number, the history and the
+# name of the workflow state all differ from the defaults of the
+# context.  Its resolution is not that of the session (2.5 in _state):
+# the session's is the one the builder is given, while there is one.
+HISTORY = [{
+  "cycle_number": 1, "program": "phenix.xtriage",
+  "command": "phenix.xtriage %s" % DATA, "result": "SUCCESS: OK",
+  "output_files": [], "analysis": {"resolution": 3.1}}]
+
+
+def _session_facts(**changes):
+  """The session_info of a client, with a value for each fact that
+  the tests compare, but for the experiment type (_state) and the
+  locked file with R-free flags (RUNS)."""
+  facts = {
+    "best_files": {"model": MODEL, "data_mtz": DATA},
+    "rfree_resolution": 2.7,
+    "model_hetatm_residues": [["A", "101", "ATP"]],
+    "input_mtz_has_rfree": True,
+    "mtz_rfree_map": {RFREE_MAP_BY_PATH: None, DATA: True},
+    "recovery_strategies": {
+      DATA: {"flags": {}, "reason": "two arrays",
+             "selected_label": "I(+)"}},
+    "client_capabilities": ["tst_graph_state_keys_capability"],
+    "client_protocol_version": CURRENT_PROTOCOL_VERSION,
+  }
+  facts.update(changes)
+  return facts
+
+
+def _second_cycle_state(resolution=2.5, session_type=True,
+                        **session_changes):
+  """_state of the client's files in a second cycle, with every fact
+  of _session_facts and a program setting in the directives.
+  resolution: the session's own (None: none).
+  session_type: False for a session without an experiment type of its
+  own."""
+  state = dict(
+    _state(CLIENT_FILES, **_session_facts(**session_changes)),
+    session_resolution=resolution, cycle_number=2,
+    directives={"program_settings": {"default": {"nproc": 3}}},
+    history=copy.deepcopy(HISTORY))
+  if not session_type:
+    del state["session_info"]["experiment_type"]
+  return state
+
+
+# The runs of the three places: (resolution of the session, it has an
+# experiment type of its own, changes to its session_info)
+CASES = ([(2.5, True, changes) for changes in RUNS]
+         + [(None, True, {}), (2.5, False, {})])
+
+
+def _default(name):
+  """The value a field of CommandContext has when it is not given."""
+  for field in dataclasses.fields(CommandContext):
+    if field.name == name:
+      if field.default is not dataclasses.MISSING:
+        return field.default
+      return field.default_factory()
+  raise AssertionError("CommandContext has no field %s" % name)
+
+
+def _field_names():
+  return [field.name for field in dataclasses.fields(CommandContext)]
+
+
+class _Run(object):
+  """One run of the compiled graph, with the nodes build and fallback
+  recorded (at_entry) and every context a command builder is given
+  (records, given).  start is a copy of the state it starts
+  from.  needs_first: (node, program), see _BuilderContexts."""
+
+  def __init__(self, state, build_gives_no_command=False, needs_first=None):
+    self.start = copy.deepcopy(state)
+    node, program = needs_first or (None, None)
+    # An inspection of the data file gives INSPECTION while the graph
+    # runs, so that a graph that inspected the file for the builder
+    # would be seen (the file is not here: None, the default, without
+    # this).  The builder itself inspects a file only where the files
+    # are here, and those of these runs are not.
+    inspect_mtz = mtz_inspector.inspect_mtz
+    mtz_inspector.inspect_mtz = lambda *args, **kwargs: dict(INSPECTION)
+    try:
+      with _Recorded(["build", "fallback"]) as nodes, _BuilderContexts(
+          first_build_needs=program, in_node=node, nodes=nodes,
+          no_command_in="build" if build_gives_no_command else None) \
+          as contexts:
+        self.final = agent_graph.build_agent_graph().invoke(state)
+    finally:
+      mtz_inspector.inspect_mtz = inspect_mtz
+    self.at_entry = nodes.at_entry
+    self.records = contexts.records
+    self.given = contexts.given
+
+
+def _given_in_build(state, at_build):
+  """What the context of the planned program holds, field by field, for
+  a run that started from state and reached build with at_build."""
+  session_info = state["session_info"]
+  return {
+    "cycle_number": state["cycle_number"],
+    # the session's own: not that of the workflow state
+    "experiment_type": session_info.get("experiment_type", ""),
+    # the session's resolution, else that of the workflow state
+    "resolution": (state["session_resolution"]
+                   or at_build["workflow_state"]["resolution"]),
+    "best_files": session_info["best_files"],
+    "rfree_mtz": session_info.get("rfree_mtz"),
+    # as perceive sorted the files
+    "categorized_files": at_build["workflow_state"]["categorized_files"],
+    "workflow_state": at_build["workflow_state"]["state"],
+    "history": state["history"],
+    # the files and the strategy of the plan.  (build corrects the paths
+    # and leaves out strategy keys the program does not take; for the
+    # plan of _second_cycle_state it changes nothing.)
+    "llm_files": at_build["intent"]["files"],
+    "llm_strategy": at_build["intent"]["strategy"],
+    "recovery_strategies": session_info["recovery_strategies"],
+    "directives": state["directives"],
+    # as perceive found: none of the client's files is here
+    "files_local": False,
+    # the client's map, while no file with R-free flags is locked
+    "mtz_rfree_map": (None if session_info.get("rfree_mtz")
+                      else session_info["mtz_rfree_map"]),
+    "client_capabilities": session_info["client_capabilities"],
+  }
+
+
+def _check(got, given, left_out, what, at_default=()):
+  """got (the fields of a context as the builder was given them) holds
+  the given values, and the default in the fields that are left out.
+  at_default: fields whose given value is the default in this run."""
+  assert callable(got["log"]), "%s: no log function" % what
+  for name in _field_names():
+    if name in NOT_COMPARED:
+      continue
+    value = got[name]
+    if name in left_out:
+      assert value == _default(name), (
+        "%s: %s is now given to the builder (%r); take it out of the "
+        "list of fields that are left out (LEFT_OUT_..., or "
+        "NOT_GIVEN_ON_PURPOSE)" % (what, name, value))
+    else:
+      assert name in given, "%s: nothing is expected for %s" % (what, name)
+      assert value == given[name], (
+        "%s: %s is %r, expected %r (what is expected: _given_in_build)"
+        % (what, name, value, given[name]))
+      # a value that could not be told from a field that is left out
+      # proves nothing
+      if name in at_default:
+        assert given[name] == _default(name), (what, name, given[name])
+      elif given[name] is not None:
+        assert value != _default(name), (
+          "%s: %s has its default, %r" % (what, name, value))
+
+
+def test_every_field_is_given_or_listed():
+  """Each field of CommandContext is one that build gives or one that
+  is listed as left out, and no list names a field that is not there."""
+  print("Test: every_field_is_given_or_listed")
+  names = set(_field_names())
+  state = _second_cycle_state()
+  given = set(_given_in_build(
+    state, {"workflow_state": {"categorized_files": {}, "state": "",
+                               "resolution": None},
+            "intent": {"files": {}, "strategy": {}}}))
+  for listed in (LEFT_OUT_IN_BUILD, LEFT_OUT_OF_PREREQUISITE,
+                 LEFT_OUT_IN_FALLBACK, NOT_GIVEN_ON_PURPOSE, NOT_COMPARED):
+    unknown = sorted(set(listed) - names)
+    assert not unknown, "no such field of CommandContext: %s" % unknown
+    assert len(set(listed)) == len(listed), listed
+  both = sorted(given & set(LEFT_OUT_IN_BUILD))
+  assert not both, "given and listed as left out: %s" % both
+  missing = sorted(
+    names - given - set(LEFT_OUT_IN_BUILD) - set(NOT_COMPARED))
+  assert not missing, (
+    "a field of CommandContext that this file says nothing about: %s"
+    % missing)
+  # the session_info of the tests holds a value for each fact that is
+  # left out (mtz_inspection is not from session_info)
+  for name in LEFT_OUT_IN_BUILD:
+    if name != "mtz_inspection":
+      assert state["session_info"][name] != _default(name), name
+  print("  PASSED")
+
+
+def test_build_gets_the_facts_of_the_run():
+  """The context of the planned program holds the facts of the run of
+  _given_in_build, and the default in the fields of LEFT_OUT_IN_BUILD.
+  Without a resolution of the session's own, the builder is given that
+  of the workflow state; without an experiment type of the session's
+  own, it is given none."""
+  print("Test: build_gets_the_facts_of_the_run")
+  if StateGraph is None:
+    print("  SKIPPED (langgraph not available)")
+    return
+  for resolution, session_type, changes in CASES:
+    run = _Run(_second_cycle_state(
+      resolution=resolution, session_type=session_type, **changes))
+    state = run.start
+    what = "build %s, resolution %s, session type %s" % (
+      sorted(changes), resolution, session_type)
+    assert [record[0] for record in run.records] == ["build"], run.records
+    at_build = run.at_entry["build"][0]
+    # the premises: the plan chose files and a strategy, perceive found
+    # that the files are not here, and the workflow state has the
+    # resolution of the history.  When one fails the state of
+    # _second_cycle_state no longer suits this test; the builder's
+    # context is not at fault.
+    for key in ("files", "strategy"):
+      assert at_build["intent"].get(key), (
+        "the plan for the state of _second_cycle_state has no %s (%r)"
+        % (key, at_build["intent"]))
+    assert at_build["files_local"] is False, (
+      "perceive did not find the files of the state absent: %r"
+      % at_build["files_local"])
+    assert at_build["workflow_state"]["resolution"] == \
+      HISTORY[0]["analysis"]["resolution"], at_build["workflow_state"]
+    # (the type that is not given without one of the session's own)
+    assert at_build["workflow_state"]["experiment_type"] == "xray", \
+      at_build["workflow_state"]["experiment_type"]
+    # the facts that are left out were there to give
+    for name in LEFT_OUT_IN_BUILD:
+      if name != "mtz_inspection":
+        assert at_build["session_info"][name] == \
+          state["session_info"][name], (
+            "%s of the client did not reach build: %r"
+            % (name, at_build["session_info"][name]))
+    _check(run.given("build")[0], _given_in_build(state, at_build),
+           LEFT_OUT_IN_BUILD, what,
+           at_default=() if session_type else WITHOUT_A_SESSION_TYPE)
+    # the run itself is as without the recording: a command for the
+    # planned program
+    program = run.records[0][1]
+    assert program == at_build["intent"]["program"], program
+    assert run.final.get("command", "").startswith(program + " "), \
+      run.final.get("command")
+    assert not run.final.get("fallback_used"), run.final.get("fallback_used")
+  print("  PASSED")
+
+
+def test_prerequisite_gets_less():
+  """The context of a program that has to run first: as that of the
+  planned program, without the plan's files and strategy, and without
+  the recovery strategies and the client's R-free map."""
+  print("Test: prerequisite_gets_less")
+  if StateGraph is None:
+    print("  SKIPPED (langgraph not available)")
+    return
+  for resolution, session_type, changes in CASES:
+    run = _Run(_second_cycle_state(
+                 resolution=resolution, session_type=session_type,
+                 **changes),
+               needs_first=("build", "phenix.xtriage"))
+    state = run.start
+    what = "%s, resolution %s, session type %s" % (
+      sorted(changes), resolution, session_type)
+    at_default = () if session_type else WITHOUT_A_SESSION_TYPE
+    assert [record[:2] for record in run.records][1:] == \
+      [("build", "phenix.xtriage")], run.records
+    planned, first = run.given("build")
+    at_build = run.at_entry["build"][0]
+    given = _given_in_build(state, at_build)
+    # (so what is left out for the prerequisite was given for the
+    # planned program)
+    _check(planned, given, LEFT_OUT_IN_BUILD, "build " + what,
+           at_default=at_default)
+    _check(first, given, LEFT_OUT_OF_PREREQUISITE + NOT_GIVEN_ON_PURPOSE,
+           "prerequisite in build " + what, at_default=at_default)
+    assert run.final.get("prerequisite_for") == run.records[0][1], \
+      run.final.get("prerequisite_for")
+    assert run.final.get("command", "").startswith("phenix.xtriage "), \
+      run.final.get("command")
+  print("  PASSED")
+
+
+def test_fallback_gets_less():
+  """The context of fallback: as that of build, without the plan's
+  files and strategy and without the recovery strategies.  A program
+  that has to run first is built there with the same context.
+  Without a resolution of the session's own, fallback too gives that
+  of the workflow state; without an experiment type of the session's
+  own, it too gives none."""
+  print("Test: fallback_gets_less")
+  if StateGraph is None:
+    print("  SKIPPED (langgraph not available)")
+    return
+  for (resolution, session_type, changes), needs_first in (
+      [(case, None) for case in CASES]
+      + [(CASES[0], ("fallback", "phenix.xtriage"))]):
+    run = _Run(_second_cycle_state(
+                 resolution=resolution, session_type=session_type,
+                 **changes),
+               build_gives_no_command=True, needs_first=needs_first)
+    state = run.start
+    what = "%s %s, resolution %s, session type %s" % (
+      sorted(changes), needs_first, resolution, session_type)
+    at_default = () if session_type else WITHOUT_A_SESSION_TYPE
+    nodes = [record[0] for record in run.records]
+    # build until the graph gives up on it, then fallback
+    assert nodes and nodes[0] == "build", nodes
+    assert "fallback" in nodes, nodes
+    built = nodes.index("fallback")
+    assert set(nodes[:built]) == {"build"}, nodes
+    assert set(nodes[built:]) == {"fallback"}, nodes
+    assert run.final.get("fallback_used") is True, \
+      run.final.get("fallback_used")
+    at_build = run.at_entry["build"][0]
+    given = _given_in_build(state, at_build)
+    for got in run.given("fallback"):
+      _check(got, given, LEFT_OUT_IN_FALLBACK + NOT_GIVEN_ON_PURPOSE,
+             "fallback " + what, at_default=at_default)
+    assert run.final.get("command"), "fallback built no command"
+    if needs_first:
+      # the second build of fallback is that of the program that has to
+      # run first, with the context of the first
+      assert run.records[built + 1][1] == needs_first[1], \
+        run.records[built + 1][1]
+      assert run.final.get("prerequisite_for") == run.records[built][1], \
+        run.final.get("prerequisite_for")
+      assert run.final["command"].startswith(needs_first[1] + " "), \
+        run.final["command"]
+  print("  PASSED")
+
+
+def test_from_state_fills_what_the_graph_leaves_out():
+  """CommandContext.from_state, given the state that build is given,
+  fills the fields of LEFT_OUT_IN_BUILD (mtz_inspection: it takes it
+  from the state, which the graph's state does not carry)."""
+  print("Test: from_state_fills_what_the_graph_leaves_out")
+  if StateGraph is None:
+    print("  SKIPPED (langgraph not available)")
+    return
+  run = _Run(_second_cycle_state())
+  state = run.start
+  at_build = run.at_entry["build"][0]
+  context = CommandContext.from_state(at_build)
+  for name in LEFT_OUT_IN_BUILD:
+    if name == "mtz_inspection":
+      continue
+    assert getattr(context, name) == state["session_info"][name], (
+      name, getattr(context, name))
+  # mtz_inspection: from_state reads the data file, which is not here ...
+  assert context.mtz_inspection is None, context.mtz_inspection
+  # ... or takes what the state holds.  The state of the graph has no
+  # such key: one that the caller sets does not reach build.
+  taken = CommandContext.from_state(
+    dict(at_build, mtz_inspection={"is_multi_array": True})).mtz_inspection
+  assert taken == {"is_multi_array": True}, taken
+  run = _Run(dict(_second_cycle_state(),
+                  mtz_inspection={"is_multi_array": True}))
+  assert "mtz_inspection" not in run.at_entry["build"][0], (
+    "mtz_inspection now reaches build (is it declared in AgentState?): "
+    "say here what build does with it")
   print("  PASSED")
 
 
@@ -600,6 +1072,11 @@ def run_all_tests():
   test_files_local_true_when_files_are_here()
   test_a_file_here_after_three_that_are_not()
   test_builder_contexts_get_files_local()
+  test_every_field_is_given_or_listed()
+  test_build_gets_the_facts_of_the_run()
+  test_prerequisite_gets_less()
+  test_fallback_gets_less()
+  test_from_state_fills_what_the_graph_leaves_out()
   test_scan_finds_the_ways_keys_are_written()
   test_llm_notice_once_in_an_invoke()
   test_three_failed_plans_do_not_stop()
