@@ -19,6 +19,7 @@ from __future__ import absolute_import, division, print_function
 
 import json
 import os
+import re
 
 # Import schema definitions
 from libtbx.langchain.knowledge.api_schema import (
@@ -39,10 +40,21 @@ from libtbx.langchain.agent.transport import (
 )
 TRANSPORT_AVAILABLE = True
 
+# Stands where the middle of a history command was cut out
+# (history_command_for_transport).  One word, with no "=", digit, dot
+# or path separator, so that no reader of the command takes it for an
+# argument or a file.
+COMMAND_CUT_MARKER = " [cut] "
+# One argument of a command, as shlex divides it: text in quotes may
+# hold blanks, a backslash keeps the character after it (also a quote
+# character inside double quotes, and a line end), and only a blank, a
+# tab or a line end with no backslash before it separates two arguments.
+_COMMAND_ARGUMENT = re.compile(
+  r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^ \t\r\n])+""", re.DOTALL)
+
 # Silence unused import warnings - these are used conditionally
 assert sanitize_request is not None
 assert sanitize_response is not None
-assert get_transport_config is not None
 
 # v119.H1: central per-provider default models.  All four _call_*_llm
 # functions below resolve their model defaults via this helper rather
@@ -253,6 +265,76 @@ def build_session_state(session_info, session_resolution=None):
 # REQUEST BUILDING (Client -> Server)
 # =============================================================================
 
+def _history_command_max_length():
+    """The length knowledge/transport.yaml allows for the command of a
+    history entry (request, history.command), or None where the
+    configuration gives none."""
+    # (imported here: a test replaces the transport module with a
+    # stand-in that has a fixed list of names)
+    from libtbx.langchain.agent.transport import get_field_settings
+    return get_field_settings(
+        get_transport_config(), 'request',
+        'history.command').get('max_length')
+
+
+def history_command_for_transport(command):
+    """The command of a history entry as it is sent to the server.
+
+    The command is cleaned as before (sanitize_string).  One that is
+    longer than knowledge/transport.yaml allows for the command of a
+    history entry keeps its start and its end, in equal parts, with
+    COMMAND_CUT_MARKER where the middle was.  The start names the
+    program and its first files; the arguments that set what the
+    program does follow the files (predict_and_build.stop_after_predict
+    =True makes a run a prediction alone), so a cut that kept the start
+    only lost them.
+
+    Only whole arguments are kept: a part of a file name or of
+    name=value could be read as another argument.  An argument in
+    quotes that holds blanks is one argument.  The result is never
+    longer than the limit; with a limit too short for the marker it
+    is empty.
+
+    Parameters
+    ----------
+    command : str or None
+        The command of an earlier cycle.
+
+    Returns
+    -------
+    str
+        The text to send.
+    """
+    text = sanitize_string(command)
+    max_len = _history_command_max_length()
+    if max_len is None or len(text) <= max_len:
+        return text
+    # from the first argument to the last: only separators are dropped,
+    # not a blank that belongs to an argument
+    spans = [found.span() for found in _COMMAND_ARGUMENT.finditer(text)]
+    if not spans:
+        return ""
+    first = spans[0][0]
+    text = text[first:spans[-1][1]]
+    if len(text) <= max_len:
+        return text
+    budget = max_len - len(COMMAND_CUT_MARKER)
+    if budget <= 0:
+        return ""
+    spans = [(start - first, end - first) for start, end in spans]
+    head_len = budget // 2
+    tail_start = len(text) - (budget - head_len)
+    head_end = max([end for start, end in spans if end <= head_len] + [0])
+    tail_begin = min([start for start, end in spans
+                      if start >= tail_start] + [len(text)])
+    marker = COMMAND_CUT_MARKER
+    if not head_end:
+        marker = marker.lstrip()
+    if tail_begin == len(text):
+        marker = marker.rstrip()
+    return text[:head_end] + marker + text[tail_begin:]
+
+
 def build_request_v2(
     files,
     cycle_number,
@@ -315,7 +397,8 @@ def build_request_v2(
                 # having both a command and a result.
                 "cycle_number": h.get("cycle_number", h.get("cycle", len(normalized_history) + 1)),
                 "program": sanitize_string(h.get("program", ""), max_len=100),
-                "command": sanitize_string(h.get("command", ""), max_len=1000),
+                "command": history_command_for_transport(
+                    h.get("command", "")),
                 "result": sanitize_for_transport(
                     h.get("result", ""),
                     max_len=500,

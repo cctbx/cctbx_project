@@ -802,6 +802,16 @@ def main():
         print(f"⚠️  Could not import tst_data_array_choice_before_run: {e}")
         results.append(("Data Array Choice Before Run", "tst_data_array_choice_before_run", False, 0))
 
+    # --- A long history command keeps its start and its end ---
+    try:
+        from tests.tst_history_command_cut import run_all_tests as run_history_command_cut_tests
+        success, elapsed = run_test_module(
+            "tst_history_command_cut", run_history_command_cut_tests, args.verbose)
+        results.append(("History Command Cut", "tst_history_command_cut", success, elapsed))
+    except ImportError as e:
+        print(f"⚠️  Could not import tst_history_command_cut: {e}")
+        results.append(("History Command Cut", "tst_history_command_cut", False, 0))
+
     # --- File Utils Tests (v110 - shared file classification) ---
     try:
         from tests.tst_file_utils import run_all_tests as run_file_utils_tests

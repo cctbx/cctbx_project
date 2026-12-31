@@ -88,6 +88,11 @@ if "libtbx" not in sys.modules:
     ws = sys.modules["libtbx.langchain.agent.workflow_state"]
     ws.detect_workflow_state = lambda **k: {"state": "test", "step_info": {"step": ""}, "context": {}, "valid_programs": []}
     ws.validate_program_choice = lambda *a, **k: (True, "")
+    # PLAN's check that the program of a stop request has run reads the
+    # program of a history entry with this
+    ws._program_identity = lambda program, command: (
+        "%s %s" % (program or "", (command or "").split(" ")[0])
+        ).strip().lower()
 
     ph = sys.modules["libtbx.langchain.knowledge.prompts_hybrid"]
     ph.get_planning_prompt = lambda *a, **k: ("", "")
@@ -307,6 +312,26 @@ def test_after_program_takes_priority_over_validate_step():
     # after_program suppression should fire (not the validate-step one)
     assert_false(result.get("stop", False),
                  "after_program suppression takes priority: should NOT stop")
+
+
+def test_after_program_named_in_a_path_has_not_run():
+    """A folder named after the awaited program is no run of it: the
+    plan step reads the program of each cycle, not its file paths."""
+    command = "phenix.refine /d/ligandfit_reference/model.pdb data.mtz"
+    state = _make_state(should_stop=True, step="refine",
+                        after_program="phenix.ligandfit")
+    state["history"] = [{"program": "phenix.refine", "command": command}]
+    assert_false(plan_node(state).get("stop", False),
+                 "ligandfit has not run: should NOT stop")
+    # once it has run, the stop is taken
+    state = _make_state(should_stop=True, step="refine",
+                        after_program="phenix.ligandfit")
+    state["history"] = [
+        {"program": "phenix.refine", "command": command},
+        {"program": "phenix.ligandfit",
+         "command": "phenix.ligandfit model.pdb data.mtz"}]
+    assert_true(plan_node(state).get("stop", False),
+                "ligandfit has run: should stop")
 
 
 def test_no_should_stop_means_no_chain_runs():
