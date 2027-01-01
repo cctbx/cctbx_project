@@ -247,6 +247,11 @@ _NOT_JUST = re.compile(
 # The number of a line of a numbered list ("1. do not fit the
 # ligand"): _sentences gives it as a sentence of its own, which
 # only_declines_a_ligand_fit would take for words that say more.
+# (It reads the text twice, and one reading that is a refusal is
+# enough: with the number taken out, for a sentence that goes on
+# over the number ("do not fit\n1. ATP"), and with the number made
+# the "-" of a list, which keeps the lines of a list without full
+# stops apart.)
 _LIST_NUMBER = re.compile(r"^[ \t]*\d+\.[ \t]+", re.MULTILINE)
 # The words a sentence may begin with before what it says.  Before
 # them a refusal may have marks that are no words (a quote, a
@@ -561,6 +566,9 @@ def only_declines_a_ligand_fit(advice):
     just" is not taken out of the sentence first, so "Don't just
     skip ligand fitting." is no refusal here.
 
+    The numbers of a list ("1. ") are no words of the text: see
+    _LIST_NUMBER.
+
     A refusal that names one ligand or file ("Do not fit ADP.")
     is a refusal of the fit, as ligand_fit_in_advice reads it: no
     other ligand is then fitted either.
@@ -585,7 +593,14 @@ def only_declines_a_ligand_fit(advice):
     if not isinstance(advice, str):
         return False
     text = advice.lower().replace("\r\n", "\n").replace("\r", "\n")
-    text = _LIST_NUMBER.sub("", text)
+    # (the numbers of a list: taken out, or each made a list mark)
+    return any(_every_sentence_refuses(_LIST_NUMBER.sub(mark, text))
+               for mark in ("", "- "))
+
+
+def _every_sentence_refuses(text):
+    """Say whether the text has a sentence and every sentence of it
+    plainly refuses the fit of a ligand."""
     refuses = False
     for before, sentence, after in _sentences(text):
         # (the sentence as it is written: ligand_fit_in_advice takes

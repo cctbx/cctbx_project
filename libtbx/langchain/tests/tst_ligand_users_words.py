@@ -59,6 +59,10 @@ ONLY_DECLINE = (
   "1. Do not fit the ligand.",
   "1. Do not fit the ligand.\n2. Do not fit ATP.",
   "1) Do not fit the ligand.",
+  # (a numbered list without full stops)
+  "1. Do not fit the ligand\n2. Do not fit ATP",
+  # (one sentence that goes on over a numbered line)
+  "Do not fit\n1. ATP",
   # (a sentence over two lines, or with two blanks)
   "Do not fit\nthe ligand.",
   "Do not fit  the ligand.",
@@ -71,6 +75,7 @@ SAY_MORE = (
   "Refine the model. Do not fit the ligand.",
   "Do not fit the ligand yet.",
   "1. Do not fit the ligand.\n2. Refine the model.",
+  "1. Do not fit the ligand\n2. Refine the model",
   # (the rules take a line "Stop Condition:" out of the advice: the
   # user's words are read with it)
   "Do not fit ADP.\nStop Condition: Fit ATP.",
