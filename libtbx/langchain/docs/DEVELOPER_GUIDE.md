@@ -2866,6 +2866,7 @@ The `run_tests_with_fail_fast()` function automatically discovers tests:
 | `tst_pattern_manager.py` | 17 | Pattern management |
 | `tst_directives_integration.py` | 31 | End-to-end directive tests; a skipped program is passed, but is not evidence that it ran; the older reading as a last resort (`_or_read_as_before`) |
 | `tst_command_builder.py` | 35 | Unified command generation, MR-SAD partpdb_file |
+| `tst_graph_state_keys.py` | 18 | Values one graph node leaves for a later one reach it (AgentState keys), and what the graph gives the command builder: the facts of a run that reach it in build, for a prerequisite program and in fallback, and the fields that stay at their default (listed in the test) |
 | `tst_mr_routing.py` | 108 | MR program choice, picard's model and data through the session |
 | `tst_twin_law_automatic.py` | 15 | The twin law the agent adds to phenix.refine by itself: one decision (`twin_assessment`) for the current analysis and the history; the analysis of the log of a failed last run, named by the client's `log_program`, decides nothing (ARCHITECTURE.md, "When the agent adds a twin law by itself") |
 | `tst_rfree_generate_guard.py` | 16 | phenix.refine never regenerates an existing R-free test set (tri-state client-fact detection; server-undetermined→strip) |
