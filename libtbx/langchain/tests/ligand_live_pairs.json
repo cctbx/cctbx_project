@@ -1,0 +1,278 @@
+{
+ "about": "The advice of 20 requests about fitting a ligand as the user wrote it (user), as the language model of the PHENIX AI server rewrote it (rewrite: advice preprocessing, 2026-12-26, with the files protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb named) and the directives that the server returned for the pair (server_directives).  decision is what the user's words say of the fit (asked, declined, or null: neither), which tst_ligand_users_words.py uses.",
+ "pairs": [
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting, refinement, and validation)\n\n3. **Primary Goal**: Fit ATP into the model and perform validation of the fitted ligand and structure.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\nNone\n\n6. **Special Instructions**:\n   - Fit ATP (ATP.pdb) into the protein model (protein.pdb) with reflection data (data.mtz).\n   - Run validation on the model and fitted ligand (e.g., using MolProbity / ligand validation tools).\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Validate the model and fitted ligand after fitting ATP"
+    ],
+    "intent": "task",
+    "stop_conditions": {},
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not just fit ATP. Validate as well."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting and refinement)\n\n3. **Primary Goal**: Fit ATP into the model and perform refinement; do not fit NAD.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\nNone\n\n6. **Special Instructions**:\n   - Fit ligand ATP (ATP.pdb) into the structure\n   - Do NOT fit NAD (ligand_NAD.pdb)\n   - Run refinement on the model after ligand fitting\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Do not fit NAD (ligand_NAD.pdb)",
+     "Refine the model after fitting ATP"
+    ],
+    "intent": "task",
+    "program_settings": {
+     "phenix.ligandfit": {
+      "ligand_file": "ATP.pdb"
+     }
+    },
+    "stop_conditions": {},
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not just fit ATP. Do not fit NAD. Refine too."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting, refinement, and validation)\n\n3. **Primary Goal**: Fit ATP into the model and perform structure and ligand validation on the result.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\nNone\n\n6. **Special Instructions**:\n   - Fit ATP ligand (using ATP.pdb) into the structure\n   - Run validation (e.g., MolProbity / ligand validation) after fitting\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "intent": "task",
+    "stop_conditions": {},
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not only fit ATP. Validate as well."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting / refinement)\n\n3. **Primary Goal**: Fit ligand ATP into the model and refine the structure; do not fit ligand ADP.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Fit ligand ATP (using ATP.pdb)\n   - Do not fit ligand code ADP\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Fit ligand ATP (using ATP.pdb)",
+     "Do not fit ligand code ADP"
+    ],
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not fit ligand code ADP. Fit ATP."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting / refinement)\n\n3. **Primary Goal**: Fit ATP into the structure and refine, explicitly avoiding fitting ADP.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Fit ATP (using ATP.pdb)\n   - Do not fit ADP\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not fit ADP. Fit ATP."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting / refinement)\n\n3. **Primary Goal**: Fit ligand ATP (ATP.pdb) into the protein structure (protein.pdb) using diffraction data (data.mtz); do not fit ADP.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Fit ATP.pdb into the model\n   - Do not fit ADP\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Do not fit ADP",
+     "Fit ATP.pdb"
+    ],
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not fit ADP. Fit ATP.pdb."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: ATP.pdb, protein.pdb, data.mtz, ligand_NAD.pdb\n2. **Experiment Type**: X-ray crystallography (ligand fitting)\n3. **Primary Goal**: Fit ligand ATP.pdb into the electron density map calculated from protein.pdb and data.mtz (e.g., using phenix.ligandfit)\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n5. **Program Parameters**:\n   None\n6. **Special Instructions**:\n   - Fit ligand file \"ATP.pdb\" into the density\n7. **Stop Condition**: None",
+   "server_directives": {
+    "stop_conditions": {
+     "after_program": "phenix.ligandfit",
+     "skip_validation": true,
+     "stop_after_requested": true
+    },
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Fit \"ATP.pdb\" into the density."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting / refinement)\n\n3. **Primary Goal**: Fit the ligand model (ATP.pdb) into the electron density map associated with protein.pdb and data.mtz (e.g., using phenix.ligandfit).\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Fit ATP.pdb into density\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "file_preferences": {
+     "model": "protein.pdb"
+    },
+    "stop_conditions": {},
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Fit /w/ATP.pdb into the density."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting / refinement)\n\n3. **Primary Goal**: Fit ATP into the model and electron density, without fitting NAD.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Add/fit ATP (`ATP.pdb`) into the model.\n   - Do not fit NAD (`ligand_NAD.pdb`).\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not fit NAD. Add ATP."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (Ligand fitting / Refinement)\n\n3. **Primary Goal**: Fit ATP into the structure using `ATP.pdb`, `protein.pdb`, and `data.mtz`, while excluding NAD.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Fit ligand `ATP.pdb`\n   - Do NOT fit NAD (ignore `ligand_NAD.pdb`)\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Do not fit NAD",
+     "Fit ligand ATP.pdb"
+    ],
+    "file_preferences": {
+     "data_mtz": "data.mtz",
+     "exclude": [
+      "ligand_NAD.pdb"
+     ],
+     "model": "protein.pdb"
+    },
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not fit NAD, fit \"ATP.pdb\"."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting / refinement)\n\n3. **Primary Goal**: Fit ligand ATP (using ATP.pdb) into the protein model (protein.pdb) against data.mtz, excluding NAD from the fitting.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\nNone\n\n6. **Special Instructions**:\n   - Do not fit NAD (ligand_NAD.pdb)\n   - Add/fit ATP.pdb\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Do not fit NAD",
+     "Add ATP.pdb"
+    ],
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not fit NAD, add \"ATP.pdb\"."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray refinement / model building\n\n3. **Primary Goal**: Refine the protein structure against X-ray data, ensuring the ATP ligand is incorporated and not omitted.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Do not skip the ATP ligand (ensure ATP.pdb is included in the model/refinement).\n\n7. **Stop Condition**: None",
+   "server_directives": {},
+   "user": "Do not skip the ATP ligand."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (ligand fitting)\n\n3. **Primary Goal**: Fit the ATP ligand into electron density\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Only fit ATP (using ATP.pdb); do not fit NAD or perform other tasks\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Only fit ATP using ATP.pdb",
+     "Do not fit NAD"
+    ],
+    "stop_conditions": {
+     "after_program": "phenix.ligandfit",
+     "skip_validation": true,
+     "stop_after_requested": true
+    },
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do nothing except fit ATP."
+  },
+  {
+   "decision": "asked",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (refinement and ligand fitting)\n\n3. **Primary Goal**: Refine the protein structure against reflection data and ensure ATP (from ATP.pdb) is fitted into the model.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Do not avoid fitting ATP; ensure ATP is placed/fitted into the structure (using ATP.pdb).\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "workflow_preferences": {
+     "prefer_programs": [
+      "phenix.ligandfit"
+     ]
+    }
+   },
+   "user": "Do not avoid fitting ATP."
+  },
+  {
+   "decision": null,
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (refinement / ligand fitting)\n\n3. **Primary Goal**: Refine the protein structure and perform ligand fitting, fitting NAD only if electron density supports it.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Do not fit NAD (ligand_NAD.pdb) if the electron density is poor.\n   - ATP and NAD ligands are present.\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "If the density is poor,\ndo not fit NAD."
+  },
+  {
+   "decision": null,
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray crystallography (refinement / ligand fitting)\n\n3. **Primary Goal**: Refine the protein structure before fitting the NAD ligand.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Do not fit the NAD ligand (ligand_NAD.pdb) until the model has been refined.\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Do not fit the NAD ligand (ligand_NAD.pdb) until the model has been refined."
+    ]
+   },
+   "user": "Do not fit NAD\nuntil the model is refined."
+  },
+  {
+   "decision": null,
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: Refinement\n\n3. **Primary Goal**: Refine the protein structure (with ATP if applicable) without fitting NAD, then add/fit NAD after the refinement.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\nNone\n\n6. **Special Instructions**:\n   - Do not fit or include NAD in the initial refinement run.\n   - Add/fit NAD (`ligand_NAD.pdb`) after refinement.\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Do not fit NAD during initial refinement",
+     "Add and fit NAD (ligand_NAD.pdb) after refinement"
+    ],
+    "workflow_preferences": {
+     "model_is_placed": true
+    }
+   },
+   "user": "Do not fit NAD, add NAD after refinement."
+  },
+  {
+   "decision": "declined",
+   "rewrite": "1. **Input Files Found**: ATP.pdb, data.mtz, ligand_NAD.pdb, protein.pdb\n\n2. **Experiment Type**: X-ray crystallography (refinement / ligand fitting)\n\n3. **Primary Goal**: Refine the structure with data.mtz and fit ligand(s) into the density, excluding ATP.pdb.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Do not fit \"ATP.pdb\" into the density (exclude ATP.pdb from ligand fitting).\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "file_preferences": {
+     "exclude": [
+      "ATP.pdb"
+     ]
+    }
+   },
+   "user": "Do not fit \"ATP.pdb\" into the density."
+  },
+  {
+   "decision": "declined",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: X-ray refinement\n\n3. **Primary Goal**: Refine the protein structure against diffraction data without running phenix.ligandfit.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Do not run phenix.ligandfit on this model.\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "workflow_preferences": {
+     "model_is_placed": true,
+     "skip_programs": [
+      "phenix.ligandfit"
+     ]
+    }
+   },
+   "user": "Do not run phenix.ligandfit on this model."
+  },
+  {
+   "decision": "declined",
+   "rewrite": "1. **Input Files Found**: protein.pdb, data.mtz, ATP.pdb, ligand_NAD.pdb\n\n2. **Experiment Type**: xray (X-ray refinement / structure determination)\n\n3. **Primary Goal**: Refine the protein model against the reflection data without fitting any ligands.\n\n4. **Key Parameters**:\n   - Wavelength: None\n   - Resolution limit: None\n   - Number of expected sites: None\n   - Heavy atom type: None\n   - Space group: None\n\n5. **Program Parameters**:\n   None\n\n6. **Special Instructions**:\n   - Do not fit any ligands in the model (do not use or fit ATP.pdb or ligand_NAD.pdb).\n\n7. **Stop Condition**: None",
+   "server_directives": {
+    "constraints": [
+     "Do not fit any ligands in the model",
+     "Do not use or fit ATP.pdb or ligand_NAD.pdb"
+    ],
+    "workflow_preferences": {
+     "model_is_placed": true,
+     "skip_programs": [
+      "phenix.ligandfit"
+     ]
+    }
+   },
+   "user": "Do not fit any ligands in the model."
+  }
+ ]
+}

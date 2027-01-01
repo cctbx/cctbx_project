@@ -244,6 +244,15 @@ _NOT_JUST = re.compile(
     r"\b" + advice_words.NOT_WORD + r" " + advice_words.JUST + r"\b"
     r"(?! (?:yet|now|then|today|currently)\b)",
     re.IGNORECASE)
+# The number of a line of a numbered list ("1. do not fit the
+# ligand"): _sentences gives it as a sentence of its own, which
+# only_declines_a_ligand_fit would take for words that say more.
+# (It reads the text twice, and one reading that is a refusal is
+# enough: with the number taken out, for a sentence that goes on
+# over the number ("do not fit\n1. ATP"), and with the number made
+# the "-" of a list, which keeps the lines of a list without full
+# stops apart.)
+_LIST_NUMBER = re.compile(r"^[ \t]*\d+\.[ \t]+", re.MULTILINE)
 # The words a sentence may begin with before what it says.  Before
 # them a refusal may have marks that are no words (a quote, a
 # bracket, the "-" of a list, the "**" of an emphasis) and the
@@ -525,8 +534,7 @@ def ligand_fit_in_advice(advice):
         sentence = " ".join(_NOT_JUST.sub(" ", sentence).split())
         requests = list(_FIT_REQUEST.finditer(sentence))
         a_question = "?" in sentence or "?" in after
-        if (":" not in before and not a_question
-                and _plainly_refuses(sentence)):
+        if _is_a_plain_refusal(before, sentence, after):
             refused = True
         elif not requests:
             if _names_another_fit(sentence):
@@ -539,6 +547,70 @@ def ligand_fit_in_advice(advice):
     if refused and not unclear:
         return DECLINED
     return None
+
+
+def _is_a_plain_refusal(before, sentence, after):
+    """Say whether a sentence of _sentences (blanks made single)
+    plainly refuses the fit: not the sentence right after a colon,
+    and not a question."""
+    return (":" not in before and "?" not in sentence
+            and "?" not in after and _plainly_refuses(sentence))
+
+
+def only_declines_a_ligand_fit(advice):
+    """Say whether the text is a plain refusal of the fit of a
+    ligand and nothing more: it has a sentence, and every sentence
+    of it plainly refuses the fit, as ligand_fit_in_advice reads a
+    sentence ("Do not fit any ligands in the model.", "Do not run
+    phenix.ligandfit on this model."), but for one thing: a "not
+    just" is not taken out of the sentence first, so "Don't just
+    skip ligand fitting." is no refusal here.
+
+    The numbers of a list ("1. ") are no words of the text: see
+    _LIST_NUMBER.
+
+    A refusal that names one ligand or file ("Do not fit ADP.")
+    is a refusal of the fit, as ligand_fit_in_advice reads it: no
+    other ligand is then fitted either.
+
+    A text that says more is not one: it can name another ligand
+    ("Do not fit ATP. Use NAD instead."), put the fit off ("Do not
+    fit the ligand. Do it after refinement.") or ask for other work
+    in words that this module does not read.  For the user's own
+    words, which the directive extractor asks about: where they are
+    such a text, a language model's rewrite of them is not asked.
+
+    Parameters
+    ----------
+    advice : str
+        The text, in lower case, with the names of files replaced
+        (raw_advice_scanner.without_file_names).
+
+    Returns
+    -------
+    bool
+    """
+    if not isinstance(advice, str):
+        return False
+    text = advice.lower().replace("\r\n", "\n").replace("\r", "\n")
+    # (the numbers of a list: taken out, or each made a list mark)
+    return any(_every_sentence_refuses(_LIST_NUMBER.sub(mark, text))
+               for mark in ("", "- "))
+
+
+def _every_sentence_refuses(text):
+    """Say whether the text has a sentence and every sentence of it
+    plainly refuses the fit of a ligand."""
+    refuses = False
+    for before, sentence, after in _sentences(text):
+        # (the sentence as it is written: ligand_fit_in_advice takes
+        # "not just" out of it first, and "don't just skip ligand
+        # fitting" would then be a refusal here)
+        sentence = " ".join(sentence.split())
+        if not _is_a_plain_refusal(before, sentence, after):
+            return False
+        refuses = True
+    return refuses
 
 
 def ligand_fit_instruction(advice, directives=None):

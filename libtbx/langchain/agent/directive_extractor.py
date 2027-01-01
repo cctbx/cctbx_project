@@ -641,7 +641,13 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             When None or equal to user_advice, falls back to the
             single-input prompt (backward compat).  When given, it
             alone says which resolutions the user gave
-            (validate_directives).
+            (validate_directives).  It is also read (user_advice,
+            where it is None or blank) for a plain refusal of a
+            ligand fit, which puts phenix.ligandfit on the skip list
+            (``_own_words_only_decline_a_ligand_fit``), also where
+            the language model is not asked (a blank or short
+            user_advice), gives no reply or its call fails
+            (``_rules_where_the_fit_is_refused``).
         original_files: optional list of input file paths/basenames
             from the user's inventory.  When provided, used as the
             PRIMARY signal for experiment-type-based after_program
@@ -665,10 +671,16 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         if log_func:
             log_func(msg)
 
+    # The text in which the user's own words are read for a plain
+    # refusal of a ligand fit: raw_advice, or without it user_advice
+    # as it came
+    users_text = (raw_advice if isinstance(raw_advice, str)
+                  and raw_advice.strip() else user_advice)
+
     # Handle empty or trivial advice
     if not user_advice or not user_advice.strip():
         log("DIRECTIVES: No user advice provided")
-        return {}
+        return _rules_where_the_fit_is_refused(user_advice, users_text)
 
     # Strip LLM-fabricated "Stop Condition:" lines from preprocessed
     # advice before any extraction path sees them (Fix 2, v115).
@@ -702,12 +714,12 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
     advice_lower = user_advice.lower().strip()
     if advice_lower in ("none", "none provided", "n/a", ""):
         log("DIRECTIVES: User advice is empty/none")
-        return {}
+        return _rules_where_the_fit_is_refused(user_advice, users_text)
 
     # Check if advice is too short to contain meaningful directives
     if len(advice_lower) < 10:
         log("DIRECTIVES: User advice too short for directive extraction")
-        return {}
+        return _rules_where_the_fit_is_refused(user_advice, users_text)
 
     # The text that the rules-only reader takes as the user's own:
     # raw_advice, or without it user_advice (as the validator below)
@@ -717,7 +729,8 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
     # Skip LLM if use_rules_only is set
     if use_rules_only:
         log("DIRECTIVES: Skipping LLM (use_rules_only=True), using simple patterns")
-        return extract_directives_simple(user_advice, raw_advice=rules_raw)
+        return extract_directives_simple(
+            user_advice, raw_advice=rules_raw, users_text=users_text)
 
     # Build the prompt
     # v116.20: use .replace() instead of .format() because the prompt template
@@ -754,8 +767,10 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             # may struggle with complex JSON extraction tasks
             if provider == "ollama":
                 log("DIRECTIVES: Falling back to simple pattern extraction for ollama")
-                return extract_directives_simple(user_advice, raw_advice=rules_raw)
-            return {}
+                return extract_directives_simple(
+                    user_advice, raw_advice=rules_raw,
+                    users_text=users_text)
+            return _rules_where_the_fit_is_refused(user_advice, users_text)
 
         # Log response length for debugging
         log("DIRECTIVES: Got response from %s (%d chars)" % (provider, len(response)))
@@ -772,7 +787,9 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             # may not follow JSON formatting instructions well
             if provider == "ollama":
                 log("DIRECTIVES: Trying simple pattern extraction as ollama fallback")
-                simple_directives = extract_directives_simple(user_advice, raw_advice=rules_raw)
+                simple_directives = extract_directives_simple(
+                    user_advice, raw_advice=rules_raw,
+                    users_text=users_text)
                 if simple_directives:
                     log("DIRECTIVES: Simple extraction found: %s" % list(simple_directives.keys()))
                     return simple_directives
@@ -881,7 +898,9 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         # If validation stripped everything for ollama, try simple extraction
         if not directives and provider == "ollama":
             log("DIRECTIVES: Validation emptied directives, trying simple extraction")
-            simple_directives = extract_directives_simple(user_advice, raw_advice=rules_raw)
+            simple_directives = extract_directives_simple(
+                user_advice, raw_advice=rules_raw,
+                users_text=users_text)
             if simple_directives:
                 return simple_directives
 
@@ -1010,7 +1029,8 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
         _strike_rejected_programs(
             directives, _advice_for_intent,
             rejected_too=_skip_a_declined_ligand_fit(
-                directives, _advice_for_intent))
+                directives, _advice_for_intent,
+                _own_words_only_decline_a_ligand_fit(users_text)))
         # (after every step that can set skip_validation)
         _keep_the_validation_the_text_keeps(
             directives, (rules_raw, user_advice), log)
@@ -1072,7 +1092,7 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             sys.stderr.flush()
         except Exception:
             pass
-        return {}
+        return _rules_where_the_fit_is_refused(user_advice, users_text)
 
 
 def _call_llm(prompt, provider, model, log):
@@ -4987,17 +5007,68 @@ def _drop_unasked_rfree_flags(directives, text, log, advice=None):
         del of_program[_RFREE_FLAGS_SETTING]
 
 
-def _skip_a_declined_ligand_fit(directives, advice_lower):
-    """Where the fit of a ligand is declined (the intent classifier's
-    ligand_fit_instruction: in the text, "do not fit the ligand", or
-    by phenix.ligandfit on the skip list of these directives), see
-    that phenix.ligandfit is on the skip list and return it in a
-    tuple; else return ().  The skip list is what keeps the program
-    from being offered, and the plan generator reads the same
-    decision for the stages of the plan.  The caller takes the
-    program out of the other directives (_strike_rejected_programs,
-    rejected_too).  Nothing is done without the classifier (the text
-    is then read as before).
+def _own_words_only_decline_a_ligand_fit(users_text):
+    """Say whether the user's own words are a plain refusal of the
+    fit of a ligand and nothing more (the intent classifier's
+    only_declines_a_ligand_fit).  users_text is the text that the
+    extractor takes as the user's: the raw advice, or the advice
+    where there is none (the client's run without a language model
+    gives the raw advice as the advice); the user's own words are
+    what it has under the heading of the user's instructions
+    (advice_preprocessor.users_own_words).  False without the
+    classifier or the preprocessor."""
+    try:
+        try:
+            from libtbx.langchain.agent.advice_preprocessor import (
+                users_own_words)
+            from libtbx.langchain.agent.intent_classifier import (
+                only_declines_a_ligand_fit)
+        except ImportError:
+            from agent.advice_preprocessor import users_own_words
+            from agent.intent_classifier import (
+                only_declines_a_ligand_fit)
+    except ImportError:
+        return False
+    return only_declines_a_ligand_fit(
+        without_file_names(users_own_words(users_text)).lower())
+
+
+def _rules_where_the_fit_is_refused(user_advice, users_text):
+    """The directives where extract_directives does not ask the
+    language model (an advice that is blank, "none" or too short)
+    or its call failed or brought no reply: those of the rules
+    (extract_directives_simple, with users_text as the raw advice;
+    where the advice is blank, that function reads the raw advice
+    in its place) where the user's own words only decline a ligand
+    fit
+    (_own_words_only_decline_a_ligand_fit), so that the refusal is
+    not lost; else {}, as before, and the caller reads the advice
+    with the rules itself.  Never raises."""
+    try:
+        if _own_words_only_decline_a_ligand_fit(users_text):
+            return extract_directives_simple(
+                user_advice, raw_advice=users_text,
+                users_text=users_text)
+    except Exception:
+        pass
+    return {}
+
+
+def _skip_a_declined_ligand_fit(directives, advice_lower,
+                                own_words_decline=False):
+    """Where the fit of a ligand is declined, see that
+    phenix.ligandfit is on the skip list and return it in a tuple;
+    else return ().  It is declined by the text ("do not fit the
+    ligand") or by phenix.ligandfit on the skip list of these
+    directives (the intent classifier's ligand_fit_instruction),
+    or, with own_words_decline, by the user's own words whatever
+    the text says (_own_words_only_decline_a_ligand_fit; the text
+    can be a language model's rewrite of them).  The skip list is
+    what keeps the program from being offered, and the plan
+    generator reads the same decision for the stages of the plan.
+    The caller takes the program out of the other directives
+    (_strike_rejected_programs, rejected_too).  Nothing is done
+    without the classifier (the text is then read as before).
 
     A skip list is a list of names.  One that is missing or holds
     nothing is made; one that is something else is left as it is,
@@ -5010,7 +5081,8 @@ def _skip_a_declined_ligand_fit(directives, advice_lower):
         except ImportError:
             from agent.intent_classifier import (
                 ligand_fit_instruction, DECLINED, LIGAND_FIT)
-        if ligand_fit_instruction(advice_lower, directives) != DECLINED:
+        if (not own_words_decline and ligand_fit_instruction(
+                advice_lower, directives) != DECLINED):
             return ()
     except Exception:
         return ()
@@ -5189,7 +5261,8 @@ _RULES_ONLY_RESOLUTION_FLOOR = 1.0
 def extract_directives_simple(
         user_advice, log=None, raw_advice=None,
         resolution_wavelength_tolerance=_RESOLUTION_WAVELENGTH_TOLERANCE,
-        wavelength_like_resolution_below=_WAVELENGTH_LIKE_RESOLUTION_BELOW):
+        wavelength_like_resolution_below=_WAVELENGTH_LIKE_RESOLUTION_BELOW,
+        users_text=None):
     """
     Extract directives using simple pattern matching (no LLM).
 
@@ -5213,6 +5286,18 @@ def extract_directives_simple(
             known to be the user's own text, and such a resolution is
             not kept (as before this argument existed); pass the same
             text as raw_advice where user_advice is the user's own.
+            Also read for a plain refusal of a ligand fit
+            (``_own_words_only_decline_a_ligand_fit``), which puts
+            phenix.ligandfit on the skip list; for this, user_advice
+            is read as the user's words where raw_advice is None or
+            blank.  Where user_advice is empty or blank and the
+            user's words in raw_advice only refuse a ligand fit, all
+            of raw_advice (with a README's text) is read in its
+            place.
+        users_text: the text in which the user's own words are read
+            for that refusal, where it is neither of the two as they
+            are given here (extract_directives gives its advice as
+            it came: the texts it passes on have lost lines).
         resolution_wavelength_tolerance,
         wavelength_like_resolution_below: as for
             ``validate_directives``, used here for the same decisions
@@ -5222,9 +5307,16 @@ def extract_directives_simple(
         dict: Extracted directives (limited), passed through
         ``validate_directives`` for sanity-check normalization.
     """
-    if not user_advice:
-        return {}
+    if not user_advice or (
+            isinstance(user_advice, str) and not user_advice.strip()):
+        # (no advice to read; a raw advice that only declines a
+        # ligand fit is read itself, so that the refusal is kept)
+        if not _own_words_only_decline_a_ligand_fit(raw_advice):
+            return {}
+        user_advice = raw_advice
 
+    # (the text as it came: the user's own words are read in it)
+    advice_as_given = user_advice
     # Strip LLM-fabricated "Stop Condition:" lines (Fix 2, v115).
     user_advice = _strip_preprocessor_stop_condition(user_advice)
 
@@ -5804,7 +5896,12 @@ def extract_directives_simple(
         directives, advice_lower, experiment_text=advice_with_maps)
     _strike_rejected_programs(
         directives, advice_lower, _found_by,
-        _skip_a_declined_ligand_fit(directives, advice_lower))
+        _skip_a_declined_ligand_fit(
+            directives, advice_lower,
+            _own_words_only_decline_a_ligand_fit(
+                users_text if users_text is not None
+                else raw_advice if text_is_the_users
+                else advice_as_given)))
 
     # Extract unit_cell and space_group if mentioned
     _extract_crystal_symmetry_simple(user_advice, directives)
