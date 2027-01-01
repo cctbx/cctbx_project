@@ -1543,7 +1543,9 @@ def test_a_suggested_stop_names_the_task():
             ("Why not stop after phenix.process_predicted_model?",
              "phenix.process_predicted_model"),
             ("Why not stop after real_space_refine?",
-             "phenix.real_space_refine")):
+             "phenix.real_space_refine"),
+            # (an alias that is longer than the program's name)
+            ("Why not stop after refinement?", "phenix.refine")):
         r = classify_intent(text)
         assert_equal((r["intent"], r["task_program"]),
                      ("task", program), text)
@@ -1552,8 +1554,11 @@ def test_a_suggested_stop_names_the_task():
     r = classify_intent(combine_raw_advice("Why not stop after MR?", None))
     assert_equal((r["intent"], r["task_program"]),
                  ("task", "phenix.phaser"))
-    r = classify_intent(combine_raw_advice(
-        "Why not stop after MR?", "Then refine the model."))
+    # (with a README the text says more than the suggestion; the
+    # text is short enough for a single task to be named)
+    with_readme = combine_raw_advice("Why not stop after MR?", "Go on.")
+    assert_true(len(with_readme) < 80, len(with_readme))
+    r = classify_intent(with_readme)
     assert_true(not r.get("task_program"))
     # (a text that says more than the suggestion is read as before:
     # more words may take it back)
@@ -1574,6 +1579,7 @@ def test_a_suggested_stop_names_the_task():
                  "Why not stop after ValidationCryoEM?",
                  "Why not stop after map_sharpening2?",
                  "Why not stop after refinements?",
+                 "Why not stop after MR-SAD?",
                  # (the name found first is not the program's own)
                  "Why not stop after ensemble_refinement?",
                  "Why not stop after map_sharpening? Actually, do"

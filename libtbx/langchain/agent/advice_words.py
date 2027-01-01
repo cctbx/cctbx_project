@@ -785,8 +785,9 @@ _SUGGESTED_BEFORE = re.compile(
     r"^\s*(?:" + re.escape(USERS_WORDS_HEADING) + r"\s*)?"
     r"(?:why\s+not|there(?:\s+is|['\u2019]s)\s+no\s+reason\s+not\s+to)"
     r"\s+$")
-# Closing marks, and the end
-_THE_TEXT_ENDS = re.compile(r"\s*[.?!]*\s*$")
+# Closing marks, and the end (a run of blanks can be matched in one
+# way only, so that a long one is read in linear time)
+_THE_TEXT_ENDS = re.compile(r"\s*(?:[.?!]+\s*)?$")
 
 
 def refused_at(advice_lower, start, end):

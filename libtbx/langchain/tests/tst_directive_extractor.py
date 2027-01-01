@@ -1454,6 +1454,9 @@ def test_a_suggested_skip_or_stop_is_kept():
             "Why not skip validation?",
             "Why not skip validation",
             "There is no reason not to skip validation.",
+            # (the other endings of the word)
+            "Why not skip validating?",
+            "Why not skip validate?",
             ):
         skips, stop = _skips_and_stop(advice)
         assert_true(stop.get("skip_validation") is True, advice)

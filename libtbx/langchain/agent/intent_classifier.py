@@ -952,14 +952,15 @@ def _after_a_denied_stop(advice_lower, start, end):
     refinement"), as advice_words.refused_at reads the words before
     "stop".  A suggested stop names its program in one whole word,
     from start to end: a name with a gap in it can hold more than
-    the name, and a name that is only the first part of a word
-    ("validation" in "validationcryoem") may not be what the word
-    names."""
+    the name, and is read as advice_words.denied_before reads the
+    words before "stop".  (A name that is only the first part of a
+    word, "validation" in "validationcryoem", needs no check here:
+    refused_at takes only a mention that ends the text as a
+    suggestion.)"""
     stop = _STOP_RIGHT_BEFORE.search(advice_lower[:start])
     if not stop:
         return False
-    if (_A_GAP.search(advice_lower, start, end)
-            or _A_WORD.match(advice_lower, end)):
+    if _A_GAP.search(advice_lower, start, end):
         return advice_words.denied_before(advice_lower[:stop.start()])
     return advice_words.refused_at(advice_lower, stop.start(), end)
 

@@ -4842,9 +4842,9 @@ def _program_is_rejected(advice_lower, program, found_by=()):
 
 # "skip validation", "don't validate", "no validation": the text
 # itself asks that the validation is skipped
-_ASKS_TO_SKIP_VALIDATION = re.compile(VALIDATION_LEFT_OUT)
-# (the same mention to its end, for a reader of what follows it)
-_SKIP_OF_VALIDATION = VALIDATION_LEFT_OUT + VALIDATION_WORD_END
+# (each mention to its end, for a reader of what follows it)
+_SKIP_OF_VALIDATION = re.compile(
+    VALIDATION_LEFT_OUT + VALIDATION_WORD_END)
 
 
 def _asked_at_some_mention(advice_lower, pattern):
@@ -4869,7 +4869,7 @@ def _denies_skipping_validation(advice_lower):
     """Say whether the lower-case text speaks of skipping the
     validation only to deny it ("never skip validation"): the stop
     after the one task of a text then does not set skip_validation."""
-    return (bool(_ASKS_TO_SKIP_VALIDATION.search(advice_lower))
+    return (bool(_SKIP_OF_VALIDATION.search(advice_lower))
             and not _asks_to_skip_validation(advice_lower))
 
 

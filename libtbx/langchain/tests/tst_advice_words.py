@@ -888,6 +888,7 @@ def test_a_suggestion_refuses_nothing():
       ("why not skip validation?", False),
       ("why not skip validation", False),
       ("  why  not skip validation ?!", False),
+      ("why not skip validation? ", False),
       ("there is no reason not to skip validation.", False),
       ("there's no reason not to skip validation.", False),
       ("there\u2019s no reason not to skip validation.", False),
@@ -918,6 +919,15 @@ def test_a_suggestion_refuses_nothing():
     start = text.index("skip validat")
     end = text.index("validat") + len("validation")
     assert_equal(advice_words.refused_at(text, start, end), refused, text)
+  # a long run of blanks after the suggestion is read in a bounded
+  # time (a second: the pattern this one took the place of needed
+  # half a minute for this text)
+  import time
+  text = "why not skip validation" + " " * 100000 + "x"
+  began = time.time()
+  assert_true(advice_words.refused_at(
+    text, text.index("skip"), len("why not skip validation")))
+  assert_true(time.time() - began < 5.0, time.time() - began)
   print("  PASSED")
 
 
