@@ -1186,14 +1186,19 @@ class ligand_result(object):
     if isel.size() == 0:
       return None
     atoms = self._ph.atoms()
+    own_model = atoms[self.ligand_isel_noH[0]].parent().parent().parent(
+      ).parent().memory_id()
     candidates = {}
     for i_seq in isel:
       ag  = atoms[i_seq].parent()
       if ag.memory_id() in candidates:
         continue
       prg = ag.parent()
-      # this also leaves out the ligand's own residue: its only altloc with
-      # non-H atoms is own_altloc
+      # a file can hold several models: the selection does not tell them apart
+      if prg.parent().parent().memory_id() != own_model:
+        continue
+      # in the ligand's model this also leaves out its own residue: its only
+      # altloc with non-H atoms is own_altloc
       alt = ag.altloc.strip()
       if not alt or alt == own_altloc:
         continue
@@ -1204,28 +1209,18 @@ class ligand_result(object):
     if not candidates:
       return None
     # Per candidate the shortest squared distance to the ligand, through any
-    # symmetry operator. The pairs come as the selection above finds its
-    # atoms, with the same cutoff. A candidate without a pair (the selection
-    # rounds the cutoff, and reads the sites of the hierarchy) lies at the
-    # cutoff.
-    n_ligand = self.ligand_isel_noH.size()
-    isel = self.ligand_isel_noH.deep_copy()
-    owners = []
-    for key, ag in candidates.items():
-      for atom in ag.atoms():
-        if atom.element_is_hydrogen(): continue
-        isel.append(atom.i_seq)
-        owners.append(key)
-    asu_mappings = self._xrs.select(isel).asu_mappings(
-      buffer_thickness=overlap_dist)
-    pg = crystal.neighbors_fast_pair_generator(
-      asu_mappings=asu_mappings, distance_cutoff=overlap_dist)
+    # symmetry operator. A candidate with none inside the cutoff (the selection
+    # rounds it, and reads the sites of the hierarchy) lies at the cutoff.
+    sites_frac = self._xrs.sites_frac()
     dist_sq = {}
-    for pair in pg:
-      i, j = sorted((pair.i_seq, pair.j_seq))
-      if i < n_ligand <= j:
-        key = owners[j - n_ligand]
-        dist_sq[key] = min(pair.dist_sq, dist_sq.get(key, pair.dist_sq))
+    for key, ag in candidates.items():
+      i_seqs = flex.size_t([a.i_seq for a in ag.atoms()
+                            if not a.element_is_hydrogen()])
+      d = self._xrs_ligand_noH.closest_distances(
+        sites_frac.select(i_seqs), overlap_dist).smallest_distances_sq
+      d = d.select(d >= 0)
+      if d.size():
+        dist_sq[key] = flex.min(d)
     def is_ligand(ag):
       return get_class(name=ag.resname) not in _LIGAND_EXCLUDE_CLASSES
     def rank(ag):
