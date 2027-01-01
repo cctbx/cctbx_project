@@ -37,8 +37,10 @@ import csv
 
 version = "3.27.6"
 
-# where the list of H not placed and the protonation states go in the
-# description: written after the Optimizer (_LeaveOutHOnOwnMate())
+# where the hydroxyl H added at nucleic-acid ends, the list of H not placed
+# and the protonation states go in the description: written after the
+# Optimizer (_LeaveOutHOnOwnMate())
+_NA_ENDS_MARK = '\x00nucleic-acid ends\x00'
 _NOT_PLACED_MARK = '\x00H not placed\x00'
 _PROTONATION_MARK = '\x00protonation\x00'
 
@@ -371,48 +373,6 @@ def _FindMoversInOutputString(s, moverTypes = ['SingleHydrogenRotator',
         altId = trim
         inBlock = True
   return ret
-
-
-def _NoteLeftOutH(s, records, model_ids):
-  '''Say on the Optimizer's score line of a Mover that its H was left out after
-  the optimization (reduce_hydrogen.leave_out_h_on_own_mate()).
-  :param s: The description, with the getInfo() of the Optimizer.
-  :param records: The not-placed records of the H left out.
-  :param model_ids: The ids of the models of the hierarchy, in order.
-  :return: The description; the lines inside the BEGIN...END REPORT blocks of
-  the Movers named by such an H or by its parent end with a note. The fields
-  that _FindMoversInOutputString() and _FindFlipsInOutputString() read stay.
-  '''
-  wanted = {}
-  for r in records:
-    for atom in (r.h_name, r.parent):
-      if not atom: continue
-      for resname in set((r.resname, r.altloc + r.resname)):
-        # the Optimizer writes the residue number as an integer
-        wanted.setdefault((r.model_id, r.chain, resname,
-          str(pdb.resseq_decode(r.resseq)) + r.icode, atom), []
-          ).append(r.h_name)
-  lines = s.split('\n')
-  model_id = None
-  inBlock = False
-  for i, line in enumerate(lines):
-    words = line.split()
-    if inBlock:
-      if words[0:2] == ['END','REPORT']:
-        inBlock = False
-      elif words[1:3] == ['at', 'chain'] and ' Initial score:' in line:
-        fields = line.partition(' Initial score:')[0].split()[3:]
-        # a blank chain ID is no word
-        if len(fields) == 3: fields.insert(0, '')
-        names = wanted.get((model_id,) + tuple(fields))
-        if names:
-          lines[i] = line.rstrip() + (' (%s left out after the optimization: '
-            'within 0.5 A of its own symmetry mate)' % ', '.join(names))
-    elif words[0:2] == ['BEGIN','REPORT:']:
-      index = int(words[3])
-      model_id = model_ids[index] if index < len(model_ids) else None
-      inBlock = True
-  return '\n'.join(lines)
 
 
 def _FindFlipsInOutputString(s, moverType):
@@ -1579,9 +1539,12 @@ NOTES:
                  reduce_add_h_obj.metal_amine_text(),
                  reduce_add_h_obj.chain_start_kept_text(),
                  reduce_add_h_obj.nh2_side_fixed_text(),
-                 reduce_add_h_obj.na_terminal_h_text(),
+                 # names H that the check after the Optimizer can remove
+                 _NA_ENDS_MARK,
                  reduce_add_h_obj.na_terminal_gap_text()):
-      if text:
+      if text == _NA_ENDS_MARK:
+        self._metal_thiol_note += text
+      elif text:
         self._metal_thiol_note += '\n' + text + '\n'
     # the list of H not placed is complete after the Optimizer
     self._metal_thiol_note += _NOT_PLACED_MARK
@@ -3076,34 +3039,33 @@ NOTES:
     # out (reduce_hydrogen.leave_out_h_on_own_mate()): _FinalizeModel() would
     # move it onto the symmetry element. After the Optimizer, which can turn
     # an H onto its mate or away from it; an H of the input stays and is
-    # named. Completes the description: the list of H not placed, the
-    # protonation states (they name the H that are in the model) and the
-    # Optimizer's lines of the H left out.
+    # named. Completes the description: the hydroxyl H added at
+    # nucleic-acid ends, the list of H not placed and the protonation states
+    # (they name the H that are in the model). The Optimizer's lines stay as
+    # the Optimizer wrote them.
     # :param text: The description so far.
     # :return: The completed description.
-    origins = self._h_origins
-    if origins is None:
-      origins = reduce_hydrogen.h_origins(self.model)
     hierarchy = self.model.get_hierarchy()
-    model_ids = [m.id.strip() for m in hierarchy.models()]
     result = reduce_hydrogen.leave_out_h_on_own_mate(hierarchy,
-      self.model.crystal_symmetry(), origins)
+      self.model.crystal_symmetry(), self._h_origins)
     lines = reduce_hydrogen.own_mate_log_lines(result)
     if lines:
       print('\n' + '\n'.join(lines), file=self.logger)
     placement = getattr(self, '_placement', None)
     if placement is not None:
       placement.not_placed.extend(e.record for e in result.left_out)
+      if result.left_out:
+        # the H that are in the model now
+        placement.find_na_terminal_h(hierarchy, self._h_origins.supplied)
+      note = placement.na_terminal_h_text()
+      text = text.replace(_NA_ENDS_MARK, '\n' + note + '\n' if note else '')
       note = placement.not_placed_text(self._water_rule)
       text = text.replace(_NOT_PLACED_MARK, '\n' + note + '\n' if note else '')
     if _PROTONATION_MARK in text:
       text = text.replace(_PROTONATION_MARK,
         self._ProtonationText(optimized=self.params.approach == 'add'))
-    if result.left_out:
-      text = _NoteLeftOutH(text, [e.record for e in result.left_out],
-        model_ids)
     note = reduce_hydrogen.own_mate_supplied_text(result,
-      with_model=len(model_ids) > 1)
+      with_model=hierarchy.models_size() > 1)
     if note:
       text += '\n' + note + '\n'
     return text

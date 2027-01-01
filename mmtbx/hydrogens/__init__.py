@@ -795,7 +795,7 @@ def _place_and_optimize_core(model, do_flips, nuclear, keep_existing_H,
   # which H were in the input and the parent of each, while the restraints
   # describe the hierarchy and before the names of the input come back:
   # placement knows the H by the names it gave them
-  origins = o.h_origins() if model.has_hd() else None
+  origins = o.h_origins()
   _name_symmetric_atoms_as_input(model, o.renamed_symmetric_atoms)
   # Optimize H orientations (and flips if do_flips) on the freshly placed model:
   # it already carries restraints from place_hydrogens. ORDER MATTERS -- the
@@ -865,6 +865,9 @@ def place_and_optimize_hydrogens(model, do_flips=False, nuclear=False,
     not found for some residues (no H placed there). Set False for best-effort
     callers (e.g. the MolProbity kinemage view) that prefer to produce results
     for the rest of the structure rather than fail on a few problem residues.
+  An added H within 0.5 A of its own symmetry mate is left out, as by
+  mmtbx.reduce2 (reduce_hydrogen.leave_out_h_on_own_mate()), and named in
+  log; it is not in report.
   The atoms keep their input names: unlike the mmtbx.reduce2 program, the
   returned model does not have the names of symmetric atoms (Glu OE1/OE2,
   Arg NH1/NH2, the ring of Phe and Tyr, ...) exchanged to IUPAC. These are

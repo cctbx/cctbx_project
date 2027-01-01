@@ -119,11 +119,11 @@ def with_occupancy(text, occ):
 
 def reduce2_on(text, *args, **kw):
   """mmtbx.reduce2 on the model: the written file and the description; with
-  log=True also the log"""
+  log=True also the log; name: the file name of the input (in.pdb)"""
   log = StringIO() if kw.get("log") else null_out()
   with tempfile.TemporaryDirectory() as tmp:
     fn_in, fn_out, fn_desc = [os.path.join(tmp, fn) for fn in (
-      "in.pdb", "out.pdb", "out.txt")]
+      kw.get("name", "in.pdb"), "out.pdb", "out.txt")]
     with open(fn_in, "w") as f:
       f.write(text)
     run_program(program_class=reduce2.Program, logger=log, args=[

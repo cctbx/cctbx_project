@@ -1,10 +1,10 @@
 """reduce2: an added H within 0.5 A of its own symmetry mate is left out
 (tst_reduce2_h_on_own_mate.py). Here: its parent is the atom it is bonded
 to, also for a supplied H whose parent has a second symmetry copy in bond
-range; the protonation text and the Optimizer's line say that it was left
-out, with any chain ID and residue number.
+range; the protonation text says that it was left out; the Optimizer's
+lines are in the description as the Optimizer wrote them.
 """
-from mmtbx.programs import reduce2
+from mmtbx.reduce import Optimizers
 from mmtbx.regression import tst_reduce2_h_on_own_mate as t
 from mmtbx.regression import tst_reduce2_h_on_own_mate_2 as u
 from mmtbx.regression import tst_reduce2_protonation as p
@@ -58,66 +58,28 @@ def test_acid_state_says_not_placed():
   for approach in ("add", "place"):
     protonation_line("ASP", 99, "protonated", "HD2", 7.545, -2.364, approach)
 
-NOTE = "HH left out after the optimization"
-
-def test_optimizer_line_says_left_out():
-  """Tyr A 2 of 1l9g: the score line of the rotator of HH says that HH was
-  left out; the Movers of the description are still found"""
-  out, desc = t.reduce2_on(t.tyr_str)
+def test_optimizer_lines_as_the_optimizer_wrote_them():
+  """Tyr A 2 of 1l9g: HH is left out after the optimization. The description
+  has the report of the Optimizer unchanged, with the score line of the
+  rotator of HH, and lists HH under H atoms not placed"""
+  infos = []
+  get_info = Optimizers.Optimizer.getInfo
+  def spy(self):
+    infos.append(get_info(self))
+    return infos[-1]
+  Optimizers.Optimizer.getInfo = spy
+  try:
+    out, desc = t.reduce2_on(t.tyr_str)
+  finally:
+    Optimizers.Optimizer.getInfo = get_info
   assert "HH" not in t.h_names(out, 2)
-  assert len([l for l in desc.splitlines()
-    if l.startswith(" Added MoverSingleHydrogenRotator")
-    and l.split()[4:9] == ["chain", "A", "TYR", "2", "HH"]]) == 1, desc
-  lines = [l for l in desc.splitlines() if NOTE in l]
-  assert len(lines) == 1, desc
-  assert lines[0].split()[:7] == ["SingleHydrogenRotator", "at", "chain", "A",
-    "TYR", "2", "HH"], lines[0]
-  assert "final score:" in lines[0] and lines[0].rstrip().endswith(")")
-  found = [(m.moverType, m.chain, m.resName, m.resId)
-    for m in reduce2._FindMoversInOutputString(desc)]
-  assert ("SingleHydrogenRotator", "A", "TYR", 2) in found, found
-  assert len(found) == desc.count(" Added Mover"), (found, desc)
-
-def test_optimizer_line_of_the_model():
-  """two models, HH on its own mate only in the first: one note, in the
-  report of that model"""
-  def model(text, model_id):
-    return "MODEL     %4d\n" % model_id + "\n".join(
-      text.splitlines()[1:-1]) + "\nENDMDL\n"
-  out, desc = t.reduce2_on(t.tyr_str.splitlines()[0] + "\n" +
-    model(t.tyr_str, 4) + model(t.moved(t.tyr_str, 1.0), 7) + "END\n")
-  assert desc.count("model 4 TYR A 2: HH on OH") == 1, desc
-  assert desc.count(NOTE) == 1, desc
-  assert desc.index("BEGIN REPORT: Model 0") < desc.index(NOTE) < \
-    desc.index("BEGIN REPORT: Model 1"), desc
-
-def test_optimizer_lines_without_such_an_h():
-  out, desc = t.reduce2_on(t.moved(t.tyr_str, 1.0))
-  assert "HH" in t.h_names(out, 2)
-  assert "left out after" not in desc, desc
-
-def one_note(text):
-  out, desc = t.reduce2_on(text)
-  assert "HH" not in [a.name.strip() for a in t.hierarchy_of(out).atoms()]
-  assert desc.count("HH on OH (OH 1.90 A") == 1, desc
-  lines = [l for l in desc.splitlines() if " HH Initial score:" in l]
-  assert len(lines) == 1, desc
-  assert lines[0].rstrip().endswith("deg . . (%s: within 0.5 A of its own "
-    "symmetry mate)" % NOTE), lines[0]
-  assert desc.count(NOTE) == 1, desc
-
-def test_note_with_a_blank_chain_id():
-  one_note(t.tyr_str.replace("TYR A   2 ", "TYR     2 "))
-
-def test_note_with_residue_number_10000():
-  """written A000 in the file, 10000 on the Optimizer's line"""
-  one_note(t.tyr_str.replace("TYR A   2 ", "TYR AA000 "))
-
-def test_note_with_a_conformer_letter():
-  one_note(t.tyr_str.replace(" TYR A", "ATYR A"))
-
-def test_note_with_an_insertion_code():
-  one_note(t.tyr_str.replace("TYR A   2 ", "TYR A   2B"))
+  assert len(infos) == 1 and infos[0] in desc, desc
+  lines = [l for l in infos[0].splitlines() if " HH Initial score:" in l]
+  assert len(lines) == 1 and lines[0].split()[:7] == ["SingleHydrogenRotator",
+    "at", "chain", "A", "TYR", "2", "HH"], lines
+  assert "left out" not in infos[0], infos[0]
+  assert "H atoms not placed: 1 H, 1 residue" in desc, desc
+  assert desc.count("TYR A 2: HH on OH (OH 1.90 A") == 1, desc
 
 def val_with_h(x, z):
   """Val F 97 (val_lines) with its H, HG23 within 0.5 A of its own mate:
@@ -152,13 +114,7 @@ if __name__ == "__main__":
   test_nearest_atom_on_the_axis_is_not_the_parent()
   test_his_state_says_not_placed()
   test_acid_state_says_not_placed()
-  test_optimizer_line_says_left_out()
-  test_optimizer_line_of_the_model()
-  test_optimizer_lines_without_such_an_h()
-  test_note_with_a_blank_chain_id()
-  test_note_with_residue_number_10000()
-  test_note_with_a_conformer_letter()
-  test_note_with_an_insertion_code()
+  test_optimizer_lines_as_the_optimizer_wrote_them()
   test_supplied_h_parent_with_two_copies_far()
   test_supplied_h_parent_with_two_copies_close()
   print("OK")
