@@ -421,6 +421,7 @@ class server(process_cif_mixin):
     self.comp_comp_id_dict = {}
     self.link_link_id_list = []
     self.link_link_id_dict = {}
+    self.backbone_links = {} # see backbone_links.py
     self.mod_mod_id_list = []
     self.mod_mod_id_dict = {}
     self.convert_all(

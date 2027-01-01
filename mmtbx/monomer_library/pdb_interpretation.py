@@ -4,6 +4,7 @@ import iotbx.phil
 import iotbx.ncs
 from mmtbx.monomer_library import server
 from mmtbx.monomer_library import cif_types
+from mmtbx.monomer_library import backbone_links
 from mmtbx.monomer_library import terminal_nh3
 from mmtbx.monomer_library import rna_sugar_pucker_analysis
 from mmtbx.monomer_library import conformation_dependent_restraints
@@ -1993,6 +1994,12 @@ def get_lib_link(mon_lib_srv,
   if (m_i.monomer.is_water() or m_j.monomer.is_water()): return None
   if (m_i.monomer.is_peptide() and m_j.monomer.is_peptide()):
     if verbose: print('peptide-peptide')
+    if (iotbx.pdb.common_residue_names_get_class(
+          name=m_i.monomer.chem_comp.id) != "common_amino_acid"):
+      # IAS, FGA: linked through the side chain
+      link = backbone_links.get_link(mon_lib_srv, m_i, m_j,
+        include_peptide_plane=include_peptide_plane)
+      if (link is not None): return link
     return get_lib_link_peptide(mon_lib_srv,
                                 m_i,
                                 m_j,
@@ -2081,7 +2088,13 @@ Corrupt CIF link definition:
     if m != matches[0]: break
     best_matches.append(m)
   match = best_matches[0]
-  if (not match.is_proper_match()):
+  proper = match.is_proper_match()
+  if (   not proper
+      or match.link_link_id.chem_link.id in backbone_links.REPLACED_LINKS):
+    link = backbone_links.get_link(mon_lib_srv, m_i, m_j,
+      include_peptide_plane=include_peptide_plane)
+    if (link is not None): return link
+  if (not proper):
     return None
   return match.link_link_id
 
