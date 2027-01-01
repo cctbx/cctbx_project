@@ -2085,9 +2085,7 @@ class manager(Base_geometry):
     from cctbx.geometry_restraints.auto_linking_types import origin_ids
     links = iotbx.cif.model.cif()
     # not sure why this is the case but these are missing from origin_ids
-    done = ['POST-BETA-TRANS',
-            'PRE-BETA-TRANS',
-            'SSRAD',
+    done = ['SSRAD',
             'rna2p',
             'rna3p',
             ]

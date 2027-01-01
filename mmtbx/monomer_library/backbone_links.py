@@ -17,14 +17,10 @@ from mmtbx.monomer_library.terminal_nh3 import _neighbours, _types
 from mmtbx.monomer_library.terminal_nh3 import peptide_group
 
 # Links that are for an amide, but name atoms that the residues may not have
-# or not have bonded to each other. A link of the user with one of these ids,
-# other than TRANS, PTRANS and NMTRANS, is replaced too: give it its own id.
-# The links of the caps ACE, FOR, BOC, IVA and NH2 also name the CA of any
-# peptide, but are not replaced: get_link does not know the caps.
-REPLACED_LINKS = ("TRANS", "CIS", "PTRANS", "PCIS", "NMTRANS", "NMCIS",
-  "PRE-BETA-TRANS", "POST-BETA-TRANS",
-  "STA_C-N", "STA_N-C", "STA_STA", "STA_DFO",
-  "DFO_C-N", "DFO_N-C", "DFO_DFO", "DFO_STA")
+# or not have bonded to each other. The links of the caps ACE, FOR, BOC, IVA
+# and NH2 also name the CA of any peptide, but are not replaced: get_link does
+# not know the caps.
+REPLACED_LINKS = ("TRANS", "CIS", "PTRANS", "PCIS", "NMTRANS", "NMCIS")
 
 # Longer than any C-N bond of a model, shorter than a salt bridge (A)
 LINK_DISTANCE_MAX = 2.5
