@@ -435,6 +435,227 @@ def test_find_with_bond_table_equals_without():
   assert ([(x.i_seq, x.parent_i_seq, x.coordination) for x in a.records] ==
           [(x.i_seq, x.parent_i_seq, x.coordination) for x in b.records])
 
+# CYS at the 2-fold axis of P2: SG 2.04 A from its own symmetry copy
+pdb_cys_symmetry = """\
+CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1 2 1
+ATOM      1  N   CYS A   1       2.855   6.761  -1.701  1.00 20.00           N
+ATOM      2  CA  CYS A   1       3.344   6.394  -0.365  1.00 20.00           C
+ATOM      3  C   CYS A   1       4.851   6.394  -0.367  1.00 20.00           C
+ATOM      4  O   CYS A   1       5.454   6.129  -1.378  1.00 20.00           O
+ATOM      5  CB  CYS A   1       2.834   5.000   0.000  1.00 20.00           C
+ATOM      6  SG  CYS A   1       1.020   5.000   0.000  1.00 20.00           S
+ATOM      7  OXT CYS A   1       5.523   6.689   0.758  1.00 20.00           O
+ATOM      8  H   CYS A   1       3.213   6.068  -2.341  1.00 20.00           H
+ATOM      9  H2  CYS A   1       1.852   6.647  -1.683  1.00 20.00           H
+ATOM     10  HA  CYS A   1       2.981   7.117   0.365  1.00 20.00           H
+ATOM     11  HB2 CYS A   1       3.197   4.277  -0.731  1.00 20.00           H
+ATOM     12  HB3 CYS A   1       3.198   4.729   0.991  1.00 20.00           H
+ATOM     13  HG  CYS A   1       0.786   3.720   0.336  1.00 20.00           H
+ATOM     14  HXT CYS A   1       6.489   6.688   0.757  1.00 20.00           H
+"""
+
+# acetate with its C on the 3-fold axis of I 41 3 2: its bonds to C are
+# ASU proxies
+pdb_act_special = """\
+CRYST1   62.350   62.350   62.350  90.00  90.00  90.00 I 41 3 2
+HETATM    1  C   ACT A   1       0.000   0.000   0.000  1.00 20.00           C
+HETATM    2  O   ACT A   1      -0.610   1.056   0.000  1.00 20.00           O
+HETATM    3  OXT ACT A   1      -0.610  -1.056   0.000  1.00 20.00           O
+HETATM    4  CH3 ACT A   1       1.507   0.000   0.000  1.00 20.00           C
+HETATM    5  H1  ACT A   1       1.871   0.000   1.028  1.00 20.00           H
+HETATM    6  H2  ACT A   1       1.871  -0.890  -0.514  1.00 20.00           H
+HETATM    7  H3  ACT A   1       1.871   0.890  -0.514  1.00 20.00           H
+"""
+
+def test_bond_table_covalent_only():
+  """
+  bond_table(covalent_only=True) keeps cap bonds and an edit at 1.43 A,
+  and drops an edit at 2.9 A, H bond (secondary structure) and solvent
+  network restraints; without covalent_only the H bonds are in. A bond of
+  origin covalent geometry at 2.9 A stays: only edits are tested by
+  distance.
+  """
+  from cctbx import geometry_restraints
+  from cctbx.geometry_restraints.linking_class import linking_class
+  m, result = processed(fixtures.pdb_arg)
+  bonds, angles = cap_proxies(m)
+  assert len(bonds) == 1
+  table = capping.bond_table(m, covalent_only=True)
+  i, j = bonds[0].i_seqs
+  assert j in table[i] and i in table[j], table
+  names = dict(((a.parent().parent().resseq.strip(), a.name.strip()),
+                a.i_seq) for a in m.get_hierarchy().atoms())
+  o, og = names[('3', 'O')], names[('4', 'OG')]
+  for origin in ('hydrogen bonds', 'solvent network'):
+    m, result = processed(fixtures.pdb_arg)
+    proxy = geometry_restraints.bond_simple_proxy(i_seqs=(o, og),
+      distance_ideal=2.9, weight=1,
+      origin_id=linking_class().get_origin_id(origin))
+    m.get_restraints_manager().geometry.add_new_hbond_restraints_in_place(
+      proxies=[proxy], sites_cart=m.get_sites_cart())
+    table = capping.bond_table(m, covalent_only=True)
+    assert og not in table[o], (origin, table[o])
+    assert og in capping.bond_table(m)[o], origin
+  for distance, bonded in ((2.9, False), (1.43, True)):
+    m, result = processed(fixtures.pdb_arg)
+    proxy = geometry_restraints.bond_simple_proxy(i_seqs=(o, og),
+      distance_ideal=distance, weight=1,
+      origin_id=linking_class().get_origin_id('edits'))
+    m.get_restraints_manager().geometry.add_new_bond_restraints_in_place(
+      proxies=[proxy], sites_cart=m.get_sites_cart())
+    table = capping.bond_table(m, covalent_only=True)
+    assert (og in table[o]) == bonded, (distance, table[o])
+  m, result = processed(fixtures.pdb_arg)
+  proxy = geometry_restraints.bond_simple_proxy(i_seqs=(o, og),
+    distance_ideal=2.9, weight=1,
+    origin_id=linking_class().get_origin_id('covalent geometry'))
+  m.get_restraints_manager().geometry.add_new_bond_restraints_in_place(
+    proxies=[proxy], sites_cart=m.get_sites_cart())
+  assert og in capping.bond_table(m, covalent_only=True)[o]
+
+def test_bond_table_symmetry_copies():
+  """
+  bond_table(covalent_only=True) gives SG-SG bonds to a symmetry copy (one
+  CYS or two, also across the cell edge) in symmetry_bonds, not in the
+  table, and keeps an acetate C-O on a special position, at bonding
+  distance in the model; without covalent_only all are in the table. Of
+  two bond edits to a symmetry copy, the one at an H bond length is left
+  out and the one of a Zn at bonding distance is in symmetry_bonds, not
+  in metal_bonds.
+  """
+  lines = pdb_cys_symmetry.splitlines()
+  two_cys = [lines[0]]
+  for chain, d in (("A", 2), ("B", -2)):
+    for l in lines[1:]:
+      two_cys.append(f"{l[:21]}{chain}{l[22:30]}{float(l[30:38]) + d:8.3f}"
+                     f"{l[38:46]}{float(l[46:54]) + d:8.3f}{l[54:]}")
+  two_cys = "\n".join(two_cys) + "\n"
+  # a disulfide across the cell edge, which has an ASU proxy from each end
+  cys_across = """\
+CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1
+ATOM      1  N   CYS A   1      15.900  10.000  10.000  1.00 10.00           N
+ATOM      2  CA  CYS A   1      16.600  11.200  10.400  1.00 10.00           C
+ATOM      3  C   CYS A   1      15.800  12.400  10.000  1.00 10.00           C
+ATOM      4  O   CYS A   1      14.600  12.400  10.200  1.00 10.00           O
+ATOM      5  CB  CYS A   1      18.000  11.200   9.800  1.00 10.00           C
+ATOM      6  SG  CYS A   1      19.100  12.500  10.300  1.00 10.00           S
+ATOM      7  N   CYS B   1       4.100  14.900  11.000  1.00 10.00           N
+ATOM      8  CA  CYS B   1       3.400  13.700  10.600  1.00 10.00           C
+ATOM      9  C   CYS B   1       4.200  12.500  11.000  1.00 10.00           C
+ATOM     10  O   CYS B   1       5.400  12.500  10.800  1.00 10.00           O
+ATOM     11  CB  CYS B   1       2.000  13.700  11.200  1.00 10.00           C
+ATOM     12  SG  CYS B   1       0.900  12.400  10.700  1.00 10.00           S
+"""
+  for text, (a, b), to_copy in ((pdb_cys_symmetry, ("ASG", "ASG"), True),
+                                (two_cys, ("ASG", "BSG"), True),
+                                (cys_across, ("ASG", "BSG"), True),
+                                (pdb_act_special, ("AC", "AO"), False)):
+    m = mmtbx.model.manager(model_input=iotbx.pdb.input(
+      lines=text.splitlines(), source_info=None), log=null_out())
+    m.process(make_restraints=True)
+    names = dict((atom.parent().parent().parent().id + atom.name.strip(),
+                  atom.i_seq) for atom in m.get_hierarchy().atoms())
+    i, j = names[a], names[b]
+    symmetry_bonds = {}
+    table = capping.bond_table(m, covalent_only=True,
+                               symmetry_bonds=symmetry_bonds)
+    assert (j in table.get(i, set())) != to_copy, (text[:40], table.get(i))
+    expected = {}
+    if to_copy:
+      expected = {i: set([j]), j: set([i])}
+    assert symmetry_bonds == expected, (text[:40], symmetry_bonds)
+    table = capping.bond_table(m, covalent_only=True)
+    assert (j in table.get(i, set())) != to_copy, (text[:40], table.get(i))
+    assert j in capping.bond_table(m)[i], text[:40]
+  from iotbx import phil
+  text = ("CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1\n"
+    "HETATM    1  O   HOH A   1       1.000   5.000   5.000  1.00 20.00"
+    "           O\n"
+    "HETATM    2  O   HOH A   2      28.100   5.000   5.000  1.00 20.00"
+    "           O\n"
+    "HETATM    3 ZN    ZN B   3     -26.950   5.000   5.000  1.00 20.00"
+    "          ZN\n")
+  edits = """geometry_restraints.edits {
+    bond {
+      atom_selection_1 = resseq 2
+      atom_selection_2 = resseq 1
+      symmetry_operation = x+1,y,z
+      distance_ideal = 2.9
+      sigma = 0.1
+    }
+    bond {
+      atom_selection_1 = resseq 3
+      atom_selection_2 = resseq 1
+      symmetry_operation = x-1,y,z
+      distance_ideal = 2.05
+      sigma = 0.05
+    }
+  }"""
+  params = mmtbx.model.manager.get_default_pdb_interpretation_scope().fetch(
+    phil.parse(edits)).extract()
+  m = mmtbx.model.manager(model_input=iotbx.pdb.input(
+    lines=text.splitlines(), source_info=None), log=null_out())
+  m.process(make_restraints=True, pdb_interpretation_params=params)
+  metal_bonds = {}
+  symmetry_bonds = {}
+  table = capping.bond_table(m, covalent_only=True,
+    symmetry_bonds=symmetry_bonds, metal_bonds=metal_bonds)
+  assert metal_bonds == {} and table == {}, (metal_bonds, table)
+  names = dict((a.parent().parent().resseq.strip(), a.i_seq)
+               for a in m.get_hierarchy().atoms())
+  assert symmetry_bonds == {names["3"]: set([names["1"]]),
+                            names["1"]: set([names["3"]])}, symmetry_bonds
+
+def test_bond_table_metal_bonds():
+  """
+  bond_table leaves out the metal coordination bond of a ZN to a CYS SG,
+  with or without covalent_only and metal_bonds, and gives it in
+  metal_bonds; also where the ZN is bonded to a symmetry copy of the SG,
+  across the cell edge; a second metal coordination bond of the ZN is in
+  metal_bonds too.
+  """
+  params = mmtbx.model.manager.get_default_pdb_interpretation_scope().extract()
+  params.pdb_interpretation.automatic_linking.link_metals = True
+  cys_zn_across = """\
+CRYST1   20.000   20.000   20.000  90.00  90.00  90.00 P 1
+ATOM      1  N   CYS A   1      15.300  10.000  10.000  1.00 10.00           N
+ATOM      2  CA  CYS A   1      16.000  11.200  10.400  1.00 10.00           C
+ATOM      3  C   CYS A   1      15.200  12.400  10.000  1.00 10.00           C
+ATOM      4  O   CYS A   1      14.000  12.400  10.200  1.00 10.00           O
+ATOM      5  CB  CYS A   1      17.400  11.200   9.800  1.00 10.00           C
+ATOM      6  SG  CYS A   1      18.200  12.700  10.300  1.00 10.00           S
+HETATM    7 ZN    ZN B   2       0.500  12.700  10.300  1.00 10.00          ZN
+"""
+  for text in (fixtures.pdb_cys_zn, cys_zn_across):
+    m = mmtbx.model.manager(model_input=iotbx.pdb.input(
+      lines=text.splitlines(), source_info=None), log=null_out())
+    m.process(make_restraints=True, pdb_interpretation_params=params)
+    names = dict((a.name.strip(), a.i_seq) for a in m.get_hierarchy().atoms())
+    zn, sg = names["ZN"], names["SG"]
+    for covalent_only in (False, True):
+      metal_bonds = {}
+      table = capping.bond_table(m, covalent_only=covalent_only,
+                                 metal_bonds=metal_bonds)
+      assert metal_bonds == {zn: set([sg]), sg: set([zn])}, metal_bonds
+      assert zn not in table and zn not in table[sg], table
+    table = capping.bond_table(m)
+    assert zn not in table and zn not in table[sg], table
+  from cctbx import geometry_restraints
+  from cctbx.geometry_restraints.linking_class import linking_class
+  m = mmtbx.model.manager(model_input=iotbx.pdb.input(
+    lines=fixtures.pdb_cys_zn.splitlines(), source_info=None), log=null_out())
+  m.process(make_restraints=True, pdb_interpretation_params=params)
+  names = dict((a.name.strip(), a.i_seq) for a in m.get_hierarchy().atoms())
+  zn, sg, n = names["ZN"], names["SG"], names["N"]
+  proxy = geometry_restraints.bond_simple_proxy(i_seqs=(zn, n),
+    distance_ideal=2.1, weight=1,
+    origin_id=linking_class().get_origin_id("metal coordination"))
+  m.get_restraints_manager().geometry.add_new_bond_restraints_in_place(
+    proxies=[proxy], sites_cart=m.get_sites_cart())
+  metal_bonds = {}
+  capping.bond_table(m, covalent_only=True, metal_bonds=metal_bonds)
+  assert metal_bonds[zn] == set([sg, n]), metal_bonds
+
 def test_process_capped_model():
   m, result = processed(fixtures.pdb_arg)      # default stop_for_unknowns
   bonds, angles = cap_proxies(m)
@@ -745,6 +966,9 @@ def run():
   test_star_alias_not_a_cap()
   test_hook_acts_on_unattached_only()
   test_find_with_bond_table_equals_without()
+  test_bond_table_covalent_only()
+  test_bond_table_symmetry_copies()
+  test_bond_table_metal_bonds()
   test_process_capped_model()
   test_process_lys_angles()
   test_process_two_caps_on_one_parent()

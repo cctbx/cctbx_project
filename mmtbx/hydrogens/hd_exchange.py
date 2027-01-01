@@ -10,7 +10,6 @@ from scitbx import matrix
 from libtbx.utils import Sorry
 import iotbx.pdb
 from cctbx import sgtbx
-from cctbx.eltbx import covalent_radii
 from cctbx.geometry_restraints.auto_linking_types import iterate_covalent
 from cctbx.geometry_restraints.linking_class import linking_class
 from iotbx.pdb.altloc_completion import normalized_name
@@ -137,25 +136,27 @@ def atom_keys(hierarchy):
 # ------------------------------------------------------------------------------
 # Covalent partners and parent table
 
-_EDITS_SLACK = 0.4
-
 def _is_hd(atom):
   return atom.element.strip().upper() in ("H", "D")
 
-def _covalent_radius(element):
-  e = element.strip().upper()
-  if e == "D": e = "H"
-  try:
-    return covalent_radii.table(e).radius()
-  except (RuntimeError, ValueError):
-    return None
+def covalent_origin_ids():
+  """
+  Bond proxy origins that count as covalent bonds.
 
-def _edits_is_covalent(atoms, i, j, distance_ideal):
-  """edits bonds count only up to r_cov(X) + r_cov(H) + 0.4 A"""
-  r_i = _covalent_radius(atoms[i].element)
-  r_j = _covalent_radius(atoms[j].element)
-  if r_i is None or r_j is None: return False
-  return distance_ideal <= r_i + r_j + _EDITS_SLACK
+  Returns
+  -------
+  set
+    Those of auto_linking_types.iterate_covalent() but metal coordination
+    and solvent network (restraints of a water or an ion to its
+    neighbours, mmtbx.model.manager.restrain_selection_to_self_or_neighbors).
+    They include bond edits, which a caller counts as covalent only where
+    iotbx.pdb.altloc_completion.bonded finds their ideal distance a bonding
+    one (not an edit at H bond length).
+  """
+  origin_ids = linking_class()
+  return set(iterate_covalent()) - set([
+    origin_ids.get_origin_id("metal coordination"),
+    origin_ids.get_origin_id("solvent network")])
 
 def covalent_h_partners(model):
   """{i_seq of H/D: {partner i_seq: [group_args(origin, distance_ideal,
@@ -164,7 +165,10 @@ def covalent_h_partners(model):
   partner image bonded to this H/D; x,y,z for simple proxies. rt_mx_ji maps
   atom j into atom i's frame, so it is stored as is when the H/D is i and
   inverted when the H/D is j. Every asu proxy is included: j_sym indexes the
-  j atom's mappings, so j_sym == 0 can still be a bond to a symmetry mate."""
+  j atom's mappings, so j_sym == 0 can still be a bond to a symmetry mate.
+  A bond edit counts only where iotbx.pdb.altloc_completion.bonded finds
+  its ideal distance a bonding one."""
+  from iotbx.pdb.altloc_completion import bonded
   grm = model.get_restraints_manager()
   if grm is None:
     raise Sorry("Internal error: covalent_h_partners() needs restraints.")
@@ -172,9 +176,8 @@ def covalent_h_partners(model):
   atoms = model.get_hierarchy().atoms()
   assert geometry.bond_params_table.size() == atoms.size()
   origin_ids = linking_class()
-  metal = origin_ids.get_origin_id("metal coordination")
   edits = origin_ids.get_origin_id("edits")
-  covalent = set(iterate_covalent()) - set([metal])
+  covalent = covalent_origin_ids()
   simple, asu = geometry.get_all_bond_proxies(
     sites_cart=model.get_sites_cart())
   asu_mappings = None
@@ -183,8 +186,8 @@ def covalent_h_partners(model):
   result = {}
   def add(i, j, proxy, rt_mx_ji):
     if proxy.origin_id not in covalent: return
-    if proxy.origin_id == edits and not _edits_is_covalent(
-        atoms, i, j, proxy.distance_ideal):
+    if proxy.origin_id == edits and not bonded(atoms[i], atoms[j],
+        distance=proxy.distance_ideal):
       return
     for h, partner, rt_mx in ((i, j, rt_mx_ji), (j, i, rt_mx_ji.inverse())):
       if not _is_hd(atoms[h]): continue

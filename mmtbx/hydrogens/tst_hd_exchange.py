@@ -379,6 +379,19 @@ def test_edits_covalent_limit():
   assert e.status == "ambiguous" and e.parent_id is None
   assert sorted(s[2] for s in e.source) == [1.3, 1.444], e.source
   assert e.exchangeable is None
+  # a covalent geometry H...N at 1.9 A is a partner: only edits are tested
+  # by distance
+  model = make_model(pdb_30f_hx, [se_h])
+  atoms = model.get_hierarchy().atoms()
+  i_hx = [a.i_seq for a in atoms if a.name.strip() == "HX"][0]
+  i_n = [a.i_seq for a in atoms if a.name.strip() == "N"][0]
+  proxy = geometry_restraints.bond_simple_proxy(i_seqs=(i_hx, i_n),
+    distance_ideal=1.9, weight=1,
+    origin_id=linking_class().get_origin_id("covalent geometry"))
+  model.get_restraints_manager().geometry.add_new_bond_restraints_in_place(
+    proxies=[proxy], sites_cart=model.get_sites_cart())
+  e = entry(hd_exchange.h_parent_table(model), "HX")
+  assert e.status == "ambiguous", (e.status, e.source)
 
 def test_hydrogen_bond_origin_is_not_a_parent():
   # 9: a hydrogen-bond restraint (secondary-structure type) on an H
@@ -393,6 +406,17 @@ def test_hydrogen_bond_origin_is_not_a_parent():
     proxies=[proxy], sites_cart=model.get_sites_cart())
   e = entry(hd_exchange.h_parent_table(model), "HG")
   assert e.status == "ok" and "OG" in e.parent_id and len(e.source) == 1
+
+def test_covalent_origin_ids():
+  """covalent_origin_ids() holds the origins of covalent geometry, bond
+  edits and disulfides, and not those of H bonds, caps, metal
+  coordination or solvent networks."""
+  covalent = hd_exchange.covalent_origin_ids()
+  for origin in ("covalent geometry", "edits", "SS BOND"):
+    assert linking_class().get_origin_id(origin) in covalent, origin
+  for origin in ("hydrogen bonds", "capping", "metal coordination",
+                 "solvent network"):
+    assert linking_class().get_origin_id(origin) not in covalent, origin
 
 def check_sym_op(model, h_name, parent_name):
   """each stored sym_op, applied to the parent, gives the image bonded to the
@@ -2980,6 +3004,7 @@ if __name__ == "__main__":
   test_parent_table_30f()
   test_edits_covalent_limit()
   test_hydrogen_bond_origin_is_not_a_parent()
+  test_covalent_origin_ids()
   test_symmetry()
   test_hd_pair_keys()
   test_name_normalization()
