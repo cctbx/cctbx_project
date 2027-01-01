@@ -110,11 +110,16 @@ def _directives(user, rewrite, way, reply=None, readme=None):
 
 def _with_the_model(call, user, rewrite, raw_advice=True):
   """The directives of extract_directives with call in place of the
-  call of the language model."""
+  call of the language model.  A raw_advice that is a text is passed
+  on as it is, with the user's words as the advice."""
   raw = advice_preprocessor.combine_raw_advice(user, None)
   real = de._call_llm
   de._call_llm = call
   try:
+    if isinstance(raw_advice, str):
+      return de.extract_directives(
+        user, provider="openai", log_func=lambda text: None,
+        raw_advice=raw_advice)
     if raw_advice:
       return de.extract_directives(
         rewrite, provider="openai", log_func=lambda text: None,
@@ -245,6 +250,11 @@ def test_a_refusal_is_kept_without_a_reply():
   directives = _with_the_model(
     lambda *a, **k: "{}", refused, None, raw_advice=False)
   assert_true(_skipped(directives))
+  # (a raw advice that is empty or blank is none: the advice is
+  # the user's)
+  for raw in ("", " "):
+    assert_true(_skipped(
+      _with_the_model(_fails, refused, None, raw_advice=raw)))
   # a rewrite that the language model is not asked about
   for rewrite in ("Refine.", "None", ""):
     directives = _with_the_model(_fails, refused, rewrite)
