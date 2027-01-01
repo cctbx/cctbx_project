@@ -59,6 +59,9 @@ ONLY_DECLINE = (
   "1. Do not fit the ligand.",
   "1. Do not fit the ligand.\n2. Do not fit ATP.",
   "1) Do not fit the ligand.",
+  # (a sentence over two lines, or with two blanks)
+  "Do not fit\nthe ligand.",
+  "Do not fit  the ligand.",
 )
 # ... and that say more, or are no plain refusal
 SAY_MORE = (
@@ -251,6 +254,12 @@ def test_a_refusal_is_kept_without_a_reply():
     assert_equal(de.extract_directives_simple(
       no_advice, raw_advice=combine("Fit ATP.", None)), {})
     assert_equal(de.extract_directives_simple(no_advice), {})
+  # (an advice of blanks is no advice: it is read as the empty one)
+  assert_equal(
+    de.extract_directives_simple(
+      "   ", raw_advice=combine(refused, None)),
+    de.extract_directives_simple(
+      "", raw_advice=combine(refused, None)))
   print("  PASSED")
 
 

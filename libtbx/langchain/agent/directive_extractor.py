@@ -768,7 +768,8 @@ def extract_directives(user_advice, provider="google", model=None, log_func=None
             if provider == "ollama":
                 log("DIRECTIVES: Falling back to simple pattern extraction for ollama")
                 return extract_directives_simple(
-            user_advice, raw_advice=rules_raw, users_text=users_text)
+                    user_advice, raw_advice=rules_raw,
+                    users_text=users_text)
             return _rules_where_the_fit_is_refused(user_advice, users_text)
 
         # Log response length for debugging
@@ -5026,16 +5027,14 @@ def _rules_where_the_fit_is_refused(user_advice, users_text):
     language model (an advice that is blank, "none" or too short)
     or its call failed or brought no reply: those of the rules
     (extract_directives_simple, with users_text as the raw advice;
-    for a blank advice, on users_text itself) where the user's own
-    words only decline a ligand fit
+    where the advice is blank, that function reads the raw advice
+    in its place) where the user's own words only decline a ligand
+    fit
     (_own_words_only_decline_a_ligand_fit), so that the refusal is
     not lost; else {}, as before, and the caller reads the advice
     with the rules itself.  Never raises."""
     try:
         if _own_words_only_decline_a_ligand_fit(users_text):
-            if not (isinstance(user_advice, str)
-                    and user_advice.strip()):
-                user_advice = users_text
             return extract_directives_simple(
                 user_advice, raw_advice=users_text,
                 users_text=users_text)
@@ -5280,7 +5279,10 @@ def extract_directives_simple(
             (``_own_words_only_decline_a_ligand_fit``), which puts
             phenix.ligandfit on the skip list; for this, user_advice
             is read as the user's words where raw_advice is None or
-            blank.
+            blank.  Where user_advice is empty or blank and the
+            user's words in raw_advice only refuse a ligand fit, all
+            of raw_advice (with a README's text) is read in its
+            place.
         users_text: the text in which the user's own words are read
             for that refusal, where it is neither of the two as they
             are given here (extract_directives gives its advice as
@@ -5294,7 +5296,8 @@ def extract_directives_simple(
         dict: Extracted directives (limited), passed through
         ``validate_directives`` for sanity-check normalization.
     """
-    if not user_advice:
+    if not user_advice or (
+            isinstance(user_advice, str) and not user_advice.strip()):
         # (no advice to read; a raw advice that only declines a
         # ligand fit is read itself, so that the refusal is kept)
         if not _own_words_only_decline_a_ligand_fit(raw_advice):
