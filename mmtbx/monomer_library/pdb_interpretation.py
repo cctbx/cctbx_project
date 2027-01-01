@@ -1994,12 +1994,10 @@ def get_lib_link(mon_lib_srv,
   if (m_i.monomer.is_water() or m_j.monomer.is_water()): return None
   if (m_i.monomer.is_peptide() and m_j.monomer.is_peptide()):
     if verbose: print('peptide-peptide')
-    if (iotbx.pdb.common_residue_names_get_class(
-          name=m_i.monomer.chem_comp.id) != "common_amino_acid"):
-      # IAS, FGA: linked through the side chain
-      link = backbone_links.get_link(mon_lib_srv, m_i, m_j,
-        include_peptide_plane=include_peptide_plane)
-      if (link is not None): return link
+    # not None if linked through a side chain: IAS, D-Glu in peptidoglycan
+    link = backbone_links.get_link(mon_lib_srv, m_i, m_j,
+      include_peptide_plane=include_peptide_plane)
+    if (link is not None): return link
     return get_lib_link_peptide(mon_lib_srv,
                                 m_i,
                                 m_j,
@@ -2497,8 +2495,10 @@ class add_dihedral_proxies(object):
               self.chem_link_id = self.chem_link_id.replace("TRANS", "CIS")
               proxy.angle_ideal = 0
             if cis_trans_specifications:
+              # the trailing CA, which is not in omega if N is bonded to CB
+              ca = m_j.expected_atoms.get("CA", None)
               for ca_i_seq in cis_trans_specifications:
-                if ca_i_seq[0] == i_seqs[3]: # specify the trailing CA
+                if (ca is not None and ca_i_seq[0] == ca.i_seq):
                   if self.chem_link_id in ["PTRANS", "PCIS"]:
                     cis_trans_specifications[ca_i_seq] = "P%s" % (
                       cis_trans_specifications[ca_i_seq],

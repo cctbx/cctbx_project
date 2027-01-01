@@ -6,16 +6,21 @@ others with their own atom names, such as the chromophore CRO.
 The links TRANS, PTRANS and NMTRANS of the monomer library name their atoms
 as in an alpha-amino acid. Their geometry holds for any amide, so the atoms
 are found here from the bonds of the two residues and put into a copy of
-the link. The copy keeps the id, so that cis peptides and the peptide_link
-parameters are handled as for alpha-amino acids. It has no psi and phi.
+the link. The copy keeps the id, so that cis peptides are handled as for
+alpha-amino acids. It has no psi and phi, also if peptide_link.discard_psi_phi
+is False.
 """
 import copy
+import iotbx.pdb
 from mmtbx.monomer_library import cif_types
 from mmtbx.monomer_library.terminal_nh3 import _neighbours, _types
 from mmtbx.monomer_library.terminal_nh3 import peptide_group
 
 # Links that are for an amide, but name atoms that the residues may not have
-# or not have bonded to each other. Any other link is for its residues only.
+# or not have bonded to each other. A link of the user with one of these ids,
+# other than TRANS, PTRANS and NMTRANS, is replaced too: give it its own id.
+# The links of the caps ACE, FOR, BOC, IVA and NH2 also name the CA of any
+# peptide, but are not replaced: get_link does not know the caps.
 REPLACED_LINKS = ("TRANS", "CIS", "PTRANS", "PCIS", "NMTRANS", "NMCIS",
   "PRE-BETA-TRANS", "POST-BETA-TRANS",
   "STA_C-N", "STA_N-C", "STA_STA", "STA_DFO",
@@ -23,6 +28,11 @@ REPLACED_LINKS = ("TRANS", "CIS", "PTRANS", "PCIS", "NMTRANS", "NMCIS",
 
 # Longer than any C-N bond of a model, shorter than a salt bridge (A)
 LINK_DISTANCE_MAX = 2.5
+
+# C-N of a common amino acid and the next residue up to which they are linked
+# as usual, however close N is to the side chain: that is a badly built model.
+# The default of link_distance_cutoff (A)
+ALPHA_DISTANCE_MAX = 3.0
 
 def _heavy(monomer, types, name):
   return [x for x in _neighbours(monomer, name)
@@ -151,6 +161,18 @@ def _renamed(link, names):
   result.plane_list = rename(link.plane_list, [("atom_comp_id", "atom_id")])
   return result
 
+def _is_common_alpha(m_i, m_j):
+  """Whether the first residue is one of the 20 common amino acids, by its own
+  name as the library has D-Glu as GLU, and linked to the second from C to N."""
+  if (not m_i.monomer.is_peptide() or not m_j.monomer.is_peptide()):
+    return False
+  if (iotbx.pdb.common_residue_names_get_class(
+        name=m_i.residue_name.split("%")[0]) != "common_amino_acid"):
+    return False
+  c = m_i.expected_atoms.get("C", None)
+  n = m_j.expected_atoms.get("N", None)
+  return c is None or n is None or c.distance(n) <= ALPHA_DISTANCE_MAX
+
 def get_link(mon_lib_srv, m_i, m_j, include_peptide_plane=False):
   """
   The peptide link of two residues, for the atoms that are bonded in them.
@@ -169,6 +191,7 @@ def get_link(mon_lib_srv, m_i, m_j, include_peptide_plane=False):
       The same object for the same residues and atoms. None if an acid or an
       amine is not found, or if the links of alpha-amino acids apply.
   """
+  if (_is_common_alpha(m_i, m_j)): return None
   monomer_i, monomer_j = m_i.monomer, m_j.monomer
   for monomer in (monomer_i, monomer_j):
     if (not monomer.is_peptide() and not peptide_group(monomer)): return None

@@ -4,8 +4,10 @@ NMTRANS are found from the bonds of the residues, whatever their names.
 """
 import io
 import iotbx.pdb
+import iotbx.phil
 import mmtbx.model
-from scitbx.matrix import rotate_point_around_axis
+from mmtbx.monomer_library import server
+from scitbx import matrix
 
 CRYST1 = """\
 CRYST1   40.000   40.000   40.000  90.00  90.00  90.00 P 1
@@ -61,6 +63,65 @@ ATOM     13  CB  VAL A   5       7.191   4.901  13.558  1.00 20.00           C
 ATOM     14  CG1 VAL A   5       7.731   4.431  12.151  1.00 20.00           C
 ATOM     15  CG2 VAL A   5       5.807   4.339  13.735  1.00 20.00           C
 """
+# D-Glu linked through the side chain: 5CTV
+DGL_LYS = CRYST1 + """\
+ATOM      1  N   DGL A  13      10.538 -22.373  -7.518  1.00 20.00           N
+ATOM      2  CA  DGL A  13      10.529 -23.594  -6.715  1.00 20.00           C
+ATOM      3  C   DGL A  13      10.391 -23.285  -5.255  1.00 20.00           C
+ATOM      4  O   DGL A  13       9.742 -22.308  -4.868  1.00 20.00           O
+ATOM      5  CB  DGL A  13       9.338 -24.452  -7.068  1.00 20.00           C
+ATOM      6  CG  DGL A  13       9.567 -25.367  -8.240  1.00 20.00           C
+ATOM      7  CD  DGL A  13       8.433 -26.392  -8.256  1.00 20.00           C
+ATOM      8  OE1 DGL A  13       7.222 -26.015  -8.152  1.00 20.00           O
+ATOM      9  OXT DGL A  13      10.914 -24.045  -4.435  1.00 20.00           O
+ATOM     10  N   LYS A  14       8.756 -27.603  -8.508  1.00 20.00           N
+ATOM     11  CA  LYS A  14       7.697 -28.661  -8.506  1.00 20.00           C
+ATOM     12  C   LYS A  14       7.225 -28.871  -7.089  1.00 20.00           C
+ATOM     13  O   LYS A  14       6.045 -28.991  -6.842  1.00 20.00           O
+ATOM     14  CB  LYS A  14       8.239 -29.971  -9.076  1.00 20.00           C
+ATOM     15  CG  LYS A  14       7.191 -31.057  -9.232  1.00 20.00           C
+ATOM     16  CD  LYS A  14       7.752 -32.287  -9.918  1.00 20.00           C
+ATOM     17  CE  LYS A  14       6.665 -33.332 -10.113  1.00 20.00           C
+ATOM     18  NZ  LYS A  14       7.200 -34.636 -10.587  1.00 20.00           N
+"""
+# L-Glu linked through the side chain, in glutathione: 13GS
+GLU_CYS = CRYST1 + """\
+ATOM      1  N   GLU A   1      14.684  10.961  23.536  1.00 20.00           N
+ATOM      2  CA  GLU A   1      14.689  10.076  24.732  1.00 20.00           C
+ATOM      3  C   GLU A   1      15.763   8.985  24.592  1.00 20.00           C
+ATOM      4  O   GLU A   1      16.151   8.386  25.622  1.00 20.00           O
+ATOM      5  CB  GLU A   1      13.303   9.448  24.902  1.00 20.00           C
+ATOM      6  CG  GLU A   1      13.136   8.661  26.179  1.00 20.00           C
+ATOM      7  CD  GLU A   1      11.740   8.109  26.319  1.00 20.00           C
+ATOM      8  OE1 GLU A   1      10.948   8.138  25.375  1.00 20.00           O
+ATOM      9  OXT GLU A   1      16.208   8.744  23.446  1.00 20.00           O
+ATOM     10  N   CYS A   2      11.432   7.622  27.513  1.00 20.00           N
+ATOM     11  CA  CYS A   2      10.136   7.032  27.806  1.00 20.00           C
+ATOM     12  C   CYS A   2       9.623   7.644  29.091  1.00 20.00           C
+ATOM     13  O   CYS A   2      10.406   8.058  29.946  1.00 20.00           O
+ATOM     14  CB  CYS A   2      10.258   5.521  28.014  1.00 20.00           C
+ATOM     15  SG  CYS A   2      11.414   4.671  26.915  1.00 20.00           S
+"""
+# not linked through the side chain, but badly built: CG-N 1.6, C-N 2.7 A
+ASP_GLU_BAD = CRYST1 + """\
+ATOM      1  N   ASP A  50      17.558  20.360  14.167  1.00 20.00           N
+ATOM      2  CA  ASP A  50      16.642  20.041  15.260  1.00 20.00           C
+ATOM      3  C   ASP A  50      17.387  19.806  16.582  1.00 20.00           C
+ATOM      4  O   ASP A  50      17.838  20.755  17.244  1.00 20.00           O
+ATOM      5  CB  ASP A  50      15.793  18.809  14.898  1.00 20.00           C
+ATOM      6  CG  ASP A  50      14.362  18.922  15.389  1.00 20.00           C
+ATOM      7  OD1 ASP A  50      13.908  20.048  15.658  1.00 20.00           O
+ATOM      8  OD2 ASP A  50      13.669  17.896  15.498  1.00 20.00           O
+ATOM      9  N   GLU A  51      15.781  18.770  14.707  1.00 20.00           N
+ATOM     10  CA  GLU A  51      14.852  18.952  13.633  1.00 20.00           C
+ATOM     11  C   GLU A  51      13.379  19.184  13.882  1.00 20.00           C
+ATOM     12  O   GLU A  51      12.527  18.688  13.134  1.00 20.00           O
+ATOM     13  CB  GLU A  51      14.876  17.760  12.677  1.00 20.00           C
+ATOM     14  CG  GLU A  51      14.945  16.382  13.331  1.00 20.00           C
+ATOM     15  CD  GLU A  51      16.361  15.968  13.702  1.00 20.00           C
+ATOM     16  OE1 GLU A  51      17.223  15.925  12.802  1.00 20.00           O
+ATOM     17  OE2 GLU A  51      16.605  15.692  14.897  1.00 20.00           O
+"""
 # beta3-proline, N-CB-CA-C: 6PRL, its ILE cut down to PRO
 ASP_EOE_PRO = CRYST1 + """\
 ATOM      1  N   ASP A 452       6.407   4.506  46.631  1.00 20.00           N
@@ -87,7 +148,7 @@ ATOM     21  CB  PRO A 454       3.262  -1.660  43.546  1.00 20.00           C
 ATOM     22  CG  PRO A 454       2.305  -2.684  44.151  1.00 20.00           C
 """
 
-def link_restraints(pdb_str):
+def link_restraints(pdb_str, phil_str=""):
   """
   The restraints across each link of a chain, with a check that they only
   use atoms bonded to each other.
@@ -95,13 +156,16 @@ def link_restraints(pdb_str):
   Returns
   -------
   list of dict
-      For each link: bond, the two atom names; angles, a set of three names;
-      omega, four names and the ideal angle; planes, a list of sets of names.
+      For each link: bond, the two atom names; angles, the ideal angle for
+      each three names; omega, four names and the ideal angle; planes, a list
+      of sets of names.
   """
   model = mmtbx.model.manager(
     model_input=iotbx.pdb.input(source_info=None, lines=pdb_str),
     log=io.StringIO())
-  model.process(make_restraints=True)
+  params = model.get_default_pdb_interpretation_scope().fetch(
+    source=iotbx.phil.parse(phil_str)).extract()
+  model.process(pdb_interpretation_params=params, make_restraints=True)
   grm = model.get_restraints_manager().geometry
   sites_cart = model.get_sites_cart()
   atoms = model.get_hierarchy().atoms()
@@ -115,7 +179,7 @@ def link_restraints(pdb_str):
   for i_bond in sorted(bonds, key=lambda b: min(residue[b[0]], residue[b[1]])):
     i, j = sorted(i_bond, key=lambda i_seq: residue[i_seq])
     if (residue[i] == residue[j]): continue
-    link = {"bond": names((i, j)), "angles": set(), "omega": None,
+    link = {"bond": names((i, j)), "angles": {}, "omega": None,
             "planes": []}
     pair = set((residue[i], residue[j]))
     def across(i_seqs): return set([residue[k] for k in i_seqs]) == pair
@@ -123,7 +187,7 @@ def link_restraints(pdb_str):
       if (not across(p.i_seqs)): continue
       a, b, c = p.i_seqs
       assert bonded(a, b) and bonded(b, c), names(p.i_seqs)
-      link["angles"].add(names(p.i_seqs))
+      link["angles"][names(p.i_seqs)] = p.angle_ideal
     for p in grm.dihedral_proxies:
       if (not across(p.i_seqs)): continue
       a, b, c, d = p.i_seqs
@@ -139,36 +203,62 @@ def exercise_names():
   """Each naming scheme gets the restraints of TRANS on its own atoms."""
   link, = link_restraints(B3K_LEU)
   assert link["bond"] == ("C", "N"), link
-  assert link["angles"] == set([
+  assert set(link["angles"]) == set([
     ("O", "C", "N"), ("CB", "C", "N"), ("C", "N", "CA")]), link
   assert link["omega"] == ("CB", "C", "N", "CA", 180), link
   assert set(["CB", "C", "O", "N"]) in link["planes"], link
   link, = link_restraints(ALA_XCP)
-  assert link["angles"] == set([
+  assert set(link["angles"]) == set([
     ("O", "C", "N"), ("CA", "C", "N"), ("C", "N", "CB")]), link
   assert link["omega"] == ("CA", "C", "N", "CB", 180), link
   # SFE, whose H on N is not named H: XCP without its ring
+  h = """
+ATOM     15  HN1 SFE A  14     -13.000  11.560   5.700  1.00 20.00           H
+"""
   lines = [line.replace("XCP", "SFE") for line in ALA_XCP.splitlines()
     if line[12:16].strip() not in ("CG", "CD", "CE")]
-  link, = link_restraints("\n".join(lines))
+  link, = link_restraints("\n".join(lines) + h)
   assert link["omega"] == ("CA", "C", "N", "CB", 180), link
+  assert ("C", "N", "HN1") in link["angles"], link
+  assert set(["C", "N", "CB", "HN1"]) in link["planes"], link
 
 def exercise_side_chain():
   """IAS is linked through CG, and not through the C it also has."""
   link, = link_restraints(IAS_VAL)
   assert link["bond"] == ("CG", "N"), link
-  assert link["angles"] == set([
+  assert set(link["angles"]) == set([
     ("OD1", "CG", "N"), ("CB", "CG", "N"), ("CG", "N", "CA")]), link
   assert link["omega"] == ("CB", "CG", "N", "CA", 180), link
   assert set(["CB", "CG", "OD1", "N"]) in link["planes"], link
+  # the library has D-Glu as GLU, a common amino acid
+  link, = link_restraints(DGL_LYS)
+  assert link["bond"] == ("CD", "N"), link
+  assert set(link["angles"]) == set([
+    ("OE1", "CD", "N"), ("CG", "CD", "N"), ("CD", "N", "CA")]), link
+  assert link["omega"] == ("CG", "CD", "N", "CA", 180), link
+
+def exercise_ordinary_residues():
+  """Of the 20 common amino acids only those with C far from N are linked
+  through the side chain."""
+  link, = link_restraints(GLU_CYS)
+  assert link["bond"] == ("CD", "N"), link
+  assert link["omega"] == ("CG", "CD", "N", "CA", 180), link
+  link, = link_restraints(ASP_GLU_BAD)
+  assert link["bond"] == ("C", "N"), link
+  assert link["omega"][:4] == ("CA", "C", "N", "CA"), link
 
 def exercise_proline():
   """A carbon in place of H on N, in beta3-proline and before proline."""
   first, second = link_restraints(ASP_EOE_PRO)
-  assert first["angles"] == set([("O", "C", "N"), ("CA", "C", "N"),
+  assert set(first["angles"]) == set([("O", "C", "N"), ("CA", "C", "N"),
     ("C", "N", "CB"), ("C", "N", "C07")]), first
   assert first["omega"] == ("CA", "C", "N", "CB", 180), first
   assert second["omega"] == ("CA", "C", "N", "CA", 180), second
+  # as in PTRANS, not NMTRANS
+  link_list = server.server().link_link_id_dict["PTRANS"].angle_list
+  ideal, = [a.value_angle for a in link_list if a.atom_id_3 == "CD"
+    or a.atom_id_1 == "CD"]
+  assert first["angles"][("C", "N", "C07")] == ideal, first
 
 def exercise_cis():
   """A cis model keeps omega at 0, as for alpha-peptides."""
@@ -178,16 +268,48 @@ def exercise_cis():
   site_c = first.only_atom_group().get_atom("C").xyz
   site_n = second.only_atom_group().get_atom("N").xyz
   for atom in second.atoms():
-    atom.xyz = rotate_point_around_axis(
+    atom.xyz = matrix.rotate_point_around_axis(
       axis_point_1=site_c, axis_point_2=site_n, point=atom.xyz, angle=180,
       deg=True)
   link, = link_restraints(hierarchy.as_pdb_string(
     crystal_symmetry=pdb_inp.crystal_symmetry()))
   assert link["omega"] == ("CB", "C", "N", "CA", 0), link
 
+def exercise_cis_trans_specification():
+  """A specification selects the CA of a residue, bonded to N or not."""
+  link, = link_restraints(ALA_XCP, phil_str="""
+pdb_interpretation.apply_cis_trans_specification {
+  cis_trans_mod = cis
+  residue_selection = "resseq 14"
+}""")
+  assert link["omega"] == ("CA", "C", "N", "CB", 0), link
+
+def exercise_peptide_plane():
+  link, = link_restraints(ALA_XCP, phil_str="""
+pdb_interpretation.peptide_link.apply_peptide_plane = True""")
+  assert set(["CA", "C", "O", "N", "CB"]) in link["planes"], link
+
+def exercise_long_bond():
+  """Residues too far apart to see the bond are linked from C to N."""
+  hierarchy = iotbx.pdb.input(
+    source_info=None, lines=B3K_LEU).construct_hierarchy()
+  first, second = hierarchy.only_chain().residue_groups()
+  site_c = matrix.col(first.only_atom_group().get_atom("C").xyz)
+  site_n = matrix.col(second.only_atom_group().get_atom("N").xyz)
+  shift = (site_n - site_c).normalize() * 1.4
+  for atom in second.atoms():
+    atom.xyz = matrix.col(atom.xyz) + shift
+  link, = link_restraints(CRYST1 + hierarchy.as_pdb_string())
+  assert link["bond"] == ("C", "N"), link
+  assert link["omega"] == ("CB", "C", "N", "CA", 180), link
+
 if (__name__ == "__main__"):
   exercise_names()
   exercise_side_chain()
+  exercise_ordinary_residues()
   exercise_proline()
   exercise_cis()
+  exercise_cis_trans_specification()
+  exercise_peptide_plane()
+  exercise_long_bond()
   print("OK")
