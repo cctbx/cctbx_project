@@ -112,14 +112,17 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
       SCITBX_ASSERT(   a.n_rows() == b.size()
                     && b.size()   == w.size())(a.n_rows())(b.size())(w.size());
       SCITBX_ASSERT(a.n_cols() == n_parameters());
-      sparse::matrix<scalar_t> at_w_a;
       if (optimise_for_tall_matrix) {
-        at_w_a = a.this_transpose_times_diagonal_times_this(w);
+        normal_matrix_ += a.this_transpose_times_diagonal_times_this_packed_u(
+          w).const_ref();
+        add_to_right_hand_side(a.transpose_times((w * b).const_ref()),
+                               negate_right_hand_side);
       } else {
-        at_w_a = a.transpose().this_times_diagonal_times_this_transpose(w);
+        update_matrix(
+          a.transpose().this_times_diagonal_times_this_transpose(w),
+          a.transpose_times((w * b).const_ref()),
+          negate_right_hand_side);
       }
-      vector_t a_t_w_b = a.transpose_times((w * b).const_ref());
-      update_matrix(at_w_a, a_t_w_b, negate_right_hand_side);
     }
 
     // Add directly to the normal matrix equation
@@ -127,9 +130,7 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
                        vector_t const &a_t_w_b,
                        bool negate_right_hand_side){
       normal_matrix_ += sparse::upper_diagonal_of(at_w_a);
-      if (negate_right_hand_side) right_hand_side_ -= a_t_w_b.const_ref();
-      else                        right_hand_side_ += a_t_w_b.const_ref();
-
+      add_to_right_hand_side(a_t_w_b, negate_right_hand_side);
     }
 
     /// Reset the state to construction time, i.e. no equations accumulated
@@ -182,6 +183,12 @@ namespace scitbx { namespace lstbx { namespace normal_equations {
     vector_t solution() const {
       SCITBX_ASSERT(solved());
       return right_hand_side_.array();
+    }
+
+  private:
+    void add_to_right_hand_side(vector_t const &a_t_w_b, bool negate) {
+      if (negate) right_hand_side_ -= a_t_w_b.const_ref();
+      else        right_hand_side_ += a_t_w_b.const_ref();
     }
 
   public:
