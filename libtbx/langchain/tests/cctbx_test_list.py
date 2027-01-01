@@ -62,6 +62,7 @@ tst_list = [
   "$D/langchain/tests/tst_file_name_not_a_request.py",
   "$D/langchain/tests/tst_fitted_file_is_a_ligand.py",
   "$D/langchain/tests/tst_advice_words.py",
+  "$D/langchain/tests/tst_advice_consequences.py",
   "$D/langchain/tests/tst_intent_classifier.py",
   "$D/langchain/tests/tst_density_modify_experiment_type.py",
   "$D/langchain/tests/tst_directive_validation.py",
