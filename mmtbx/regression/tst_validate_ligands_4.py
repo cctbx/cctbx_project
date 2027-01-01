@@ -459,13 +459,13 @@ _icode_gol = [('C1', 6.578,  9.079, 4.959), ('C2', 6.404, 10.193, 5.989),
               ('O2', 6.628, 11.463, 5.370), ('O3', 4.905, 11.289, 7.512)]
 
 def _icode_gol_lines(chain, resid, dx=0.0, occ=1.0, b=20.0, n_atoms=6,
-                     altloc=' ', dy=0.0):
+                     altloc=' ', dy=0.0, dz=0.0):
   '''
   A glycerol (its first n_atoms atoms) with the residue number and insertion
-  code given (five characters), shifted by dx and dy.
+  code given (five characters), shifted by dx, dy and dz.
   '''
   return ['HETATM%5d  %-3s%sGOL %s%s   %8.3f%8.3f%8.3f%6.2f%6.2f           %s'
-          % (i + 1, name, altloc, chain, resid, x + dx, y + dy, z, occ, b,
+          % (i + 1, name, altloc, chain, resid, x + dx, y + dy, z + dz, occ, b,
              name[0])
           for i, (name, x, y, z) in enumerate(_icode_gol[:n_atoms])]
 
@@ -919,9 +919,14 @@ def run_test56():
   nearer only through a symmetry operator (P 1 2 1, 0.4 A through the
   two-fold axis against 1.8 A in the model as written). Of a water and an
   ion at the same distance, with the same chain id, number and altloc, the
-  same one is the partner in both file orders. A water that the selection
-  finds just outside alt_conf.overlap_dist is the partner when alone, and
-  comes after a water inside.
+  same one is the partner in both file orders; of two waters at the same
+  distance that differ in the insertion code, the one without; of two at the
+  same place whose numbers are written '   2' and '0002', the first. A water
+  outside alt_conf.overlap_dist is no partner, also when the cutoff has many
+  digits. H atoms do not enter the distance, those of a water or those of the
+  ligand. A water at partial occupancy near a two-fold axis is measured where
+  the model has it, not on the axis: for the ranking (P 2 3) and for the
+  cutoff (P 1 2 1).
   '''
   print('test56')
   gol_1 = _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6)
@@ -972,21 +977,37 @@ def run_test56():
         (cryst1, ac.reason)
       assert approx_equal(ac.occupancy.occ_sum, 1.0), ac.occupancy.occ_sum
       assert ac.flag == 'ok', ac.flag
-  # overlap_dist 1.2345678 is written as 1.23457 into the selection; HOH A 2
-  # is 1.2345692 A from O1, HOH A 3 0.50 A
+  # overlap_dist 1.2345678: HOH A 2 is 1.2345692 A from O1 (%g writes 1.23457),
+  # HOH A 3 0.50 A
   hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ', (6.488, 6.560, 5.600),
                               0.4, 'O')]
   hoh_3 = [_partner_atom_line('O', 'B', 'HOH', '   3 ', (6.482, 7.294, 5.563),
                               0.2, 'O')]
-  for lines, partner, occ_sum in ((gol_1 + hoh_2, 2, 1.0),
-                                  (gol_1 + hoh_2 + hoh_3, 3, 0.8),
-                                  (gol_1 + hoh_3 + hoh_2, 3, 0.8)):
+  vl = _icode_manager([_icode_cryst1] + gol_1 + hoh_2, overlap_dist=1.2345678)
+  assert len(vl) == 1, len(vl)
+  ac = vl[0].get_alt_conf()
+  assert (ac.state, ac.partner) == ('lone_altloc', None), ac.reason
+  for lines in (gol_1 + hoh_2 + hoh_3, gol_1 + hoh_3 + hoh_2):
     vl = _icode_manager([_icode_cryst1] + lines, overlap_dist=1.2345678)
     assert len(vl) == 1, len(vl)
     ac = vl[0].get_alt_conf()
-    assert ac.state == 'split_residue', ac.state
-    assert ac.partner.resseq == partner, ac.reason
-    assert approx_equal(ac.occupancy.occ_sum, occ_sum), ac.occupancy.occ_sum
+    assert ac.reason == ('altloc A; partner modelled as HOH A 3 (altloc B); '
+      'occupancies sum to 0.80'), ac.reason
+  # P 1 2 1, two-fold axis through x = z = 20; HOH A 2 (0.40) is 0.2 A from it.
+  # 2.006 A from O1 (1.996 A from the point on the axis): no partner. 1.959 A
+  # from O1 (2.059 A from the point on the axis): the partner.
+  hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ', (20.200, 8.800, 20.000),
+                              0.4, 'O')]
+  for dx, dz, state, reason in (
+      (13.518, 12.842, 'lone_altloc', 'lone altloc A (no partner conformation '
+       'found); occupancies sum to 0.60'),
+      (14.618, 15.697, 'split_residue', 'altloc A; partner modelled as HOH A '
+       '2 (altloc B)')):
+    vl = _icode_manager([_icode_cryst1 + ' 2 1'] + _icode_gol_lines('A',
+      '   1 ', altloc='A', occ=0.6, dx=dx, dy=2.206, dz=dz) + hoh_2)
+    assert len(vl) == 1, len(vl)
+    ac = vl[0].get_alt_conf()
+    assert (ac.state, ac.reason) == (state, reason), (ac.state, ac.reason)
   # HOH B 1 and K B 1, both 2**0.5 A from O1 at (10, 10, 5.563). Whether the
   # two distances are equal as floating point numbers depends on the platform.
   cryst1 = _icode_cryst1.replace('40.000', '32.000')
@@ -996,20 +1017,99 @@ def run_test56():
                             chain='B')]
   k = [_partner_atom_line('K', 'B', '  K', '   1 ', (11, 9, 5.563), 0.2, 'K',
                           chain='B')]
+  # HOH B 1 and HOH B 1A at the same two places: the coordinates, the last
+  # key, would choose HOH B 1A
+  hoh_1 = [_partner_atom_line('O', 'B', 'HOH', '   1 ', (11, 9, 5.563), 0.4,
+                              'O', chain='B')]
+  hoh_1a = [_partner_atom_line('O', 'B', 'HOH', '   1A', (9, 9, 5.563), 0.2,
+                               'O', chain='B')]
+  for first, ter, second, expected in (
+      (hoh, ['TER'], k, ('altloc A; partner modelled as K B 1 (altloc B); '
+                         'occupancies sum to 0.80', 0.8, 'inspect')),
+      (hoh_1, [], hoh_1a, ('altloc A; partner modelled as HOH B 1 (altloc B)',
+                           1.0, 'ok'))):
+    results = []
+    tie = True
+    for lines in (gol_1 + first + ter + second, gol_1 + second + ter + first):
+      vl = _icode_manager([cryst1] + lines)
+      assert len(vl) == 1, len(vl)
+      xyz = [a.xyz for a in vl[0].model.get_hierarchy().atoms()]
+      d = [sum((u - v)**2 for u, v in zip(xyz[i], xyz[3])) for i in (6, 7)]
+      tie = tie and d[0] == d[1]
+      ac = vl[0].get_alt_conf()
+      results.append((ac.reason, round(ac.occupancy.occ_sum, 6), ac.flag))
+    assert results[0] == results[1], results
+    if tie:
+      assert results[0] == expected, results[0]
+  # O1 at (30.589, 17.210, 37.499). HOH A 2 has its O 1.8 A and an H 0.84 A
+  # from O1, HOH A 3 its O 1.2 A. Then the H on O1, 0.84 A from the O of HOH
+  # A 2, and no H on the water.
+  gol_1 = _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6, dx=24.107,
+                           dy=9.416, dz=31.936)
+  hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ',
+                              (32.389, 17.210, 37.499), 0.4, 'O')]
+  hoh_3 = [_partner_atom_line('O', 'B', 'HOH', '   3 ',
+                              (30.589, 16.010, 37.499), 0.2, 'O')]
+  for lines in (
+      gol_1 + hoh_2 + [_partner_atom_line('H1', 'B', 'HOH', '   2 ',
+        (31.429, 17.210, 37.499), 0.4, 'H')] + hoh_3,
+      gol_1 + [_partner_atom_line('HO1', 'A', 'GOL', '   1 ',
+        (31.549, 17.210, 37.499), 0.6, 'H')] + hoh_2 + hoh_3):
+    vl = _icode_manager([_icode_cryst1] + lines)
+    assert len(vl) == 1, len(vl)
+    ac = vl[0].get_alt_conf()
+    assert ac.reason == ('altloc A; partner modelled as HOH A 3 (altloc B); '
+      'occupancies sum to 0.80'), ac.reason
+  # P 1 2 1, 32 A, two-fold axis through x = z = 16. O1 at (17.996, 10, 16).
+  # HOH A 3 is 2.000 A from O1; HOH A 2, 0.2 A from the axis, 2.006 A (1.996 A
+  # from the point on the axis), is no partner. Whether a distance equal to
+  # the cutoff is inside depends on the platform.
+  gol_32 = _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6, dx=11.514,
+                            dy=2.206, dz=10.437)
+  hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ', (16.000, 10.000, 16.200),
+                              0.4, 'O')]
+  hoh_3 = [_partner_atom_line('O', 'B', 'HOH', '   3 ',
+                              (19.996, 10.000, 16.000), 0.2, 'O')]
   results = []
-  tie = True
-  for lines in (gol_1 + hoh + ['TER'] + k, gol_1 + k + ['TER'] + hoh):
+  for lines in (gol_32 + hoh_2 + hoh_3, gol_32 + hoh_3 + hoh_2):
+    vl = _icode_manager([cryst1 + ' 2 1'] + lines)
+    assert len(vl) == 1, len(vl)
+    ac = vl[0].get_alt_conf()
+    results.append((ac.reason, ac.flag))
+  assert results[0] == results[1], results
+  if results[0][0].count('partner modelled'):
+    assert results[0] == ('altloc A; partner modelled as HOH A 3 (altloc B); '
+      'occupancies sum to 0.80', 'inspect'), results[0]
+  # two waters at the same place, numbers written '   2' and '0002'
+  gol_32 = _icode_gol_lines('A', '   1 ', altloc='A', occ=0.6, dx=3.518,
+                            dy=2.206, dz=0.437)
+  hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ', (11, 9, 6), 0.4, 'O',
+                              chain='B')]
+  hoh_0002 = [_partner_atom_line('O', 'B', 'HOH', '0002 ', (11, 9, 6), 0.2,
+                                 'O', chain='B')]
+  for lines in (gol_32 + hoh_2 + hoh_0002, gol_32 + hoh_0002 + hoh_2):
     vl = _icode_manager([cryst1] + lines)
     assert len(vl) == 1, len(vl)
-    xyz = [a.xyz for a in vl[0].model.get_hierarchy().atoms()]
-    d = [sum((u - v)**2 for u, v in zip(xyz[i], xyz[3])) for i in (6, 7)]
-    tie = tie and d[0] == d[1]
     ac = vl[0].get_alt_conf()
-    results.append((ac.reason, round(ac.occupancy.occ_sum, 6), ac.flag))
-  assert results[0] == results[1], results
-  if tie:
-    assert results[0] == ('altloc A; partner modelled as K B 1 (altloc B); '
-      'occupancies sum to 0.80', 0.8, 'inspect'), results[0]
+    assert ac.reason == 'altloc A; partner modelled as HOH B 2 (altloc B)', \
+      ac.reason
+    assert approx_equal(ac.partner.occ, 0.4), ac.partner.occ
+    assert ac.flag == 'ok', ac.flag
+  # P 2 3: HOH A 3 is 0.25 A from the two-fold axis at x = -1/2, y = 1, and
+  # 0.975 A from the ligand; from the point on the axis it would be 1.152 A.
+  # HOH A 2 is 1.081 A from the ligand.
+  hoh_2 = [_partner_atom_line('O', 'B', 'HOH', '   2 ',
+                              (-19.754, -39.162, 29.983), 0.2, 'O')]
+  hoh_3 = [_partner_atom_line('O', 'B', 'HOH', '   3 ',
+                              (-19.779, 40.113, -28.288), 0.4, 'O')]
+  for lines in (gol_1 + hoh_2 + hoh_3, gol_1 + hoh_3 + hoh_2):
+    vl = _icode_manager([_icode_cryst1.replace('P 1', 'P 2 3')] + lines)
+    assert len(vl) == 1, len(vl)
+    ac = vl[0].get_alt_conf()
+    assert ac.reason == 'altloc A; partner modelled as HOH A 3 (altloc B)', \
+      ac.reason
+    assert approx_equal(ac.occupancy.occ_sum, 1.0), ac.occupancy.occ_sum
+    assert ac.flag == 'ok', ac.flag
 
 def run_test57():
   '''

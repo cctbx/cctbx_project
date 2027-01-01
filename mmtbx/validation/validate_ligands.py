@@ -334,6 +334,12 @@ def map_coefficients_as_mtz_object(fmodel, fill_missing=False, isotropize=True):
     coeffs_fofc, column_root_label="FOFCWT", label_decorator=label_decorator)
   return mtz_dataset.mtz_object()
 
+# Added to alt_conf.overlap_dist in the selection that collects atom groups
+# for _find_split_partner(). The selection moves a site with a symmetry mate
+# within 0.5 A onto the special position, by up to 1.16 A (m-3m), so two
+# sites can come out 2.32 A nearer or farther than they are.
+_PARTNER_SEARCH_MARGIN = 2.4
+
 _LIGAND_EXCLUDE_CLASSES = ["common_amino_acid", "modified_amino_acid",
   "common_rna_dna", "modified_rna_dna", "ccp4_mon_lib_rna_dna",
   "common_water", "common_element"]
@@ -1175,13 +1181,15 @@ class ligand_result(object):
     altloc. Of several, a ligand comes before a non-ligand, then the
     nearest: the order of the atoms in the file does not decide. The distance
     is the shortest between non-H atoms through any symmetry operator, the
-    identity included, as the candidates are found.
+    identity included, with the sites as the model has them. It decides both
+    whether an atom group is near enough (overlap_dist) and which is nearest.
     '''
     get_class = iotbx.pdb.common_residue_names_get_class
     own_altloc = self.altloc.strip()
     sel = ("within(%g, (%s)) and not (%s) "
            "and not (altloc ' ') and not (element H or element D)"
-           % (overlap_dist, self.sel_str_noH, self.sel_str))
+           % (overlap_dist + _PARTNER_SEARCH_MARGIN, self.sel_str_noH,
+              self.sel_str))
     isel = self.model.iselection(sel)
     if isel.size() == 0:
       return None
@@ -1208,30 +1216,42 @@ class ligand_result(object):
       candidates[ag.memory_id()] = ag
     if not candidates:
       return None
-    # Per candidate the shortest squared distance to the ligand, through any
-    # symmetry operator. A candidate with none inside the cutoff (the selection
-    # rounds it, and reads the sites of the hierarchy) lies at the cutoff.
-    sites_frac = self._xrs.sites_frac()
-    dist_sq = {}
+    # Per atom group the shortest squared distance to the ligand, through any
+    # symmetry operator, the sites as the model has them. Not
+    # xray.structure.closest_distances: it moves a site whose symmetry mate is
+    # within min_distance_sym_equiv onto the special position. An atom group
+    # without a pair inside overlap_dist is no candidate.
+    n_ligand = self.ligand_isel_noH.size()
+    isel = self.ligand_isel_noH.deep_copy()
+    owners = []
     for key, ag in candidates.items():
-      i_seqs = flex.size_t([a.i_seq for a in ag.atoms()
-                            if not a.element_is_hydrogen()])
-      d = self._xrs_ligand_noH.closest_distances(
-        sites_frac.select(i_seqs), overlap_dist).smallest_distances_sq
-      d = d.select(d >= 0)
-      if d.size():
-        dist_sq[key] = flex.min(d)
+      for atom in ag.atoms():
+        if atom.element_is_hydrogen(): continue
+        isel.append(atom.i_seq)
+        owners.append(key)
+    asu_mappings = self._xrs.select(isel).asu_mappings(
+      buffer_thickness=overlap_dist)
+    pg = crystal.neighbors_fast_pair_generator(
+      asu_mappings=asu_mappings, distance_cutoff=overlap_dist)
+    dist_sq = {}
+    for pair in pg:
+      i, j = sorted((pair.i_seq, pair.j_seq))
+      if i < n_ligand <= j:
+        key = owners[j - n_ligand]
+        dist_sq[key] = min(pair.dist_sq, dist_sq.get(key, pair.dist_sq))
+    candidates = [ag for key, ag in candidates.items() if key in dist_sq]
+    if not candidates:
+      return None
     def is_ligand(ag):
       return get_class(name=ag.resname) not in _LIGAND_EXCLUDE_CLASSES
     def rank(ag):
       prg = ag.parent()
       sites = flex.vec3_double(
         [a.xyz for a in ag.atoms() if not a.element_is_hydrogen()])
-      return (not is_ligand(ag),
-              dist_sq.get(ag.memory_id(), overlap_dist**2),
+      return (not is_ligand(ag), dist_sq[ag.memory_id()],
               prg.parent().id, prg.resseq_as_int(), prg.icode, ag.altloc,
-              ag.resname, sorted(sites))
-    ag = min(candidates.values(), key=rank)
+              ag.resname, sorted(sites), prg.resseq)
+    ag = min(candidates, key=rank)
     prg = ag.parent()
     return group_args(
       chain     = prg.parent().id.strip(),
