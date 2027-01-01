@@ -1,7 +1,7 @@
 from __future__ import absolute_import, division, print_function
 import sys, math
 from cctbx.array_family import flex
-from libtbx import adopt_init_args
+from libtbx import adopt_init_args, group_args
 from mmtbx import utils
 import scitbx.math
 from cctbx import adptbx
@@ -120,16 +120,15 @@ def dist2(xyz1, xyz2):
     d2+=(xyz2[i]-xyz1[i])**2
   return d2
 
-def get_rmsf_B_factor_per_residue_per_atom(hierarchys,
-                                           reference,
-                                           ignore_hd=True,
-                                           verbose=False):
+def get_rmsf_B_factor_per_atom(hierarchys,
+                               reference,
+                               ignore_hd=True,
+                               verbose=False):
   sites_carts = get_sites_carts(hierarchys, ignore_hd=ignore_hd)
   sel_hierarchys = get_selected_hierarchys(hierarchys, ignore_hd=ignore_hd)
   ref_sites_cart = reference.atoms().extract_xyz()
   diff = []
   tempFactor = {}
-  RMSF = {}
   for j, atom in enumerate(reference.atoms()):
     diff.append(0.)
     for sites_cart in sites_carts:
@@ -146,17 +145,7 @@ def get_rmsf_B_factor_per_residue_per_atom(hierarchys,
     tempFactor.setdefault(key, [])
 
     tempFactor[key].append(diff[j]*8*math.pi**2)
-
-    key = ((key_atom.parent().parent().parent().id,
-            key_atom.parent().parent().resseq,
-            key_atom.parent().resname,
-           ))
-    RMSF.setdefault(key, [])
-    RMSF[key].append(diff[j])
-
-  for key, item in RMSF.items():
-    RMSF[key] =  sum(item)/len(item)
-  return tempFactor, RMSF, diff
+  return tempFactor, diff
 
 class manager(object):
   def __init__(self,
@@ -514,8 +503,8 @@ class manager(object):
                               ignore_hd=ignore_hd,
                               verbose=verbose,
                               )
-    self.tempFactor, self.per_residue, self.per_atom = \
-      get_rmsf_B_factor_per_residue_per_atom(
+    self.tempFactor, self.per_atom = \
+      get_rmsf_B_factor_per_atom(
         ensemble_hierarchys,
         self.centroid_hierarchy,
         # mean_sites_cart,
@@ -525,8 +514,9 @@ class manager(object):
 
     if verbose:
       print('Per residue rmsf', file=out)
-      for i, (key, item) in enumerate(self.per_residue.items()):
-        print('  %5d : %s %0.2f' % (i,key,item), file=out)
+      for i, r in enumerate(self.rmsf_per_residue()):
+        print('  %5d : %s %0.2f' % (i, (r.chain_id, r.resid, r.resname),
+                                    r.all_atoms), file=out)
         if i>=max_print: break
 
       print('B-factor', file=out)
@@ -565,6 +555,65 @@ class manager(object):
       filename,
       crystal_symmetry = crystal_symmetry,
     )
+
+  def rmsf_per_residue(self):
+    """
+    RMSF to the centroid model per residue, backbone and side chain apart,
+    without H and water. Needs ensemble_rmsf_stats to be run first.
+    The models are compared where they are, not superposed.
+
+    Returns
+    -------
+    list of group_args
+        chain_id, resid, resname and the mean RMSF in Angstrom of all_atoms,
+        backbone (N, CA, C, O, OXT) and side_chain. The last two are None for a
+        residue without such atoms or that is not an amino acid.
+    """
+    from iotbx.pdb import common_residue_names_get_class
+    if not hasattr(self, 'per_atom'):
+      assert 0, 'need to run ensemble_rmsf_stats'
+    def mean(values):
+      return sum(values)/len(values) if values else None
+    rows = []
+    i = 0
+    for rg in self.centroid_hierarchy.residue_groups():
+      resname = rg.atom_groups()[0].resname
+      is_protein = common_residue_names_get_class(resname) in (
+        'common_amino_acid', 'modified_amino_acid')
+      backbone, side_chain = [], []
+      for atom in rg.atoms():
+        if atom.name.strip() in ('N', 'CA', 'C', 'O', 'OXT'):
+          backbone.append(self.per_atom[i])
+        elif not atom.element_is_hydrogen():
+          side_chain.append(self.per_atom[i])
+        i += 1
+      rows.append(group_args(
+        chain_id=rg.parent().id,
+        resid=rg.resid(),
+        resname=resname,
+        all_atoms=mean(backbone + side_chain),
+        backbone=mean(backbone) if is_protein else None,
+        side_chain=mean(side_chain) if is_protein else None))
+    return rows
+
+  def write_rmsf_per_residue(self, filename):
+    """
+    Write the values of rmsf_per_residue as a table, one residue per line.
+    A missing value and a blank chain id are written as '-'.
+
+    Parameters
+    ----------
+    filename : str
+    """
+    def text(value):
+      return '-' if value is None else '%.2f' % value
+    with open(filename, 'w') as f:
+      print('# RMSF to the centroid model (A), without H and water', file=f)
+      print('#chain resid resname    all backbone side_chain', file=f)
+      for r in self.rmsf_per_residue():
+        print('%6s %5s %7s %6s %8s %10s' % (r.chain_id.strip() or '-',
+          r.resid, r.resname, text(r.all_atoms), text(r.backbone),
+          text(r.side_chain)), file=f)
 
   def ensemble_mean_geometry_stats(self,
                                    restraints_manager,
@@ -912,3 +961,4 @@ if __name__ == '__main__':
   print('Number of models : %s' % (len(pdb_hierarchys)))
   erm.ensemble_rmsf_stats(pdb_hierarchys)
   erm.write_centroid_hierarchy('centroid.pdb', pdb_input.crystal_symmetry())
+  erm.write_rmsf_per_residue('rmsf.txt')
