@@ -695,6 +695,9 @@ def run_test48():
   A) and GOL B 1A (altloc B) name each other, with the chain. The water HOH
   B 1 is the partner of GOL A 1. GOL B 1 is the partner of GOL A 1, and not
   the water HOH A 3. The water HOH A 1 after TER is the partner of GOL A 1.
+  A residue of another MODEL is not the partner: GOL A 1 (altloc B) or the
+  water HOH A 2 (altloc B) in MODEL 2 leave GOL A 1 (altloc A) of MODEL 1 a
+  lone altloc.
   '''
   print('test48')
   vl = _icode_manager([_icode_cryst1]
@@ -748,6 +751,19 @@ def run_test48():
     ac.reason
   assert approx_equal(ac.occupancy.occ_sum, 1.0)
   assert ac.flag == 'ok', ac.flag
+  # the other conformer, or a water, in another MODEL
+  for lines, n_ligands in (
+      (_icode_gol_lines('A', '   1 ', altloc='B', dx=0.3, dy=0.3, occ=0.4), 2),
+      ([_partner_atom_line('O', 'B', 'HOH', '   2 ', (6.300, 9.000, 5.300),
+                           0.4, 'O')], 1)):
+    vl = _icode_manager([_icode_cryst1, 'MODEL        1'] + gol_1
+      + ['ENDMDL', 'MODEL        2'] + lines + ['ENDMDL'])
+    assert len(vl) == n_ligands, len(vl)
+    for lr in vl:
+      ac = lr.get_alt_conf()
+      assert ac.state == 'lone_altloc', ac.reason
+      assert ac.partner is None
+      assert ac.flag == 'inspect', ac.flag
 
 def run_test49():
   '''
@@ -892,15 +908,6 @@ def _partner_atom_line(name, altloc, resname, resid, xyz, occ, element,
           % ((name, altloc, resname, chain, resid) + tuple(xyz)
              + (occ, element)))
 
-def _partner_alt_conf(vl, resseq):
-  '''
-  get_alt_conf() of the one ligand of chain A with the residue number given.
-  '''
-  lrs = [lr for lr in vl
-         if lr.sel_str.startswith('chain A and resseq %d and ' % resseq)]
-  assert len(lrs) == 1, [lr.sel_str for lr in vl]
-  return lrs[0].get_alt_conf()
-
 def run_test56():
   '''
   The partner of a split residue does not depend on the file order. GOL A 1
@@ -926,7 +933,8 @@ def run_test56():
                 hoh_3 + gol_2 + gol_1):
     vl = _icode_manager([_icode_cryst1] + lines)
     assert len(vl) == 2, len(vl)
-    ac_1, ac_2 = _partner_alt_conf(vl, 1), _partner_alt_conf(vl, 2)
+    ac_1 = find_lr(vl, 'chain A and resseq 1').get_alt_conf()
+    ac_2 = find_lr(vl, 'chain A and resseq 2').get_alt_conf()
     assert ac_1.state == 'split_residue', ac_1.state
     assert (ac_1.partner.resname, ac_1.partner.chain, ac_1.partner.resseq,
       ac_1.partner.altloc) == ('GOL', 'A', 2, 'B'), ac_1.reason
@@ -944,7 +952,7 @@ def run_test56():
   vl = _icode_manager([_icode_cryst1] + gol_1 + gol_2
     + [_partner_atom_line('O', 'B', 'HOH', '   3 ', (6.482, 7.294, 5.563),
                           0.4, 'O')])
-  ac_1 = _partner_alt_conf(vl, 1)
+  ac_1 = find_lr(vl, 'chain A and resseq 1').get_alt_conf()
   assert ac_1.reason == 'altloc A; partner modelled as GOL A 2 (altloc B)', \
     ac_1.reason
   assert ac_1.partner.is_ligand is True
