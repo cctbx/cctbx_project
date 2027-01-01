@@ -11,6 +11,7 @@ Entries have the form of run_tests.py: "$D" is the libtbx source directory.
 tst_list = [
   "$D/langchain/tests/tst_langchain_tools.py",
   "$D/langchain/tests/tst_ligand_fit_asked_for.py",
+  "$D/langchain/tests/tst_ligand_users_words.py",
   "$D/langchain/tests/tst_v112_13_fixes.py",
   "$D/langchain/tests/tst_perceive_stop_checks.py",
   "$D/langchain/tests/tst_audit_fixes.py",

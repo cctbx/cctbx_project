@@ -65,6 +65,17 @@ residue is included when any of its atoms falls inside the radius. The upper \
 bound is deliberate: the same radius selects the atoms removed from the model \
 before the sites omit map is recomputed, and deleting a wide shell degrades the \
 scaling and makes that map noisier and more bias-prone."
+limit_bond_order_search = False
+  .type = bool
+  .short_caption = Limit the bond order search
+  .help = "Give each call of RDKit's search for the bond orders and the total \
+charge of a ligand an iteration limit. Without it the search does not end for \
+some large ligands (EVB of 6gd6). With it, a call that reaches the limit is \
+not used: another atom order is tried, and if none gives the molecule the \
+ligand gets approximate fragments, with a reason that names the limit. In the \
+interaction profile such a residue, the ligand or a neighbour, has no charged \
+groups and no rings, so contacts to it can be missing; it is listed with the \
+reason in the JSON file (charged_group_failures, ring_failures)."
 model_fn_reduce2 = None
   .type = path
 save_fragment_png = False
@@ -180,13 +191,14 @@ def _compact_labels(labels):
       groups.append((key, [f[-1]]))
   return " ... ".join(["%s %s%s" % (k[0], " ".join(names), k[1]) for k, names in groups])
 
-def interaction_profile(model, ligand_isel, sel_str, params):
+def interaction_profile(model, ligand_isel, sel_str, params, limit_iterations=False):
   """
   The ligand_interactions profile of one ligand (conformer) as plain Python types
   (picklable, JSON-able): status ok / skipped (no H) / failed (the reason; the
   exception is not raised), counts, the counts as validate_ligands counts
   overlaps and H-bonds (pnp, from the profile's own ligand_overlaps), a compact
-  entry list, the full as_dict and the time.
+  entry list, the full as_dict and the time. limit_iterations: the builder's
+  iteration limits for the charged groups and the rings (off by default).
   """
   t0 = time.time()
   out = dict(sel_str=sel_str, status=None, reason=None, seconds=None)
@@ -195,7 +207,8 @@ def interaction_profile(model, ligand_isel, sel_str, params):
       "none in the input)")
     return out
   try:
-    m = ligand_interactions.manager(model, ligand_isel, sel_str, params=params).run()
+    m = ligand_interactions.manager(model, ligand_isel, sel_str, params=params,
+      limit_iterations=limit_iterations).run()
     atoms = model.get_hierarchy().atoms()
     cs = model.crystal_symmetry()
     uc = cs.unit_cell() if cs is not None else None
@@ -1442,7 +1455,8 @@ class ligand_result(object):
     rc = rdkit_utils.residue_rigid_components(
       model         = self.model,
       residue_group = ag_ligand.parent(),
-      altloc        = ag_ligand.altloc.strip())
+      altloc        = ag_ligand.altloc.strip(),
+      limit_iterations = self.params.limit_bond_order_search)
     self.ligand_rigid_components_isels = rc.components
     self._frag_mol, self._rdkit_frags = rc.mol, rc.frags
     self.fragments_approximate = rc.approximate
@@ -1964,7 +1978,8 @@ class ligand_result(object):
     if getattr(self, '_interactions', None) is not None:
       return self._interactions
     self._interactions = interaction_profile(self.model, self.ligand_isel,
-      self.sel_str, self.params.ligand_interactions)
+      self.sel_str, self.params.ligand_interactions,
+      limit_iterations=self.params.limit_bond_order_search)
     return self._interactions
 
   # ----------------------------------------------------------------------------

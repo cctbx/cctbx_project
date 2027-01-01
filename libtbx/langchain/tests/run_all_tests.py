@@ -2637,6 +2637,7 @@ def main():
             ("Docs index rebuild",
              "tst_docs_index_rebuild_keeps_old"),
             ("Ligand fit asked for", "tst_ligand_fit_asked_for"),
+            ("Ligand in the user's words", "tst_ligand_users_words"),
             ("Advice words", "tst_advice_words"),
             ("Advice Consequences", "tst_advice_consequences"),
             ("Validation peaks and RSCC",

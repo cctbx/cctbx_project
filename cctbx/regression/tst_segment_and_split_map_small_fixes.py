@@ -996,6 +996,122 @@ def tst_save_box_map_ncs_au_boxed_map():
       assert flex.max(flex.abs(half_map.as_1d().select(inside) -
         expected.as_1d().select(inside))) == 0, "half map at another place"
 
+def tst_helical_z_range_from_pitch():
+  """With restrict_z_turns_for_helical_symmetry the z range is that number
+  of turns times the pitch of the helix (60 degrees and 3 A a step: 18 A),
+  wherever the helix axis is in the coordinate frame, for a rise of 1.41 A,
+  for steps of 1, 179.4 and 180 degrees (the file has 4 decimals) and for
+  a helix without rotation (pitch from the smallest angle used, 0.1
+  degrees). For an axis tilted by 5 degrees from z it is the part of that
+  length along z. With min_rise above the rise of a step, or with a rise
+  of less than min_rise_fraction of the translation of the step, the whole
+  translation of the step is taken as the rise."""
+  from cctbx.maptbx.segment_and_split_map import master_phil, \
+    get_max_z_range_for_helical_symmetry
+  shifts = ((-20., -20., -20.), (0., 0., 0.), (30., -45., 7.))
+  # the axis at x, y = (0, 0), (20, 20), (50, -25), also (130, 130) for the
+  # step of 1 degree and (200, 200) for 179.4 degrees; the tilted axis at
+  # one place that is_helical_along_z accepts
+  for turns, step_deg, rise, tilt_deg, pitch, tolerance, shift_list in (
+      (1., 60., 3., 0., 18., 1.e-3, shifts),
+      (2.5, 60., 3., 0., 18., 1.e-3, shifts),
+      (1., 22.03, 1.41, 0., 1.41 * 360. / 22.03, 1.e-3, shifts),
+      (1., 60., 3., 5., 18. * math.cos(math.radians(5.)), 1.e-3,
+        ((15., -40., 30.),)),
+      (1., 1., 4.75, 0., 1710., 0.02, shifts + ((110., 110., 0.),)),
+      (1., 179.4, 2.4, 0., 2.4 * 360. / 179.4, 1.e-3,
+        shifts + ((180., 180., 0.),)),
+      (1., 180., 2.4, 0., 4.8, 1.e-3, shifts),
+      (1., 0., 3., 0., 10800., 1.e-3, shifts)):
+    for i, shift_cart in enumerate(shift_list):
+      params = master_phil.extract()
+      params.input_files.ncs_file = write_helical_ncs_file(
+        "helical_z_range_%d" % i, shift_cart, step_deg = step_deg,
+        rise = rise, tilt_deg = tilt_deg)
+      params.map_modification.restrict_z_turns_for_helical_symmetry = turns
+      max_z = get_max_z_range_for_helical_symmetry(params, out = StringIO())
+      assert abs(max_z - turns * pitch) < tolerance * turns * pitch, (
+        turns, step_deg, tilt_deg, shift_cart, max_z)
+  # a rise of min_rise or less is taken as the rounding of operators
+  # without a rise, and the whole translation of a step is used (axis at
+  # (20, 20): 6 steps of sqrt(20**2 + 20**2 + 3**2) A)
+  params = master_phil.extract()
+  params.input_files.ncs_file = write_helical_ncs_file("helical_min_rise")
+  params.map_modification.restrict_z_turns_for_helical_symmetry = 1.
+  for min_rise, pitch in ((2.9, 18.), (3.1, 6. * math.sqrt(809.))):
+    max_z = get_max_z_range_for_helical_symmetry(params,
+      min_rise = min_rise, out = StringIO())
+    assert abs(max_z - pitch) < 1.e-3 * pitch, (min_rise, max_z)
+  # part of a ring (no rise) with its axis tilted by 5 degrees and far from
+  # the origin: the 4 decimals of the file leave a rise of 0.106 A, which
+  # is less than min_rise_fraction of the translation of a step (1066 A),
+  # so the whole translation is used
+  params.input_files.ncs_file = write_helical_ncs_file("helical_far_ring",
+    (480., 1980., 80.), step_deg = 30., rise = 0., tilt_deg = 5.)
+  whole = get_max_z_range_for_helical_symmetry(params, min_rise = 1.e6,
+    out = StringIO())
+  max_z = get_max_z_range_for_helical_symmetry(params, out = StringIO())
+  assert whole > 12000 and abs(max_z - whole) < 1.e-6 * whole, (max_z, whole)
+  max_z = get_max_z_range_for_helical_symmetry(params,
+    min_rise_fraction = 0., out = StringIO())
+  assert max_z < 2., max_z
+  # an axis along x through (20, 20, 20), which is_helical_along_z accepts
+  # (5 degrees and 3 A a step): no rise along z, so the range is 3600
+  # times the whole translation of a step
+  params.input_files.ncs_file = write_helical_ncs_file("helical_across",
+    step_deg = 5., tilt_deg = 90.)
+  whole = 3600. * math.sqrt(3.**2 +
+    (2. * math.sqrt(800.) * math.sin(math.radians(2.5)))**2)
+  max_z = get_max_z_range_for_helical_symmetry(params, out = StringIO())
+  assert abs(max_z - whole) < 1.e-3 * whole, (max_z, whole)
+
+def tst_helical_default_turns_cut_nothing():
+  """With the default of restrict_z_turns_for_helical_symmetry nothing is
+  cut along z: all planes of a map 2000 A long are kept for a helix with a
+  pitch of 4.8 A (179.4 degrees and 2.4 A a step). With 2 turns asked for
+  (9.6 A), 10 planes are kept on each side of the middle. Nothing is cut
+  either for part of a ring (5 degrees a step, no rise, axis tilted by 0.01
+  degrees), where the 4 decimals of the file leave a rise of less than
+  0.001 A, for part of a ring of 2 degree steps with its axis tilted by 5
+  degrees and near the origin, which only min_rise catches, or for
+  operators about an axis along x, which is_helical_along_z accepts and
+  which have no rise along z. The default has to be a number: with None
+  the run would also skip the second boxing, which selects the operators
+  that stay in the box."""
+  from cctbx import crystal
+  from scitbx.array_family import flex
+  from libtbx import group_args
+  from cctbx.maptbx.segment_and_split_map import master_phil, \
+    get_max_z_range_for_helical_symmetry, get_bounds_for_helical_symmetry
+  n_z = 2000 # planes 1 A apart
+  box = group_args(
+    map_data = flex.double(flex.grid(2, 2, n_z)),
+    map_box = flex.double(flex.grid(2, 2, n_z)), # (not used for this)
+    gridding_first = (0, 0, 0),
+    gridding_last = (1, 1, n_z - 1))
+  crystal_symmetry = crystal.symmetry((2., 2., n_z, 90., 90., 90.), "P1")
+  helix = dict(step_deg = 179.4, rise = 2.4)
+  ring = dict(shift_cart = (10., 10., 30.), step_deg = 5., rise = 0.,
+    tilt_deg = 0.01)
+  # (an arc with its axis near the origin, which only min_rise catches)
+  near_ring = dict(shift_cart = (-26.227, -21.133, -0.975), step_deg = 2.,
+    rise = 0., tilt_deg = 5.)
+  across = dict(step_deg = 5., tilt_deg = 90.)
+  for turns, z_range, operators in ((None, (0, n_z - 1), helix),
+      (2., (989, 1009), helix), (None, (0, n_z - 1), ring),
+      (None, (0, n_z - 1), near_ring), (None, (0, n_z - 1), across)):
+    params = master_phil.extract()
+    params.input_files.ncs_file = write_helical_ncs_file(
+      "helical_default_turns", **operators)
+    if turns is not None:
+      params.map_modification.restrict_z_turns_for_helical_symmetry = turns
+    params.map_modification.restrict_z_distance_for_helical_symmetry = \
+      get_max_z_range_for_helical_symmetry(params, out = StringIO())
+    lower_bounds, upper_bounds = get_bounds_for_helical_symmetry(
+      params, box = box, crystal_symmetry = crystal_symmetry)
+    assert (lower_bounds[2], upper_bounds[2]) == z_range, (
+      turns, lower_bounds, upper_bounds)
+
 def tst_origin_shift_of_map_boxed_twice():
   """The origin shift of a run is the shift from the map that was given to
   the boxed map. A run with symmetry boxes the map twice (around the
@@ -1043,6 +1159,9 @@ def tst_origin_shift_of_map_boxed_twice():
         boxing, shifts, origin_cart)
     if operators:
       assert len(operators[0]) == len(operators[1]) > 1, (boxing, operators)
+      if boxing == "twice_helical": # only the operators that stay in the
+        # box (all 17 if it is not boxed again)
+        assert len(operators[0]) == 2, (boxing, operators)
       for rt_0, rt_1 in zip(operators[0], operators[1]):
         assert max([abs(a - b) for a, b in zip(rt_0, rt_1)]) < 1.e-3, (
           boxing, rt_0, rt_1)
@@ -1077,20 +1196,25 @@ def write_map_and_half_maps(tag, map_origin = None, half_map_origin = None):
     "output_directory = %s" % out_dir]
   return args, out_dir, mm.map_data().all()
 
-def write_helical_ncs_file(tag, shift_cart = (0., 0., 0.)):
-  """Write a file with helical symmetry along z (7 operators, 60 degrees
-  and 3 A apart), its axis moved by shift_cart, and return its name."""
-  import math
+def write_helical_ncs_file(tag, shift_cart = (0., 0., 0.), step_deg = 60.,
+    rise = 3., tilt_deg = 0.):
+  """Write a file with helical symmetry along z (7 operators, step_deg
+  degrees and rise A apart), its axis moved by shift_cart and tilted from
+  z by tilt_deg degrees, and return its name."""
   from scitbx import matrix
   from mmtbx.ncs.ncs import ncs
   file_name = PREFIX + tag + ".ncs_spec"
   center = matrix.col((20., 20., 20.)) + matrix.col(shift_cart)
+  c, s = math.cos(math.radians(tilt_deg)), math.sin(math.radians(tilt_deg))
+  tilt = matrix.sqr((c, 0, s, 0, 1, 0, -s, 0, c))
+  axis = tilt * matrix.col((0., 0., 1.))
   rotations, translations = [], []
   for i in range(-3, 4):
-    c, s = math.cos(i * math.pi / 3), math.sin(i * math.pi / 3)
-    rotation = matrix.sqr((c, -s, 0, s, c, 0, 0, 0, 1))
+    c = math.cos(math.radians(i * step_deg))
+    s = math.sin(math.radians(i * step_deg))
+    rotation = tilt * matrix.sqr((c, -s, 0, s, c, 0, 0, 0, 1)) * tilt.inverse()
     rotations.append(rotation)
-    translations.append(center - rotation * center + matrix.col((0, 0, 3 * i)))
+    translations.append(center - rotation * center + rise * i * axis)
   ncs_object = ncs()
   ncs_object.import_ncs_group(ncs_rota_matr = rotations,
     trans_orth = translations, chain_residue_id = [[None] * 7, [None] * 7])
@@ -1344,6 +1468,7 @@ TESTS = [tst_unrecognised_arguments, tst_local_sharpening_output_dir,
   tst_nearest_lattice_points, tst_refine_sharpening_removed_arguments,
   tst_refine_sharpening_runs, tst_record_b_iso,
   tst_fraction_complete_removed,
+  tst_helical_z_range_from_pitch, tst_helical_default_turns_cut_nothing,
   tst_origin_shift_of_map_boxed_twice, tst_save_box_map_ncs_au_boxed_map,
   tst_box_solvent_fraction_without_phenix,
   tst_run_without_phenix_soft_mask, tst_half_maps_boxed_like_map,

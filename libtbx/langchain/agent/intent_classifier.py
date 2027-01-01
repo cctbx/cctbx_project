@@ -244,6 +244,15 @@ _NOT_JUST = re.compile(
     r"\b" + advice_words.NOT_WORD + r" " + advice_words.JUST + r"\b"
     r"(?! (?:yet|now|then|today|currently)\b)",
     re.IGNORECASE)
+# The number of a line of a numbered list ("1. do not fit the
+# ligand"): _sentences gives it as a sentence of its own, which
+# only_declines_a_ligand_fit would take for words that say more.
+# (It reads the text twice, and one reading that is a refusal is
+# enough: with the number taken out, for a sentence that goes on
+# over the number ("do not fit\n1. ATP"), and with the number made
+# the "-" of a list, which keeps the lines of a list without full
+# stops apart.)
+_LIST_NUMBER = re.compile(r"^[ \t]*\d+\.[ \t]+", re.MULTILINE)
 # The words a sentence may begin with before what it says.  Before
 # them a refusal may have marks that are no words (a quote, a
 # bracket, the "-" of a list, the "**" of an emphasis) and the
@@ -525,8 +534,7 @@ def ligand_fit_in_advice(advice):
         sentence = " ".join(_NOT_JUST.sub(" ", sentence).split())
         requests = list(_FIT_REQUEST.finditer(sentence))
         a_question = "?" in sentence or "?" in after
-        if (":" not in before and not a_question
-                and _plainly_refuses(sentence)):
+        if _is_a_plain_refusal(before, sentence, after):
             refused = True
         elif not requests:
             if _names_another_fit(sentence):
@@ -539,6 +547,70 @@ def ligand_fit_in_advice(advice):
     if refused and not unclear:
         return DECLINED
     return None
+
+
+def _is_a_plain_refusal(before, sentence, after):
+    """Say whether a sentence of _sentences (blanks made single)
+    plainly refuses the fit: not the sentence right after a colon,
+    and not a question."""
+    return (":" not in before and "?" not in sentence
+            and "?" not in after and _plainly_refuses(sentence))
+
+
+def only_declines_a_ligand_fit(advice):
+    """Say whether the text is a plain refusal of the fit of a
+    ligand and nothing more: it has a sentence, and every sentence
+    of it plainly refuses the fit, as ligand_fit_in_advice reads a
+    sentence ("Do not fit any ligands in the model.", "Do not run
+    phenix.ligandfit on this model."), but for one thing: a "not
+    just" is not taken out of the sentence first, so "Don't just
+    skip ligand fitting." is no refusal here.
+
+    The numbers of a list ("1. ") are no words of the text: see
+    _LIST_NUMBER.
+
+    A refusal that names one ligand or file ("Do not fit ADP.")
+    is a refusal of the fit, as ligand_fit_in_advice reads it: no
+    other ligand is then fitted either.
+
+    A text that says more is not one: it can name another ligand
+    ("Do not fit ATP. Use NAD instead."), put the fit off ("Do not
+    fit the ligand. Do it after refinement.") or ask for other work
+    in words that this module does not read.  For the user's own
+    words, which the directive extractor asks about: where they are
+    such a text, a language model's rewrite of them is not asked.
+
+    Parameters
+    ----------
+    advice : str
+        The text, in lower case, with the names of files replaced
+        (raw_advice_scanner.without_file_names).
+
+    Returns
+    -------
+    bool
+    """
+    if not isinstance(advice, str):
+        return False
+    text = advice.lower().replace("\r\n", "\n").replace("\r", "\n")
+    # (the numbers of a list: taken out, or each made a list mark)
+    return any(_every_sentence_refuses(_LIST_NUMBER.sub(mark, text))
+               for mark in ("", "- "))
+
+
+def _every_sentence_refuses(text):
+    """Say whether the text has a sentence and every sentence of it
+    plainly refuses the fit of a ligand."""
+    refuses = False
+    for before, sentence, after in _sentences(text):
+        # (the sentence as it is written: ligand_fit_in_advice takes
+        # "not just" out of it first, and "don't just skip ligand
+        # fitting" would then be a refusal here)
+        sentence = " ".join(sentence.split())
+        if not _is_a_plain_refusal(before, sentence, after):
+            return False
+        refuses = True
+    return refuses
 
 
 def ligand_fit_instruction(advice, directives=None):
@@ -928,13 +1000,41 @@ _STOP_RIGHT_BEFORE = re.compile(
 _CLAUSE_END = re.compile(r"[,;:.!?](?:\s|$)|\s(?:and|then|but)\s")
 
 
-def _after_a_denied_stop(advice_lower, position):
-    """Say whether what is named at this place is where the text
-    says not to stop ("do not stop after the first refinement"), as
-    advice_words.denied_before reads the words before "stop"."""
-    stop = _STOP_RIGHT_BEFORE.search(advice_lower[:position])
-    return bool(stop) and advice_words.denied_before(
-        advice_lower[:stop.start()])
+# A name with a gap in it
+_A_GAP = re.compile(r"\s")
+
+
+def _end_of_the_name(advice_lower, program, start, end):
+    """Where the name of a program that an alias found from start
+    to end ends: the end of the program's own name where that name
+    stands at start and is longer (an alias can end before the name
+    does: "real_space_refin" in "real_space_refine"), and end
+    otherwise.  Whether the word ends there is the caller's to
+    check."""
+    name = program.rpartition(".")[2]
+    name_end = start + len(name)
+    if name_end > end and advice_lower.startswith(name, start):
+        return name_end
+    return end
+
+
+def _after_a_denied_stop(advice_lower, start, end):
+    """Say whether what is named from start to end is where the
+    text says not to stop ("do not stop after the first
+    refinement"), as advice_words.refused_at reads the words before
+    "stop".  A suggested stop names its program in one whole word,
+    from start to end: a name with a gap in it can hold more than
+    the name, and is read as advice_words.denied_before reads the
+    words before "stop".  (A name that is only the first part of a
+    word, "validation" in "validationcryoem", needs no check here:
+    refused_at takes only a mention that ends the text as a
+    suggestion.)"""
+    stop = _STOP_RIGHT_BEFORE.search(advice_lower[:start])
+    if not stop:
+        return False
+    if _A_GAP.search(advice_lower, start, end):
+        return advice_words.denied_before(advice_lower[:stop.start()])
+    return advice_words.refused_at(advice_lower, stop.start(), end)
 
 
 def _first_program_named(advice_lower):
@@ -952,8 +1052,16 @@ def _first_program_named(advice_lower):
         for alias in aliases
         for found in re.finditer(alias, advice_lower, re.IGNORECASE)]
     denied = []
-    for _, start, end in mentions:
-        if _after_a_denied_stop(advice_lower, start):
+    for program, start, end in mentions:
+        # (the program's own name counts for the program that the
+        # text would name, the first: "refinement" in
+        # "ensemble_refinement" is found first, and is not that name)
+        if program == mentions[0][0]:
+            name_end = _end_of_the_name(
+                advice_lower, program, start, end)
+        else:
+            name_end = end
+        if _after_a_denied_stop(advice_lower, start, name_end):
             clause_end = _CLAUSE_END.search(advice_lower, start, end)
             denied.append(
                 (start, clause_end.start() if clause_end else end))

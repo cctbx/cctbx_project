@@ -877,6 +877,60 @@ def test_a_limit_and_a_word_that_says_not():
   print("  PASSED")
 
 
+def test_a_suggestion_refuses_nothing():
+  """advice_words.refused_at: the words before a skip or stop refuse
+  it as denied_before reads them, but for the one text that only
+  suggests it ("why not ...?", "there is no reason not to ...",
+  with or without the heading of the user's words)."""
+  print("Test: a_suggestion_refuses_nothing")
+  heading = advice_words.USERS_WORDS_HEADING
+  for text, refused in (
+      ("why not skip validation?", False),
+      ("why not skip validation", False),
+      ("  why  not skip validation ?!", False),
+      ("why not skip validation? ", False),
+      ("there is no reason not to skip validation.", False),
+      ("there's no reason not to skip validation.", False),
+      ("there\u2019s no reason not to skip validation.", False),
+      (heading + "\nwhy not skip validation?", False),
+      (heading + " why not skip validation?", False),
+      # a plain request was never refused
+      ("skip validation.", False),
+      ("please skip validation", False),
+      # a refusal
+      ("do not skip validation.", True),
+      ("never skip validation", True),
+      ("we cannot skip validation?", True),
+      (heading + "\nnever skip validation.", True),
+      # more than the suggestion: read as denied_before reads it
+      ("refine. why not skip validation?", True),
+      ("why not skip validation? actually, do not.", True),
+      ("why not skip validation only if it was run?", True),
+      ("why not skip validation_cryoem?", True),
+      ("why not skip validationcryoem?", True),
+      ("why not skip validations?", True),
+      ("why not skip validation2?", True),
+      ("why not to skip validation.", True),
+      ("why not even skip validation?", True),
+      ("is there no reason not to skip validation?", True),
+      ("readme:\nwhy not skip validation?", True),
+      (heading + "\nwhy not skip validation?\nfrom readme file:\nx",
+       True)):
+    start = text.index("skip validat")
+    end = text.index("validat") + len("validation")
+    assert_equal(advice_words.refused_at(text, start, end), refused, text)
+  # a long run of blanks after the suggestion is read in a bounded
+  # time (a second: the pattern this one took the place of needed
+  # half a minute for this text)
+  import time
+  text = "why not skip validation" + " " * 100000 + "x"
+  began = time.time()
+  assert_true(advice_words.refused_at(
+    text, text.index("skip"), len("why not skip validation")))
+  assert_true(time.time() - began < 5.0, time.time() - began)
+  print("  PASSED")
+
+
 def test_a_long_list_is_read_in_a_bounded_time():
   """A long list that does not end as a list should, before the
   name or after it, is read as no list, and in a time that does not

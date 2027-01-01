@@ -1446,6 +1446,114 @@ def test_a_denied_stop_sets_no_stop():
                         "skip_validation": True})
 
 
+def test_a_suggested_skip_or_stop_is_kept():
+    """ "Why not skip validation?" and "why not stop after the first
+    refinement?" suggest the skip or the stop: the "not" in them is
+    no refusal, and the limit of one refinement stays."""
+    for advice in (
+            "Why not skip validation?",
+            "Why not skip validation",
+            "There is no reason not to skip validation.",
+            # (the other endings of the word)
+            "Why not skip validating?",
+            "Why not skip validate?",
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_true(stop.get("skip_validation") is True, advice)
+    skips, stop = _skips_and_stop("Why not stop after MR?")
+    assert_equal(stop.get("after_program"), "phenix.phaser")
+    # (reasons against the skip; a text that says more than the
+    # suggestion is read as before: more words may take it back)
+    for advice in (
+            "Why not to skip validation.",
+            "Why not even skip validation?",
+            "Why not skip validation? Actually, do not skip validation.",
+            "Why not skip validation? Actually, do not skip it.",
+            "Why not skip validation; actually, do not skip it.",
+            "Why not skip validation\nDo not skip it",
+            "Why not skip validation, actually do not skip it.",
+            "It is not true that there is no reason not to skip"
+            " validation.",
+            "I disagree that there is no reason not to skip"
+            " validation.",
+            '"Why not skip validation?" is bad advice.',
+            "Ignore this suggestion:\nWhy not skip validation?",
+            "Why not skip validation only if it has already been run?",
+            "Why not skip validation as long as it has been run?",
+            # (a longer word is not the validation)
+            "Why not skip validationcryoem?",
+            # (a known limit: a suggestion after other words is not
+            # read as one)
+            "Refine the model. Why not skip validation?",
+            ):
+        skips, stop = _skips_and_stop(advice)
+        assert_true(not stop.get("skip_validation"), advice)
+    skips, stop = _skips_and_stop(
+        "Why not stop after the first refinement?")
+    assert_equal(stop.get("max_refine_cycles"), 1)
+    # (with more after it, and with a longer word, as before)
+    for advice in (
+            "Why not stop after the first refinement? Actually, do not"
+            " stop there.",
+            "Why not stop after refinements?"):
+        skips, stop = _skips_and_stop(advice)
+        assert_true("after_program" not in stop, advice)
+        assert_true("max_refine_cycles" not in stop, advice)
+
+
+def test_a_suggested_skip_is_kept_as_the_agent_hands_it_on():
+    """The agent hands the user's words on under a heading
+    (advice_preprocessor.combine_raw_advice): the suggestion is read
+    there too, by the rules and beside the reply of a language
+    model; with a README after it the text says more, and is read
+    as before."""
+    import json
+    from agent import directive_extractor as _directive_extractor
+    from agent.advice_preprocessor import combine_raw_advice
+    for words in ("Why not skip validation?",
+                  "There is no reason not to skip validation.",
+                  "There's no reason not to skip validation.",
+                  "Why not skip validation ?!"):
+        skips, stop = _skips_and_stop(combine_raw_advice(words, None))
+        assert_true(stop.get("skip_validation") is True, words)
+    for words, readme in (
+            ("Why not skip validation? Actually, do not skip it.", None),
+            ("Ignore this suggestion:\nWhy not skip validation?", None),
+            ("Why not skip validation?", "Solve the structure by MR.")):
+        skips, stop = _skips_and_stop(combine_raw_advice(words, readme))
+        assert_true(not stop.get("skip_validation"), words)
+    skips, stop = _skips_and_stop(combine_raw_advice(
+        "Why not stop after the first refinement?", None))
+    assert_equal(stop.get("max_refine_cycles"), 1)
+    # the model sets the skip from the prepared advice, and the
+    # user's own words under the heading do not take it away
+    saved = _directive_extractor._call_llm
+    reply = {"stop_conditions": {"skip_validation": True}}
+    _directive_extractor._call_llm = lambda *a, **k: json.dumps(reply)
+    try:
+        for words, prepared, skipped in (
+                ("Why not skip validation?", "skip validation", True),
+                ("Never skip validation.", "skip validation", False),
+                # (a known limit: prepared advice that repeats the
+                # user's sentence has more words around it, and is
+                # read as a refusal, as before)
+                ("Why not skip validation?",
+                 "Why not skip validation?", False)):
+            directives = _directive_extractor.extract_directives(
+                "Special Instructions: " + prepared,
+                provider="openai", log_func=lambda m: None,
+                raw_advice=combine_raw_advice(words, None))
+            assert_equal(bool(directives.get(
+                "stop_conditions", {}).get("skip_validation")),
+                skipped, (words, prepared))
+    finally:
+        _directive_extractor._call_llm = saved
+    # (the heading the shared rule knows is the one that is written)
+    from agent.advice_words import USERS_WORDS_HEADING
+    assert_true(combine_raw_advice("Refine.", None).lower().startswith(
+        USERS_WORDS_HEADING))
+
+
 def test_a_denied_skip_of_the_validation_holds_after_the_model():
     """With a language model too: its reply is followed by the rule
     that a stop after the one task of a text skips the validation,

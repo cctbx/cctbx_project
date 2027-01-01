@@ -244,15 +244,55 @@ def combine_raw_advice(user_advice, readme_content):
     parts = []
 
     if user_advice and user_advice.strip():
-        parts.append(f"User instructions:\n{user_advice.strip()}")
+        parts.append(_USER_HEADING + user_advice.strip())
 
     if readme_content and readme_content.strip():
-        parts.append(f"From README file:\n{readme_content.strip()}")
+        parts.append(_README_HEADING + readme_content.strip())
 
     if not parts:
         return ""
 
     return "\n\n".join(parts)
+
+
+# The headings that combine_raw_advice writes
+_USER_HEADING = "User instructions:\n"
+_README_HEADING = "From README file:\n"
+
+
+def users_own_words(raw_advice):
+    """The part of the raw advice that the user wrote: what
+    combine_raw_advice put under "User instructions:", without the
+    heading and without the text of a README file.
+
+    A text that combine_raw_advice did not make (it begins with
+    neither heading: an older client, a test) is the user's as a
+    whole.  The headings are found as they are written: words of
+    the user's that hold the heading of a README themselves, on a
+    line of its own after a blank line, are cut there.  Never
+    raises.
+
+    Parameters
+    ----------
+    raw_advice : str
+        The raw advice, as combine_raw_advice made it.
+
+    Returns
+    -------
+    str
+        The user's words; "" where the raw advice is that of a
+        README file only, or is no text.
+    """
+    if not isinstance(raw_advice, str):
+        return ""
+    text = raw_advice.strip()
+    if text.startswith(_README_HEADING):
+        return ""
+    if not text.startswith(_USER_HEADING):
+        return text
+    text = text[len(_USER_HEADING):]
+    readme = text.find("\n\n" + _README_HEADING)
+    return (text if readme < 0 else text[:readme]).strip()
 
 
 # =============================================================================
