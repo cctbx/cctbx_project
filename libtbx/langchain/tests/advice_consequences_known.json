@@ -14,6 +14,13 @@
   "stop-after": 48
  },
  "master_commit": "5bf8d9d6dd",
+ "reads_another_group": [
+  "space-group/shorter-rejected",
+  "space-group-pair/longer-asked/reply-rejected/*",
+  "space-group-pair/shorter-asked/reply-rejected/*",
+  "space-group/in-refine-command/reply-compact-rejected",
+  "space-group/in-refine-command/reply-spaced-rejected"
+ ],
  "wrong_now": [
   "mr/refused-reply-asks/01",
   "mr/refused-reply-asks/02",

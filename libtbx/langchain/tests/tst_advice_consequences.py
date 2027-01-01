@@ -12,10 +12,21 @@ directive is itself the result: a later loss of the setting is not
 seen by them.  The reply of the language model is written in the
 case: empty where the user's words alone are to decide (every space
 group in a sentence), elsewhere often wrong on purpose.  The result
-shows what the agent makes of the words and the reply together.  It
-is the result of extract_directives alone: the callers (the session,
-the client) also read the advice by the rules and merge the two, and
-that step is not followed here.
+shows what the agent makes of the words and the reply together.
+
+Which reader reads a case is written in the case.  A case with
+``"reader": "model"`` is read by extract_directives, with ``reply`` as
+the answer of the language model; the result is that of
+extract_directives alone: the callers (the session, the client) also
+read the advice by the rules and merge the two, and that step is not
+followed here.  A case with ``directives`` is not read at all: it
+starts from the directives it gives.  Every remaining case is read by
+the rules alone (extract_directives_simple), and a ``reply`` in it is
+not used: the stops and the rebuilding cases made in this file, the
+requests of molecular replacement, and most of the stops and of the
+cases about the stages of the plan that are written by hand.  A
+change to how the language model's path reads a stop is not seen by
+those.
 
 The intended result is written down by itself.  Whether a case comes
 out right is recorded in advice_consequences_known.json, for the
@@ -30,7 +41,29 @@ commit of master named there and for the present code.  The rules:
 So a change to a reader of the advice shows every case it moves
 between right and wrong, and a wording found later becomes a case
 here.  A case that is listed as wrong is known only as wrong: one that
-goes wrong in another way, or raises, is not shown.
+goes wrong in another way is not shown, with one exception.  Where a
+space group is wanted, the list ``reads_another_group`` names the
+wrong cases in which a space group was read all the same, another
+one.  A text with words after a symbol counts as the space group
+that the command builder makes of it (the longest beginning, cut at
+blanks, that cctbx reads): "P 2 for the refinement" is P 2.  The
+other wrong cases of that kind read nothing, a text with no space
+group in it, or the wanted symbol with words after it.  A case that
+moves from the one kind to the other fails the test: reading a wrong
+group is worse than reading none.  A case that wants no space group
+is not in this list, and a change from one wrong group to another is
+not shown.  This list is compared with the present code only; there
+is none for master: ``--record now`` writes it again, and a case
+added to it is seen only in the diff of the list.
+
+A case that raises fails the test whatever the lists say, and so does
+one for which extract_directives reports that its reading failed (it
+catches the exception, logs it and returns no directives).  The
+checks that this file itself makes on the way (a command was built,
+new R-free flags are not set both ways, the workflow engine gave a
+state) count as raising.  ``--record now`` then writes
+nothing; ``--record master`` and ``--report`` name the cases and
+take them as wrong.
 
 Families of cases (every space group in several sentences; pairs of
 space groups where one symbol begins with the other; a stop after each
@@ -55,11 +88,18 @@ imports, which is the code of the build's own tree and not
 necessarily the tree this file is in: each prints the folder it was
 read from.
 
+A new case that comes out wrong fails the comparison with master
+until master is recorded again as above (in a checkout of master).
+If master gets it right, the present code is worse than master for
+that case, and recording master again does not make the test pass.
+
 After a change that puts cases right is merged, record master again:
 until then a case that was put right and goes wrong again can be
 listed as wrong now without failing the comparison with master.
 """
 
+import contextlib
+import io
 import json
 import os
 import shlex
@@ -365,6 +405,10 @@ def all_cases():
 # From a case to what the agent would do
 # ---------------------------------------------------------------------
 
+# What extract_directives writes to its log when its reading raised
+EXTRACTION_FAILED = "DIRECTIVES: Extraction failed"
+
+
 def _directives_of(case):
   (extractor, preprocessor) = _modules()[:2]
   if "directives" in case:
@@ -373,11 +417,19 @@ def _directives_of(case):
   raw = preprocessor.combine_raw_advice(words, case.get("readme"))
   if case.get("reader", "rules") == "rules":
     return extractor.extract_directives_simple(words, raw_advice=raw)
+  said = []
   with patch.object(extractor, "_call_llm",
                     return_value=json.dumps(case.get("reply") or {})):
-    return extractor.extract_directives(
+    directives = extractor.extract_directives(
       case.get("rewrite", words), raw_advice=raw,
-      original_files=case.get("files"))
+      original_files=case.get("files"), log_func=said.append)
+  # (extract_directives catches what its reading raises, logs it and
+  # returns {}: the case has then not been read)
+  failed = [one for one in said
+            if str(one).startswith(EXTRACTION_FAILED + " - ")]
+  if failed:
+    raise RuntimeError(str(failed[0]))
+  return directives
 
 
 def _plan_of(case, directives):
@@ -503,6 +555,19 @@ def observed(case):
   raise AssertionError("unknown check %r" % check)
 
 
+def _group_used(text):
+  """The space group that the command builder makes of a text (its
+  "Validate space_group" step): the text where cctbx reads it as a
+  symbol, else its longest beginning, cut at blanks, that cctbx
+  reads; None where there is none."""
+  words = str(text or "").split()
+  for count in range(len(words), 0, -1):
+    symbol = " ".join(words[:count])
+    if _same_group(symbol, symbol):
+      return symbol
+  return None
+
+
 def _same_group(symbol, wanted):
   from cctbx import sgtbx
   if not symbol:
@@ -550,27 +615,65 @@ def faults_of(seen, want):
   return faults
 
 
+class CaseRaised(AssertionError):
+  """A case raised, or extract_directives reported a failed reading."""
+
+
 def outcome(case):
-  """(right, text): text says what was seen when it is not right."""
+  """(right, text, another): text says what was seen when it is not
+  right; another is True where a space group is wanted and a space
+  group was read that is not a wanted one (_group_used; False where
+  nothing was read, or only text with no space group in it).  A
+  case that raises is not an outcome: CaseRaised is raised, with the
+  name of the case and the exception."""
   try:
     seen = observed(case)
     faults = faults_of(seen, case["want"])
   except Exception as e:
-    return False, "%s: %s" % (e.__class__.__name__, str(e)[:200])
+    raise CaseRaised("the case %s raised %s: %s" % (
+      case.get("id"), e.__class__.__name__, str(e)[:200]))
   if faults:
-    return False, "%s; seen: %s" % ("; ".join(faults), str(seen)[:300])
-  return True, ""
+    another = False
+    if "group" in case["want"] or "groups" in case["want"]:
+      read = seen if isinstance(seen, (list, tuple)) else [seen]
+      wanted = list(case["want"].get("groups", ()))
+      if "group" in case["want"]:
+        wanted.append(case["want"]["group"])
+      used = [_group_used(one) for one in read]
+      another = any(
+        one and not any(_same_group(one, right) for right in wanted)
+        for one in used)
+    return (False, "%s; seen: %s" % ("; ".join(faults), str(seen)[:300]),
+            another)
+  return True, "", False
 
 
 def wrong_cases(cases):
-  """{id: text} of the cases that do not come out as intended."""
+  """(wrong, another, raised) for the cases: wrong is {id: text} of
+  those that do not come out as intended; another is the set of the
+  ids among them that read another space group than a wanted one;
+  raised is {id: text} of those that raised (they are in wrong too,
+  and all cases are still gone through)."""
   wrong = {}
+  another = set()
+  raised = {}
   with the_real_classifier():
     for case in cases:
-      right, text = outcome(case)
+      try:
+        right, text, other_group = outcome(case)
+      except CaseRaised as e:
+        right, text, other_group = False, str(e), False
+        raised[case["id"]] = text
       if not right:
         wrong[case["id"]] = text
-  return wrong
+        if other_group:
+          another.add(case["id"])
+  return wrong, another, raised
+
+
+def _none_raised(raised):
+  assert not raised, "%d cases raised: %s" % (
+    len(raised), "; ".join(raised[one] for one in sorted(raised)[:5]))
 
 
 # ---------------------------------------------------------------------
@@ -641,12 +744,18 @@ def _record(which=None, commit=None):
   if which not in ("now", "master") or (which == "master") != bool(commit):
     raise SystemExit(
       "usage: --record now, or --record master <commit of master>")
-  names = as_list(set(wrong_cases(cases)), ids)
+  wrong, another, raised = wrong_cases(cases)
+  for one in sorted(raised):
+    print("raised (taken as wrong): %s" % raised[one])
+  if which == "now":
+    _none_raised(raised)
+  names = as_list(set(wrong), ids)
   if which == "master":
     record["wrong_on_master"] = names
     record["master_commit"] = commit
   else:
     record["wrong_now"] = names
+    record["reads_another_group"] = as_list(another, ids)
     record["cases"] = sizes_of(ids)
   with open(KNOWN_FILE, "w", encoding="utf-8") as f:
     json.dump(record, f, indent=1, sort_keys=True)
@@ -660,7 +769,9 @@ def _report():
   ids = [case["id"] for case in cases]
   record = known()
   on_master = listed(record["wrong_on_master"], ids)
-  now = wrong_cases(cases)
+  now, _, raised = wrong_cases(cases)
+  for one in sorted(raised):
+    print("raised (counted as wrong): %s" % raised[one])
   counts = {"right on both": 0, "better than master": 0,
             "wrong on both": 0, "worse than master": 0}
   for one in ids:
@@ -696,6 +807,7 @@ def test_the_corpus_is_well_formed():
   assert record["master_commit"]
   listed(record["wrong_on_master"], ids)
   listed(record["wrong_now"], ids)
+  listed(record["reads_another_group"], ids)
 
 
 def test_no_case_is_listed_worse_than_master():
@@ -712,7 +824,8 @@ def test_every_case_comes_out_as_recorded():
   cases = all_cases()
   ids = [case["id"] for case in cases]
   expected = listed(known()["wrong_now"], ids)
-  now = wrong_cases(cases)
+  now, another, raised = wrong_cases(cases)
+  _none_raised(raised)
   new = sorted(set(now) - expected)
   assert not new, "%d cases are wrong and not listed: %s" % (
     len(new), "; ".join("%s (%s)" % (one, now[one]) for one in new[:5]))
@@ -720,6 +833,115 @@ def test_every_case_comes_out_as_recorded():
   assert not mended, (
     "%d cases listed as wrong now are right: write the list again "
     "(--record now): %s" % (len(mended), mended[:5]))
+  # (of the wrong cases that want a space group: which read another
+  # group, and which read none)
+  recorded = listed(known()["reads_another_group"], ids)
+  new = sorted(another - recorded)
+  assert not new, (
+    "%d cases listed as wrong read no other space group before "
+    "and read one now: %s" % (
+      len(new), "; ".join("%s (%s)" % (one, now[one]) for one in new[:5])))
+  gone = sorted(recorded - another)
+  assert not gone, (
+    "%d cases are listed as reading another space group and do not: "
+    "write the list again (--record now): %s" % (len(gone), gone[:5]))
+
+
+# Three cases for the test of the comparison itself: each wants the
+# space group P 21 21 21 and is listed as wrong; what each gives is
+# written there, so that the test does not rest on a fault the agent
+# has today.
+_MADE_UP = {"reads-nothing": None,
+            "reads-text": "P 21 21 21 for the",
+            "reads-another": "P 21"}
+_ANOTHER_NOW = "read one now"
+_NO_OTHER_NOW = "and do not"
+_MADE_UP_RECORD = {
+  "master_commit": "none", "cases": {},
+  "wrong_on_master": sorted(_MADE_UP), "wrong_now": sorted(_MADE_UP),
+  "reads_another_group": ["reads-another"]}
+
+
+def _comparison_with(**seen):
+  """The text with which test_every_case_comes_out_as_recorded fails
+  on the three made-up cases, where the named ones give what is
+  passed (an exception is raised); None where it passes."""
+  gives = dict(_MADE_UP, **dict(
+    (name.replace("_", "-"), value) for name, value in seen.items()))
+  cases = [dict(id=name, check="space_group", words="",
+                want={"group": "P 21 21 21"}) for name in sorted(gives)]
+
+  def made_up(case):
+    if isinstance(gives[case["id"]], Exception):
+      raise gives[case["id"]]
+    return gives[case["id"]]
+  this = sys.modules[__name__]
+  with patch.object(this, "all_cases", lambda: cases), \
+       patch.object(this, "known", lambda: _MADE_UP_RECORD), \
+       patch.object(this, "observed", made_up):
+    try:
+      test_every_case_comes_out_as_recorded()
+    except AssertionError as e:
+      return str(e)
+  return None
+
+
+def test_a_listed_case_that_gets_worse_is_seen():
+  # as recorded, and changes that are not shown: no other space group
+  # before or after, or another one before and after
+  assert _comparison_with() is None
+  assert _comparison_with(reads_nothing="for the refinement") is None
+  assert _comparison_with(reads_nothing="P 21 21 21 for the") is None
+  assert _comparison_with(reads_text=None) is None
+  assert _comparison_with(reads_another="P 1") is None
+  assert _comparison_with(reads_another="P 21 for the") is None
+  # a wrong space group where there was none, also with words after it
+  for name in ("reads_nothing", "reads_text"):
+    for value in ("P 21", "P 2 for the refinement"):
+      text = _comparison_with(**{name: value})
+      assert text and _ANOTHER_NOW in text, (name, value, text)
+  # no other space group any more where one was read
+  for value in (None, "for the refinement", "P 21 21 21 for the"):
+    text = _comparison_with(reads_another=value)
+    assert text and _NO_OTHER_NOW in text, (value, text)
+  # a case that raises
+  text = _comparison_with(reads_nothing=TypeError("made to raise"))
+  assert text and "reads-nothing" in text and "TypeError" in text, text
+  # what counts as another group: a symbol that cctbx reads and that
+  # is not a wanted one
+  assert _group_used("P 2 for the refinement") == "P 2"
+  assert _group_used("P 21 21 21") == "P 21 21 21"
+  assert _group_used("for the refinement") is None
+  assert _group_used(None) is None
+  for seen, another in ((["P 21 21 21", "no group"], False),
+                        (["P 21 21 21", "P 21 21 21"], False),
+                        (["P 21 21 21", "P 21 21 21 for the"], False),
+                        (["P 21 21 21", "P 1 for the"], True),
+                        (["P 21 21 21", "P 1"], True)):
+    case = dict(id="made-up", check="space_group", words="",
+                want={"groups": ["P 21 21 21"]})
+    with patch.object(sys.modules[__name__], "observed", lambda c: seen):
+      assert outcome(case)[2] is another, seen
+  # a reading that extract_directives reports as failed
+  extractor = _modules()[0]
+  case = dict(id="made-up", check="space_group", reader="model",
+              words="Refine the model.", want={"group": "P 1"})
+  unseen = io.StringIO()
+  with patch.object(extractor, "validate_directives",
+                    side_effect=ValueError("made to fail")), \
+       contextlib.redirect_stderr(unseen), the_real_classifier():
+    try:
+      outcome(case)
+    except CaseRaised as e:
+      assert EXTRACTION_FAILED in str(e), str(e)
+    else:
+      raise AssertionError("a failed reading was not seen")
+  # ... and not a reply that only holds those words
+  case = dict(case, words="Refine in space group P 1.", reply={
+    "program_settings": {"default": {
+      "space_group": "P 1", "note": EXTRACTION_FAILED}}})
+  with the_real_classifier():
+    assert outcome(case)[0] is True, outcome(case)
 
 
 def test_the_families_have_their_sizes():
@@ -738,6 +960,7 @@ _TESTS = [
   test_the_corpus_is_well_formed,
   test_no_case_is_listed_worse_than_master,
   test_every_case_comes_out_as_recorded,
+  test_a_listed_case_that_gets_worse_is_seen,
   test_the_families_have_their_sizes,
 ]
 
