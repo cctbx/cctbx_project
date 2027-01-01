@@ -14,7 +14,6 @@ from iotbx.option_parser import iotbx_option_parser
 from iotbx import pdb
 import iotbx.phil
 import iotbx
-from phenix import phenix_info
 from cctbx.array_family import flex
 from cctbx import adptbx
 import scitbx.math
@@ -905,6 +904,8 @@ class run_ensemble_refinement(object):
         results_manager.write_mean_hierarchy('%s_mean.pdb' % prefix,
                                                  crystal_symmetry,
                                                  )
+      print('\nWriting RMSF per residue to \n\t%s_rmsf.txt' % prefix, file=self.log)
+      results_manager.write_rmsf_per_residue('%s_rmsf.txt' % prefix)
       print('', file=self.log)
 
   def show_overall(self, message = "", fmodel_running = True):
@@ -1562,6 +1563,7 @@ class run_ensemble_refinement(object):
     return i_model_pdb_hierarchy
 
   def write_ensemble_pdb(self, out, binary=False):
+    from phenix import phenix_info
     tmp_out = StringIO()
     crystal_symmetry = self.er_data.xray_structures[0].crystal_symmetry()
     pr = "REMARK   3"
