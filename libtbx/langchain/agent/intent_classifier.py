@@ -928,13 +928,41 @@ _STOP_RIGHT_BEFORE = re.compile(
 _CLAUSE_END = re.compile(r"[,;:.!?](?:\s|$)|\s(?:and|then|but)\s")
 
 
-def _after_a_denied_stop(advice_lower, position):
-    """Say whether what is named at this place is where the text
-    says not to stop ("do not stop after the first refinement"), as
-    advice_words.denied_before reads the words before "stop"."""
-    stop = _STOP_RIGHT_BEFORE.search(advice_lower[:position])
-    return bool(stop) and advice_words.denied_before(
-        advice_lower[:stop.start()])
+# A name with a gap in it
+_A_GAP = re.compile(r"\s")
+
+
+def _end_of_the_name(advice_lower, program, start, end):
+    """Where the name of a program that an alias found from start
+    to end ends: the end of the program's own name where that name
+    stands at start and is longer (an alias can end before the name
+    does: "real_space_refin" in "real_space_refine"), and end
+    otherwise.  Whether the word ends there is the caller's to
+    check."""
+    name = program.rpartition(".")[2]
+    name_end = start + len(name)
+    if name_end > end and advice_lower.startswith(name, start):
+        return name_end
+    return end
+
+
+def _after_a_denied_stop(advice_lower, start, end):
+    """Say whether what is named from start to end is where the
+    text says not to stop ("do not stop after the first
+    refinement"), as advice_words.refused_at reads the words before
+    "stop".  A suggested stop names its program in one whole word,
+    from start to end: a name with a gap in it can hold more than
+    the name, and is read as advice_words.denied_before reads the
+    words before "stop".  (A name that is only the first part of a
+    word, "validation" in "validationcryoem", needs no check here:
+    refused_at takes only a mention that ends the text as a
+    suggestion.)"""
+    stop = _STOP_RIGHT_BEFORE.search(advice_lower[:start])
+    if not stop:
+        return False
+    if _A_GAP.search(advice_lower, start, end):
+        return advice_words.denied_before(advice_lower[:stop.start()])
+    return advice_words.refused_at(advice_lower, stop.start(), end)
 
 
 def _first_program_named(advice_lower):
@@ -952,8 +980,16 @@ def _first_program_named(advice_lower):
         for alias in aliases
         for found in re.finditer(alias, advice_lower, re.IGNORECASE)]
     denied = []
-    for _, start, end in mentions:
-        if _after_a_denied_stop(advice_lower, start):
+    for program, start, end in mentions:
+        # (the program's own name counts for the program that the
+        # text would name, the first: "refinement" in
+        # "ensemble_refinement" is found first, and is not that name)
+        if program == mentions[0][0]:
+            name_end = _end_of_the_name(
+                advice_lower, program, start, end)
+        else:
+            name_end = end
+        if _after_a_denied_stop(advice_lower, start, name_end):
             clause_end = _CLAUSE_END.search(advice_lower, start, end)
             denied.append(
                 (start, clause_end.start() if clause_end else end))

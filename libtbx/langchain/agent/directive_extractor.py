@@ -77,13 +77,13 @@ except ImportError:
 try:
     from libtbx.langchain.agent.advice_words import (
         ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
-        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, denied_before,
-        rejected_at)
+        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, VALIDATION_WORD_END,
+        refused_at, rejected_at)
 except ImportError:
     from agent.advice_words import (
         ACTION_KEYWORDS, DENYING, STEP_NOT_COUNTED_BEFORE,
-        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, denied_before,
-        rejected_at)
+        STOP_BY_A_JUST_WORD, VALIDATION_LEFT_OUT, VALIDATION_WORD_END,
+        refused_at, rejected_at)
 try:
     from libtbx.langchain.agent.raw_advice_scanner import (
         map_file_names, without_file_names)
@@ -4842,23 +4842,34 @@ def _program_is_rejected(advice_lower, program, found_by=()):
 
 # "skip validation", "don't validate", "no validation": the text
 # itself asks that the validation is skipped
-_ASKS_TO_SKIP_VALIDATION = re.compile(VALIDATION_LEFT_OUT)
+# (each mention to its end, for a reader of what follows it)
+_SKIP_OF_VALIDATION = re.compile(
+    VALIDATION_LEFT_OUT + VALIDATION_WORD_END)
+
+
+def _asked_at_some_mention(advice_lower, pattern):
+    """Say whether one of the mentions of the pattern in the
+    lower-case text is not refused, as advice_words.refused_at
+    reads the words before each (the text "why not skip
+    validation?" is no refusal)."""
+    return any(
+        not refused_at(advice_lower, found.start(), found.end())
+        for found in re.finditer(pattern, advice_lower))
 
 
 def _asks_to_skip_validation(advice_lower):
     """Say whether the lower-case text itself asks that the
     validation is skipped.  A denied skip does not ("never skip
-    validation", "we cannot skip validation")."""
-    return any(
-        not denied_before(advice_lower[:found.start()])
-        for found in _ASKS_TO_SKIP_VALIDATION.finditer(advice_lower))
+    validation", "we cannot skip validation"); a suggested one does
+    ("why not skip validation?")."""
+    return _asked_at_some_mention(advice_lower, _SKIP_OF_VALIDATION)
 
 
 def _denies_skipping_validation(advice_lower):
     """Say whether the lower-case text speaks of skipping the
     validation only to deny it ("never skip validation"): the stop
     after the one task of a text then does not set skip_validation."""
-    return (bool(_ASKS_TO_SKIP_VALIDATION.search(advice_lower))
+    return (bool(_SKIP_OF_VALIDATION.search(advice_lower))
             and not _asks_to_skip_validation(advice_lower))
 
 
@@ -5539,10 +5550,10 @@ def extract_directives_simple(
 
         # "stop after first/one refinement" - also accept "stop after refinement"
         # (not a stop that is denied: "do not stop after refinement")
-        if any(not denied_before(advice_lower[:found.start()])
-               for found in re.finditer(
-                   r'stop\s+after\s+(?:the\s+)?(?:first|one|1|a\s+single)?\s*refine',
-                   advice_lower)):
+        if _asked_at_some_mention(
+                advice_lower,
+                r'stop\s+after\s+(?:the\s+)?(?:first|one|1|a\s+single)?\s*refine'
+                r'(?:ment)?'):
             directives["stop_conditions"]["after_program"] = "phenix.refine"
             # v116.x: this regex matches "stop after" — an explicit user stop.
             directives["stop_conditions"]["stop_after_requested"] = True

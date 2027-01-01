@@ -1341,7 +1341,8 @@ def test_directives_are_read_without_the_classifier():
                 "test MR for this structure",
                 "check the MR solution",
                 "don't run autosol",
-                "Step 1: do not run xtriage.\nStep 2: refine."))
+                "Step 1: do not run xtriage.\nStep 2: refine.",
+                "Why not skip validation?"))
     finally:
         for name in names:
             del sys.modules[name]
@@ -1357,7 +1358,11 @@ def test_directives_are_read_without_the_classifier():
         "Step 1: do not run xtriage.\nStep 2: refine.": {
             "stop_conditions": {"start_with_program": "phenix.xtriage"},
             "workflow_preferences": {
-                "skip_programs": ["phenix.xtriage"]}}})
+                "skip_programs": ["phenix.xtriage"]}},
+        # a suggested skip of the validation is a request here too
+        # (the rule is in advice_words, which needs no classifier)
+        "Why not skip validation?": {
+            "stop_conditions": {"skip_validation": True}}})
     # and with it again
     assert_equal(extract_directives_simple("test MR for this structure"),
                  stop_after_phaser)
@@ -1521,6 +1526,66 @@ def test_a_denied_stop_names_no_task():
         text = ("do not stop after sharpening the map" + join
                 + "refine against that map.")
         assert_equal(_first_program_named(text), "phenix.refine", text)
+
+
+def test_a_suggested_stop_names_the_task():
+    """ "Why not stop after MR?" and "there is no reason not to stop
+    after MR" suggest the stop: MR is the one thing to do."""
+    for text, program in (
+            ("Why not stop after MR?", "phenix.phaser"),
+            ("There is no reason not to stop after MR.",
+             "phenix.phaser"),
+            ("Why not stop after xtriage?", "phenix.xtriage"),
+            # (the program's own name, where its alias ends before
+            # the name does)
+            ("Why not stop after map_sharpening?",
+             "phenix.map_sharpening"),
+            ("Why not stop after phenix.process_predicted_model?",
+             "phenix.process_predicted_model"),
+            ("Why not stop after real_space_refine?",
+             "phenix.real_space_refine"),
+            # (an alias that is longer than the program's name)
+            ("Why not stop after refinement?", "phenix.refine")):
+        r = classify_intent(text)
+        assert_equal((r["intent"], r["task_program"]),
+                     ("task", program), text)
+    # (as the agent hands the user's words on: under their heading)
+    from agent.advice_preprocessor import combine_raw_advice
+    r = classify_intent(combine_raw_advice("Why not stop after MR?", None))
+    assert_equal((r["intent"], r["task_program"]),
+                 ("task", "phenix.phaser"))
+    # (with a README the text says more than the suggestion; the
+    # text is short enough for a single task to be named)
+    with_readme = combine_raw_advice("Why not stop after MR?", "Go on.")
+    assert_true(len(with_readme) < 80, len(with_readme))
+    r = classify_intent(with_readme)
+    assert_true(not r.get("task_program"))
+    # (a text that says more than the suggestion is read as before:
+    # more words may take it back)
+    for text in ("Why not stop after MR? Actually, do not stop after MR.",
+                 "Why not stop after MR? Actually, do not stop there.",
+                 "Why not stop after MR, actually do not stop there.",
+                 "It is not true that there is no reason not to stop"
+                 " after MR.",
+                 '"Why not stop after MR?" is bad advice.',
+                 "Ignore this suggestion:\nWhy not stop after MR?",
+                 # (a name with a gap in it holds more than the name)
+                 "Why not stop after fitting the model to the map"
+                 " without a ligand?",
+                 "Why not stop after sharpening only if we have a"
+                 " good map?",
+                 # (the first part of a longer name)
+                 "Why not stop after phenix.validation_cryoem?",
+                 "Why not stop after ValidationCryoEM?",
+                 "Why not stop after map_sharpening2?",
+                 "Why not stop after refinements?",
+                 "Why not stop after MR-SAD?",
+                 # (the name found first is not the program's own)
+                 "Why not stop after ensemble_refinement?",
+                 "Why not stop after map_sharpening? Actually, do"
+                 " not stop there."):
+        r = classify_intent(text)
+        assert_true(not r.get("task_program"), text)
 
 
 def run_all_tests():
