@@ -321,6 +321,8 @@ def run(phenix_source=None,
   host_scratch_dir: If not None, will run the job within a local scratch
                     directory on each queue machine, then copy back all output
                     files to the directory set by where
+  dry_run: Write the scripts and show the qsub command without submitting;
+           with fake_queue, run nothing
 
   Returns the job id of the submission.
 
@@ -430,6 +432,9 @@ def run(phenix_source=None,
   if fake_queue:
     print('\nCreating fake queue with %s parallel nodes' % parallel_nodes)
     print(commands)
+    if dry_run:
+      print('  Skipping run...')
+      return None
     f=open(commands, 'r')
     lines = f.readlines()
     f.close()
@@ -520,11 +525,16 @@ def run(phenix_source=None,
   print("> %s\n" % cmd)
   if dry_run:
     print('  Skipping run...')
+    os.chdir(old_where)
+    return None
 
   # Run the command, and then find the job id in the output
   ero = easy_run.fully_buffered(command = cmd)
   out = StringIO()
   ero.show_stdout(out = out)
+  ero.show_stderr(out = out)
+  # shown because qsub explains here why it refused a job
+  print(out.getvalue())
   # Line looks like:
   # "Your job-array 5436256.1-122:1 ("easy_qsub") has been submitted"
   pattern = re.compile(
