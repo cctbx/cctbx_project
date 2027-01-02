@@ -25,10 +25,24 @@ expensive_function_call_message = (
 
 
 # Check if pydiscamb is installed
-try:
-  # prefix to avoid including in structure_factors import
-  import pydiscamb as __pydiscamb
-  pydiscamb_is_installed = True
-  del __pydiscamb
-except ImportError:
-  pydiscamb_is_installed = False
+def _import_pydiscamb():
+  # On Linux cctbx loads its extensions with RTLD_GLOBAL
+  # (boost_adaptbx/boost/python.py), so pydiscamb, loaded later, would take
+  # the symbols that cctbx also defines, such as the CIF parser (ucif) that
+  # DiSCaMB has a copy of. RTLD_DEEPBIND makes it use its own first.
+  import os
+  import sys
+  dlopen_flags = None
+  if sys.platform.startswith("linux") and hasattr(os, "RTLD_DEEPBIND"):
+    dlopen_flags = sys.getdlopenflags()
+    sys.setdlopenflags(dlopen_flags | os.RTLD_DEEPBIND)
+  try:
+    import pydiscamb
+  except ImportError:
+    return False
+  finally:
+    if dlopen_flags is not None:
+      sys.setdlopenflags(dlopen_flags)
+  return True
+
+pydiscamb_is_installed = _import_pydiscamb()

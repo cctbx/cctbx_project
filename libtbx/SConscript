@@ -1062,7 +1062,8 @@ int main() {
         if env_etc.apple_gcc_builds.gcc < 5646:
           # fixed on 10.6 (Snow Leopard) whose Dev Tools start with that build
           opts.insert(0, "-gstabs+")
-    env_etc.shlinkflags = base_macos_flags
+    # a copy: cxxflags_base is this list
+    env_etc.shlinkflags = list(base_macos_flags)
     env_etc.shlinkflags_bpl = [
       "-w", # suppress "source/lib does not exist" warning
       "-bundle", "-undefined", "dynamic_lookup"]
@@ -1388,12 +1389,26 @@ int main() {
   if env_etc.compiler == "unix_icc" and env_etc.icc_version >= 150000:
     compiler_options, linker_options = [["-qopenmp"], ["-qopenmp"]]
 
+  # Xcode: -fopenmp only works through -Xclang, and the OpenMP library is
+  # llvm-openmp of conda, given by path because some configuration tests
+  # drop the conda library directory. Programs get an rpath to it, since
+  # those tests run without a dispatcher.
+  program_linker_options = linker_options
+  if env_etc.compiler == "darwin_c++":
+    if not libtbx.env.build_options.use_conda:
+      compiler_options = None
+    else:
+      compiler_options = ["-Xclang", "-fopenmp"]
+      linker_options = [os.path.join(env_etc.conda_libpath[0], "libomp.dylib")]
+      program_linker_options = linker_options + [
+        "-Wl,-rpath,%s" % env_etc.conda_libpath[0]]
+
   if (compiler_options is None):
     print("libtbx.scons: OpenMP is not supported.")
     return
   env = env_base.Clone()
   env.Append(CCFLAGS=compiler_options)
-  env.Append(LINKFLAGS=linker_options)
+  env.Append(LINKFLAGS=program_linker_options)
   conf = env.Configure()
   flag, output = conf.TryRun(test_code, extension='.cpp')
   conf.Finish()
@@ -1411,7 +1426,7 @@ int main() {
   print("libtbx.scons: OpenMP is available.")
   env_etc.have_openmp = True
   env_etc.ccflags_base.extend(compiler_options)
-  env_base.Append(LINKFLAGS=linker_options)
+  env_base.Append(LINKFLAGS=program_linker_options)
   env_etc.shlinkflags.extend(linker_options)
   env_etc.shlinkflags_bpl.extend(linker_options)
   env_base_sync_with_env_etc()

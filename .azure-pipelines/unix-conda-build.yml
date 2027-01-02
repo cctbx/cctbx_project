@@ -130,7 +130,7 @@ steps:
       if [ ! -e "$d/.git" ]; then
         continue
       fi
-      # pyDiSCaMB stays at its pinned commit for now
+      # pyDiSCaMB stays at the head of its default branch
       case "$d" in
         cctbx_project|pyDiSCaMB) continue;;
       esac
@@ -336,14 +336,6 @@ steps:
         eq(variables['Build.SourceBranch'], 'refs/heads/master'),
         ne(variables['Build.Reason'], 'PullRequest'))
   continueOnError: true
-
-# delete currently failing test
-- script: |
-    cd $(Pipeline.Workspace)
-    cd ./modules/cctbx_project/mmtbx/regression/discamb
-    rm -f tst_fmodel_fd_discamb_taam.py tst_fmodel_fd_discamb_taam_tyr.py
-  displayName: Delete failing tests
-  condition: eq(variables['OS'], 'linux-64')
 
 # run pyDiSCaMB tests
 - script: |

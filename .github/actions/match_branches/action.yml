@@ -27,7 +27,7 @@ runs:
           if [ ! -e "$d/.git" ]; then
             continue
           fi
-          # pyDiSCaMB stays at its pinned commit for now
+          # pyDiSCaMB stays at the head of its default branch
           case "$d" in
             cctbx_project|pyDiSCaMB) continue;;
           esac
