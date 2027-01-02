@@ -20,7 +20,9 @@ tst_clashscore2_model_entry_3.py. Restraint files of the user: _4. Failures:
 _5. Several MODELs, no unit cell: _6. An H without a bonded atom, the
 neutron table: _7. The Sorry of H placement: _8. Two processes: _9. The
 order of the atoms: _10. What is left out of the copy: _11. Nothing
-printed: _12. An H without a bonded heavy atom in any residue:
+printed: _12. What the texts say of the clashes and H left out: _13 to
+_16; of the atoms of unknown element: _17, _18. An H without a bonded
+heavy atom in any residue:
 tst_clashscore2_unbonded_h.py; the command: ..._unbonded_h_program.py
 and ..._unbonded_h_command.py; when it was the last H:
 ..._unbonded_h_placement.py; segids: ..._unbonded_h_segid.py; an H

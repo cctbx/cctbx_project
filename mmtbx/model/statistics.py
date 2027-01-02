@@ -209,6 +209,13 @@ class geometry(object):
     always makes unless fast_clash. The text is made with the score: when a
     score without text is there, also after compute_in_parallel(), the
     request gives that result as it is, without the text.
+    A result of reduce2 and probe2 leaves out the contacts inside a
+    residue without restraints (no bonds are known inside it, so its
+    bonded atoms come out as overlaps), an atom of unknown element, and an
+    H without a bonded heavy atom.
+    The result then also has left_out_of_score (those of the MODEL the
+    score is of, for the note that show() prints under the clashscore),
+    only when there is something in it. It stays in result(slim=True).
     """
     from mmtbx import hydrogens  # function-local: avoids mmtbx.model import cycle
     if("clash" in self._parallel): return self._parallel["clash"]
@@ -255,11 +262,21 @@ class geometry(object):
         self.clash_failure = "reduce failed: %s" % str(e).splitlines()[0]
         return group_args(score = None, clashes = None,
           message = self.clash_failure)
-    return group_args(
+    result = group_args(
       score   = self.cached_clash.get_clashscore(),
       clashes = self.cached_clash #XXX Bulky object -- REMOVE! - Not kidding,
           # it contains 1 probe output, which can be GigaBytes!
       )
+    # by the type of the result that is there, not by the flag of today.
+    # A clashscore2 exists only if its module is loaded.
+    module = sys.modules.get("mmtbx.validation.clashscore2")
+    if module is not None and isinstance(self.cached_clash,
+                                         module.clashscore2):
+      # a copy: it stays when the clash object is dropped
+      left_out = self.cached_clash.left_out_of_score()
+      if left_out is not None:
+        result.left_out_of_score = left_out
+    return result
 
   def cablam(self):
     if("cablam" in self._parallel): return self._parallel["cablam"]
@@ -486,6 +503,16 @@ class geometry(object):
        prefix, fmt(d.mean, d.max, d.n),
        prefix, fmt2(n.min).strip(),
        prefix)
+    # what reduce2 and probe2 left out of the score: lines of their own
+    # under the clashscore, put in after the text is made upper case
+    # because the names of the residues keep their case
+    note_goes_here = "\0"
+    note = ""
+    if getattr(res.clash, "left_out_of_score", None) is not None:
+      from mmtbx.validation import clashscore2
+      note = "".join(["\n" + line for line in clashscore2.left_out_note(
+        res.clash.left_out_of_score, prefix=prefix + "  ",
+        uppercase=uppercase)])
     if not exclude_protein_only_stats:
       result += """%sMolprobity Statistics.
 %s  All-atom Clashscore : %s
@@ -507,7 +534,8 @@ class geometry(object):
         # prefix,
         prefix, format_value("%5.2f", res.clash.score).strip() + (
           " (%s)" % res.clash.message
-          if getattr(res.clash, "message", None) is not None else ""),
+          if getattr(res.clash, "message", None) is not None else "")
+          + note_goes_here,
         prefix,
         prefix, res.ramachandran.outliers,
         prefix, res.ramachandran.allowed,
@@ -579,6 +607,7 @@ class geometry(object):
     #
     if( uppercase ):
       result = result.upper()
+    result = result.replace(note_goes_here, note)
     print(result, file=log)
 
   def as_cif_block(self, cif_block=None, pdbx_refine_id=''):

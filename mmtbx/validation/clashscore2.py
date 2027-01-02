@@ -491,6 +491,75 @@ def restraint_objects_with_ccd(model):
       ccd_message_out=sys.stderr)
   return model.get_restraint_objects()
 
+def left_out_note(left_out, prefix="", uppercase=False, width=80):
+  """
+  The note that follows a clashscore in a text, on lines of its own: what
+  clashscore2 left out of the score.
+
+  No bonds are known inside a residue without restraints, so its bonded
+  atoms come out as overlaps: the note says that the contacts inside it
+  are not scored, and gives no number of them. It counts and names the
+  residues that had at least one overlap left out.
+
+  Parameters
+  ----------
+  left_out : dict or None
+    clashscore2.left_out_of_score(): residues, the residues without
+    restraints of the MODEL the score is of (with num_clashes_left_out,
+    the overlaps inside the residue that were left out);
+    unknown_element, its atoms of unknown element, not scored (the key is
+    there only when there are such atoms); hydrogens, its H and D without
+    a bonded heavy atom, not scored.
+  prefix : str
+    Starts every line.
+  uppercase : bool
+    The sentences in upper case. The names of the residues keep their case:
+    chain B is not chain b.
+  width : int
+    No line is longer (a PDB record: 80), the prefix counted. No word and
+    no name of a residue is broken: one that is longer than the room the
+    prefix leaves is a line of its own, and that line is longer.
+
+  Returns
+  -------
+  list of str
+    The lines; [] when nothing was left out.
+  """
+  import textwrap
+  if not left_out: return []
+  def cased(text):
+    return text.upper() if uppercase else text
+  room = max(width - len(prefix), 1)
+  def wrapped(text):
+    return textwrap.wrap(cased(text), room, break_long_words=False,
+      break_on_hyphens=False)
+  lines = []
+  residues = [r for r in left_out.get("residues") or []
+    if r["num_clashes_left_out"]]
+  if residues:
+    lines += wrapped("1 residue without restraints, contacts inside it not "
+      "scored:" if len(residues) == 1 else "%d residues without restraints, "
+      "contacts inside them not scored:" % len(residues))
+    names = _at_most_20([_residue_name(r) for r in residues])
+    if len(names) > 20: names[-1] = cased(names[-1])
+    line = ""
+    for i, name in enumerate(names):
+      if i + 1 < len(names): name += ","
+      if line and len(line) + 1 + len(name) > room:
+        lines.append(line)
+        line = ""
+      line += (" " if line else "") + name
+    lines.append(line)
+  n = len(left_out.get("unknown_element") or [])
+  if n:
+    lines += wrapped("%d %s of unknown element not scored" % (
+      n, "atom" if n == 1 else "atoms"))
+  n = len(left_out.get("hydrogens") or [])
+  if n:
+    lines += wrapped("%d H or D %s not scored (no bonded heavy atom)" % (
+      n, "atom" if n == 1 else "atoms"))
+  return [prefix + line for line in lines]
+
 class hydrogen_placement_error(Sorry):
   """reduce2 could not place the H: the one failure for which the model
   statistics report no clashscore. From clashscore2_of_model() only;
@@ -1814,8 +1883,9 @@ class clashscore2(validation):
   def show_residues_without_restraints(self, out=sys.stdout, prefix=""):
     """
     Per MODEL that has them: the residues without restraints
-    (residues_without_restraints) and the number of clashes inside them that
-    are left out. Nothing for a model without such a residue.
+    (residues_without_restraints) and the number of overlaps inside them
+    that are left out (for the most part bonded atoms: no bonds are known
+    inside such a residue). Nothing for a model without such a residue.
     """
     for k in sorted(self.residues_without_restraints):
       residues = self.residues_without_restraints[k]
@@ -1823,7 +1893,7 @@ class clashscore2(validation):
       model = "" if len(self.clash_dict) == 1 else "MODEL %s " % k
       print(prefix + model + "Residues without restraints: " +
         ", ".join(names), file=out)
-      print(prefix + "  clashes inside them, not listed and not counted: %d"
+      print(prefix + "  overlaps inside them, not listed and not scored: %d"
         % sum(r["num_clashes_left_out"] for r in residues), file=out)
       print(prefix + "  no H are added to them: their clashes with other "
         "residues are incomplete", file=out)
@@ -1847,6 +1917,30 @@ class clashscore2(validation):
       model = "" if len(self.clash_dict) == 1 else "MODEL %s " % k
       print(prefix + model + "H or D not scored (no bonded heavy atom): " +
         ", ".join(names), file=out)
+
+  def left_out_of_score(self):
+    """
+    What a text says with the clashscore (left_out_note()): of the MODEL
+    the clashscore is of, the residues without restraints, the atoms of
+    unknown element (the key unknown_element, only when there are such
+    atoms: data saved before has none) and the H and D that were not
+    scored. Copies. None when that MODEL has none of them, also if another
+    MODEL has.
+    """
+    def of_scored_model(by_model):
+      for k in by_model:
+        if len(self.list_dict) > 1 and \
+            self.list_dict.get(k) is not self.results:
+          continue
+        return copy.deepcopy(by_model[k])
+      return []
+    result = dict(
+      residues  = of_scored_model(self.residues_without_restraints),
+      hydrogens = of_scored_model(self.hydrogens_left_out))
+    unknown = of_scored_model(self.unknown_element_left_out)
+    if unknown: result["unknown_element"] = unknown
+    elif not result["residues"] and not result["hydrogens"]: return None
+    return result
 
   def print_clashlist_old(self, out=sys.stdout):
     if self.fast:

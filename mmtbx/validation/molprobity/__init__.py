@@ -30,6 +30,7 @@ import iotbx.pdb
 import libtbx.load_env
 import libtbx.phil
 import mmtbx.model
+import copy
 import os.path
 import sys
 
@@ -416,6 +417,12 @@ class molprobity(slots_getstate_setstate):
 
     make_header("Molprobity validation", out=out)
     self.model_statistics_geometry.show(log=out, prefix="  ", uppercase=False)
+    # reduce2 and probe2: the residues without restraints, whose inner
+    # contacts are not scored, and the atoms of unknown element and the H
+    # that were not scored
+    show_left_out = getattr(self.clashes, "show_left_out", None)
+    if show_left_out is not None:
+      show_left_out(out=out, prefix="  ")
     if (self.nqh_flips is not None):
       make_sub_header("Asn/Gln/His flips", out=out)
       self.nqh_flips.show(out=out, prefix="  ")
@@ -450,6 +457,10 @@ class molprobity(slots_getstate_setstate):
       rotamer_outliers  = self.rota_outliers(),
       c_beta_deviations = self.cbeta_outliers(),
       clashscore        = self.clashscore(),
+      # its own copy: an edit of the summary leaves this report as it is
+      clashscore_left_out = copy.deepcopy(getattr(
+        self.model_statistics_geometry_result.clash, "left_out_of_score",
+        None)),
       bond_rmsd         = self.rms_bonds(),
       angle_rmsd        = self.rms_angles(),
       mpscore           = self.molprobity_score(),
@@ -774,6 +785,9 @@ class summary(slots_getstate_setstate_default_initializer):
     "r_work",
     "r_free",
     "program",
+    # what reduce2 and probe2 left out of the clashscore (the data of
+    # clashscore2.left_out_note()): lines of their own under the clashscore
+    "clashscore_left_out",
   ]
   labels = [
     "Ramachandran outliers",
@@ -794,6 +808,14 @@ class summary(slots_getstate_setstate_default_initializer):
     "%6.2f", "%8.4f", "%8.4f", "%s",
   ]
 
+  def __init__(self, **kwds):
+    kwds.setdefault("clashscore_left_out", None)
+    slots_getstate_setstate_default_initializer.__init__(self, **kwds)
+
+  def __setstate__(self, state):
+    self.clashscore_left_out = None # absent in a summary saved before
+    slots_getstate_setstate_default_initializer.__setstate__(self, state)
+
   def show(self, out=sys.stdout, prefix="  ", show_percentiles=False):
     def fs(format, value):
       return format_value(format, value, replace_none_with=("(none)"))
@@ -804,7 +826,7 @@ class summary(slots_getstate_setstate_default_initializer):
       stats = dict([ (name, getattr(self, name)) for name in perc_attr ])
       from mmtbx.polygon import get_statistics_percentiles
       percentiles = get_statistics_percentiles(self.d_min, stats)
-    for k, name in enumerate(self.__slots__):
+    for k, name in enumerate(self.__slots__[:len(self.labels)]):
       format = "%%s%%-%ds = %%s" % maxlen
       if (k < 3):
         format += " %%"
@@ -822,6 +844,11 @@ class summary(slots_getstate_setstate_default_initializer):
       if (value is not None):
         print(format % (prefix, self.labels[k], fs(self.formats[k],
           value), percentile_info), file=out)
+        if name == "clashscore" and self.clashscore_left_out is not None:
+          from mmtbx.validation import clashscore2
+          for line in clashscore2.left_out_note(self.clashscore_left_out,
+              prefix=prefix):
+            print(line, file=out)
     return self
 
   def iter_molprobity_gui_fields(self):
