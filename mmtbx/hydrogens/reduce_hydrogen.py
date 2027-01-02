@@ -20,6 +20,8 @@ from cctbx.maptbx.box import shift_and_box_model
 # residue part of hd_exchange.site_key(), for the log of renamed input H
 from mmtbx.hydrogens.hd_exchange import residue_part, residue_parts
 from mmtbx.hydrogens.hd_exchange import normalized_name, rename_entry
+from mmtbx.hydrogens.hd_exchange import rekey_records
+from mmtbx.hydrogens.hd_exchange import covalent_h_partners
 from mmtbx.hydrogens.hd_exchange import _conformer_occupancy
 import math
 import itertools
@@ -1262,10 +1264,11 @@ def symmetric_renames(sites_before, hierarchy):
   within 0.001 A (processing changes sites by ~1e-14 A; partners are > 1 A
   apart). New H of a residue are superposed, so they do not count.
   :param sites_before: atom_group_sites() of the hierarchy before processing.
-  :return: [group_args(model, residue, label, altloc, pairs)], in model order.
-  residue: residue_parts() with the model's id for its index, which selecting
-  a model changes. label: 'resname chain resseqicode'. pairs: (name, partner
-  name), stripped.
+  :return: [group_args(model, residue, part, label, altloc, pairs)], in model
+  order. residue: residue_parts() with the model's id for its index, which
+  selecting a model changes. part: residue_parts() as it is, which tells the
+  residues of this hierarchy apart also when two models have one id. label:
+  'resname chain resseqicode'. pairs: (name, partner name), stripped.
   '''
   tolerance_sq = 1.e-6
   def same(a, b):
@@ -1299,6 +1302,7 @@ def symmetric_renames(sites_before, hierarchy):
       result.append(group_args(
         model   = model_id,
         residue = (model_id,) + part[1:],
+        part    = part,
         label   = '%s %s %s%s' % (ag.resname.strip(), rg.parent().id.strip(),
           rg.resseq.strip(), rg.icode.strip()),
         altloc  = ag.altloc,
@@ -3593,6 +3597,13 @@ NOT_PLACED_CAUSES = [group_args(key=k, short=s, title=t, hint=h, listed_in=l,
    None, METAL_AMINE_CONVERTED),
   ('na_gap_end', 'nucleic-acid chain break',
    'Free nucleic-acid end at a chain break', None, 'na_gap'),
+  ('on_own_mate', 'within 0.5 A of its own symmetry mate, left out',
+   'The H would be within 0.5 A of its own symmetry mate, where the X-ray '
+   'structure moves it onto the symmetry element and a polymer file may not '
+   'read back: left out',
+   'Look at the contact of the parent atom with its own symmetry mate: a '
+   'heavy atom this close to its mate is a defect of the model, or its '
+   'occupancy should be below 1.', None),
   ('lone_parent', 'placed as free H (parent without heavy neighbour)',
    'H placed as free atoms, oriented by H-bonds and clearance '
    '(mmtbx.hydrogens.lone_parent_h): the parent atom has no heavy '
@@ -3624,6 +3635,195 @@ def not_placed_record(atom, cause, parent='', detail='', h_name=None,
     altloc = ag.altloc.strip(),
     h_name = atom.name.strip() if h_name is None else h_name,
     parent = parent, cause = cause, detail = detail, what = what)
+
+# hierarchy.extract_xray_structure(): an atom closer than this to its own
+# symmetry mate is moved onto the symmetry element (min_distance_sym_equiv),
+# unless its occupancy is not 1
+OWN_MATE_DISTANCE = 0.5
+OWN_MATE_SUPPLIED = ('Supplied H within 0.5 A of their own symmetry mate, '
+  'kept (the written file may not read back: "Polymer crosses special '
+  'position")')
+
+def _has_symmetry_elements(crystal_symmetry):
+  return not (crystal_symmetry is None
+    or crystal_symmetry.unit_cell() is None
+    or crystal_symmetry.space_group() is None
+    or crystal_symmetry.space_group().order_z() == 1)
+
+def h_origins(model, existing_h=None):
+  """
+  Which H and D of a model were in the input, and the parent of each.
+
+  For leave_out_h_on_own_mate(), taken while the restraints of the model
+  describe its hierarchy. By atom (memory_id()), so it holds through later
+  renames and deletions in the same hierarchy.
+
+  Parameters
+  ----------
+  model : mmtbx.model.manager
+    The model, after placement and before atoms are removed.
+  existing_h : set, optional
+    The keys (residue part, altloc, name) of the H and D of the input, as
+    place_hydrogens keeps them. None: every H and D is of the input.
+
+  Returns
+  -------
+  group_args
+    supplied (the set of the memory_id() of these H and D) and parents
+    ({memory_id() of an H or D: memory_id() of its parent}). parents has
+    only H with one covalent partner that is bonded as x,y,z (it can be
+    bonded as a symmetry copy too), and is empty without symmetry elements
+    or without matching restraints.
+  """
+  hierarchy = model.get_hierarchy()
+  atoms = hierarchy.atoms()
+  result = group_args(supplied = set(), parents = {})
+  parts = None if existing_h is None else residue_parts(hierarchy)
+  for a in atoms:
+    if a.element.strip().upper() not in ('H', 'D'): continue
+    if existing_h is None or (parts[a.parent().memory_id()] +
+        (a.parent().altloc, a.name)) in existing_h:
+      result.supplied.add(a.memory_id())
+  grm = model.get_restraints_manager()
+  if grm is None or not _has_symmetry_elements(model.crystal_symmetry()) \
+      or grm.geometry.bond_params_table.size() != atoms.size():
+    return result
+  for i, partners in covalent_h_partners(model).items():
+    if len(partners) != 1: continue
+    j, bonds = list(partners.items())[0]
+    if any(b.sym_op == 'x,y,z' for b in bonds):
+      result.parents[atoms[i].memory_id()] = atoms[j].memory_id()
+  return result
+
+def leave_out_h_on_own_mate(hierarchy, crystal_symmetry, origins=None):
+  """
+  Remove every added H or D that is on its own symmetry mate.
+
+  That is one that the X-ray structure of the hierarchy would move onto a
+  symmetry element (the test of hierarchy.extract_xray_structure(): closer
+  than OWN_MATE_DISTANCE to its own mate, occupancy 1). A
+  pdb_interpretation without allow_polymer_cross_special_position stops on
+  such an H of a polymer. Not an H whose parent is brought onto itself by
+  the same operators: it belongs on the element. Not in water.
+
+  The parent is the bonded atom of origins; for an H without one, the
+  nearest heavy atom of its residue (same or blank altloc).
+
+  Parameters
+  ----------
+  hierarchy : iotbx.pdb.hierarchy.root
+    Changed in place.
+  crystal_symmetry : cctbx.crystal.symmetry
+    Nothing is done without a cell or in a space group of order 1.
+  origins : group_args, optional
+    h_origins() of the model of this hierarchy. Its supplied H stay and are
+    returned as kept. None: every H and D counts as added.
+
+  Returns
+  -------
+  group_args
+    left_out and kept: for each H removed and each supplied H on its own
+    mate a group_args with record (not_placed_record(), cause on_own_mate;
+    detail: the distance of the parent to its own mate, by the operators
+    that move the parent) and label.
+  """
+  result = group_args(left_out = [], kept = [])
+  if not _has_symmetry_elements(crystal_symmetry): return result
+  sps = crystal_symmetry.special_position_settings(
+    min_distance_sym_equiv = OWN_MATE_DISTANCE)
+  unit_cell = crystal_symmetry.unit_cell()
+  by_id = None
+  for atom in list(hierarchy.atoms()):
+    if atom.element.strip().upper() not in ('H', 'D') or atom.occ != 1:
+      continue
+    ag = atom.parent()
+    if get_class(ag.resname.strip()) == 'common_water': continue
+    site_symmetry = sps.site_symmetry(site_cart = atom.xyz)
+    if site_symmetry.is_point_group_1(): continue
+    bonded = None
+    if origins is not None and atom.memory_id() in origins.parents:
+      if by_id is None:
+        by_id = dict((a.memory_id(), a) for a in hierarchy.atoms())
+      bonded = by_id.get(origins.parents[atom.memory_id()])
+    if bonded is None:
+      heavy = [a for a in ag.parent().atoms()
+        if a.element.strip().upper() not in ('H', 'D')
+        and a.parent().altloc in ('', ag.altloc)]
+      if heavy:
+        bonded = min(heavy, key = lambda a: a.distance(atom))
+    parent, detail = '', ''
+    if bonded is not None:
+      parent = bonded.name.strip()
+      on_parent = set(str(m) for m in sps.site_symmetry(
+        site_cart = bonded.xyz).matrices())
+      moving = [m for m in site_symmetry.matrices()
+        if str(m) not in on_parent]
+      # the parent is on the same element
+      if not moving: continue
+      frac = unit_cell.fractionalize(bonded.xyz)
+      detail = '%s %.2f A from its own symmetry mate' % (parent, min(
+        unit_cell.distance(frac, m * frac) for m in moving))
+    entry = group_args(
+      record = not_placed_record(atom, 'on_own_mate', parent, detail),
+      label = atom.id_str().replace('pdb=', '').strip('"'))
+    if origins is not None and atom.memory_id() in origins.supplied:
+      result.kept.append(entry)
+    else:
+      result.left_out.append(entry)
+      ag.remove_atom(atom)
+  return result
+
+def _own_mate_entry(name, record):
+  """'<name> on <parent> (<detail>)' for the record of an H on its own mate"""
+  text = name
+  if record.parent: text += ' on %s' % record.parent
+  if record.detail: text += ' (%s)' % record.detail
+  return text
+
+def own_mate_log_lines(result):
+  """
+  The lines on a result of leave_out_h_on_own_mate() for a log.
+
+  Parameters
+  ----------
+  result : group_args
+    What leave_out_h_on_own_mate() returned.
+
+  Returns
+  -------
+  list of str
+    One line per H left out, then one per supplied H kept.
+  """
+  return ['H left out, within %s A of its own symmetry mate: %s' % (
+      OWN_MATE_DISTANCE, _own_mate_entry(e.label, e.record))
+      for e in result.left_out] + \
+    ['%s: %s' % (OWN_MATE_SUPPLIED, _own_mate_entry(e.label, e.record))
+      for e in result.kept]
+
+def own_mate_supplied_text(result, with_model=False):
+  """
+  The supplied H that leave_out_h_on_own_mate() kept, for the description.
+
+  Parameters
+  ----------
+  result : group_args
+    What leave_out_h_on_own_mate() returned.
+  with_model : bool
+    Name the model of each residue.
+
+  Returns
+  -------
+  str
+    A title line with the number of H, then one line per H: its residue,
+    its name, its parent and the distance of the parent to its own mate.
+    '' if no supplied H was kept.
+  """
+  if not result.kept: return ''
+  lines = ['%s: %d H' % (OWN_MATE_SUPPLIED, len(result.kept))]
+  for e in result.kept:
+    lines.append('  %s: %s' % (not_placed_residue(e.record, with_model),
+      _own_mate_entry(e.record.h_name, e.record)))
+  return '\n'.join(lines)
 
 def not_placed_residue(r, with_model):
   '''"model 2 LYS A 35A conformer B" for record r; the model only with_model.'''
@@ -5112,8 +5312,10 @@ class place_hydrogens():
                        plain_pairs_radius=None,
                        # retain_zero_dihedrals=True,
                        )
+    self._names_as_processed(sites_before)
     self.renamed_symmetric_atoms = symmetric_renames(sites_before,
       self.model.get_hierarchy())
+    self._follow_symmetric_renames()
 
     self.time_make_grm = round(time.time()-t0, 2)
     self.remove_peptide_bonded_free_form_h()
@@ -5497,6 +5699,66 @@ class place_hydrogens():
 
   # ----------------------------------------------------------------------------
 
+  def _names_as_processed(self, sites_before):
+    '''
+    Processing writes an atom name with the usual padding ('HE2 ' becomes
+    ' HE2'). The names taken before it are brought to the names of the
+    processed hierarchy, so that the exchange and the later renames find
+    them: sites_before (atom_group_sites(), changed in place) and the H of
+    the input. Matched by residue, conformer and stripped name. Where two
+    atoms of a residue and conformer have the same stripped name, before or
+    after, their names stay as they are.
+    '''
+    hierarchy = self.model.get_hierarchy()
+    parts = residue_parts(hierarchy)
+    changed = {}
+    for ag in hierarchy.atom_groups():
+      group = parts[ag.memory_id()] + (ag.altloc,)
+      before = sites_before.get(group)
+      if before is None: continue
+      names = list(ag.atoms().extract_name())
+      if names == before[0]: continue
+      processed = {}
+      for name in names:
+        key = name.strip()
+        # None: not unique
+        processed[key] = None if key in processed else name
+      stripped = [n.strip() for n in before[0]]
+      for key in set(stripped):
+        if stripped.count(key) > 1: processed[key] = None
+      before[0][:] = [processed.get(key) or name
+        for name, key in zip(before[0], stripped)]
+      changed[group] = processed
+    if not (changed and self._existing_h): return
+    def as_processed(key):
+      name = changed.get(key[:-1], {}).get(key[-1].strip())
+      return key if name is None else key[:-1] + (name,)
+    self._existing_h = set(as_processed(k) for k in self._existing_h)
+    self._existing_h_xyz = dict((as_processed(k), v)
+      for k, v in self._existing_h_xyz.items())
+
+  def _follow_symmetric_renames(self):
+    '''
+    Processing exchanged the names of two sites (renamed_symmetric_atoms):
+    an H of the input on one of them is known by the name its site has now.
+    '''
+    if not (self._existing_h and self.renamed_symmetric_atoms): return
+    pairs = dict(((r.part, r.altloc), r.pairs)
+      for r in self.renamed_symmetric_atoms)
+    hierarchy = self.model.get_hierarchy()
+    parts = residue_parts(hierarchy)
+    entries = []
+    for ag in hierarchy.atom_groups():
+      part = parts[ag.memory_id()]
+      found = pairs.get((part, ag.altloc))
+      if not found: continue
+      names = dict((a.name.strip(), a.name) for a in ag.atoms())
+      entries += [(part, ag.altloc, names[first], names[second])
+        for first, second in found]
+    self._existing_h_xyz = rekey_records(self._existing_h_xyz, entries)
+    self._existing_h = set(rekey_records(
+      dict.fromkeys(self._existing_h, True), entries))
+
   def _log_rename(self, parent, atom, old_name, part=None):
     '''
     Log the rename of atom (it carries the new name) if it was in the input.
@@ -5577,19 +5839,26 @@ class place_hydrogens():
 
   # ----------------------------------------------------------------------------
 
-  def find_na_terminal_h(self):
+  def find_na_terminal_h(self, hierarchy=None, supplied=None):
     '''
     Labels of the terminal hydroxyl H that this run added (na_terminal_h):
     the report of na_terminal_h_text(). H supplied in the input are not new.
+    :param hierarchy: the hierarchy to take them from, when H were removed
+    after placement (leave_out_h_on_own_mate()); None: the placed model.
+    :param supplied: with hierarchy, the memory_id() of the H of the input
+    (h_origins()).
     '''
     self.site_labels_na_terminal_h = list()
     if not self.na_terminal_h: return
-    hierarchy = self.model.get_hierarchy()
-    parts = residue_parts(hierarchy)
+    if hierarchy is None:
+      hierarchy = self.model.get_hierarchy()
+      parts = residue_parts(hierarchy)
     for a in hierarchy.atoms():
       if a.name.strip() not in ("HO5'", "HO3'"): continue
       if get_class(name=a.parent().resname) != 'common_rna_dna': continue
-      if self._atom_key(parts, a) in self._existing_h: continue
+      if supplied is not None:
+        if a.memory_id() in supplied: continue
+      elif self._atom_key(parts, a) in self._existing_h: continue
       self.site_labels_na_terminal_h.append(
         a.id_str().replace('pdb=','').replace('"',''))
 
@@ -9047,6 +9316,19 @@ class place_hydrogens():
 
   def get_model(self):
     return self.model
+
+  def h_origins(self):
+    """
+    Which H and D of the placed model were in the input, and their parents.
+
+    Returns
+    -------
+    group_args
+      h_origins() of the model; the H of the input are those kept with
+      keep_existing_H, under the names placement gave them.
+    """
+    return h_origins(self.model,
+      self._existing_h if self.keep_existing_H else set())
 
 # ------------------------------------------------------------------------------
 

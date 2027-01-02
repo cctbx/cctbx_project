@@ -35,7 +35,14 @@ import copy
 from iotbx.data_manager import DataManager
 import csv
 
-version = "3.27.5"
+version = "3.27.6"
+
+# where the hydroxyl H added at nucleic-acid ends, the list of H not placed
+# and the protonation states go in the description: written after the
+# Optimizer (_LeaveOutHOnOwnMate())
+_NA_ENDS_MARK = '\x00nucleic-acid ends\x00'
+_NOT_PLACED_MARK = '\x00H not placed\x00'
+_PROTONATION_MARK = '\x00protonation\x00'
 
 master_phil_str = '''
 approach = *add remove optimize place
@@ -1532,11 +1539,17 @@ NOTES:
                  reduce_add_h_obj.metal_amine_text(),
                  reduce_add_h_obj.chain_start_kept_text(),
                  reduce_add_h_obj.nh2_side_fixed_text(),
-                 reduce_add_h_obj.na_terminal_h_text(),
-                 reduce_add_h_obj.na_terminal_gap_text(),
-                 reduce_add_h_obj.not_placed_text(water_rule)):
-      if text:
+                 # names H that the check after the Optimizer can remove
+                 _NA_ENDS_MARK,
+                 reduce_add_h_obj.na_terminal_gap_text()):
+      if text == _NA_ENDS_MARK:
+        self._metal_thiol_note += text
+      elif text:
         self._metal_thiol_note += '\n' + text + '\n'
+    # the list of H not placed is complete after the Optimizer
+    self._metal_thiol_note += _NOT_PLACED_MARK
+    self._placement = reduce_add_h_obj
+    self._water_rule = water_rule
     # the supplied H/D that went with the residues without restraints
     if self._unrestrained is not None and self._unrestrained.removed_hd:
       text = '\n'.join(['Supplied H/D removed from residues without '
@@ -1556,6 +1569,9 @@ NOTES:
       raise Sorry("Insufficient restraints were found for the following atoms:"+bad)
 
     self.model = reduce_add_h_obj.get_model()
+    # the H of the input and the parent of each H, by atom: the restraints
+    # describe the hierarchy here, and H are renamed after this
+    self._h_origins = reduce_add_h_obj.h_origins()
     self._placement_renames = reduce_add_h_obj.renamed_symmetric_atoms
     # input pairs keep their values per site when placement renamed their H
     self._hd_records = hd_exchange.rekey_records(self._hd_records,
@@ -3018,6 +3034,42 @@ NOTES:
 
 # ------------------------------------------------------------------------------
 
+  def _LeaveOutHOnOwnMate(self, text):
+    # An H that this run added within 0.5 A of its own symmetry mate is left
+    # out (reduce_hydrogen.leave_out_h_on_own_mate()): _FinalizeModel() would
+    # move it onto the symmetry element. After the Optimizer, which can turn
+    # an H onto its mate or away from it; an H of the input stays and is
+    # named. Completes the description: the hydroxyl H added at
+    # nucleic-acid ends, the list of H not placed and the protonation states
+    # (they name the H that are in the model). The Optimizer's lines stay as
+    # the Optimizer wrote them.
+    # :param text: The description so far.
+    # :return: The completed description.
+    hierarchy = self.model.get_hierarchy()
+    result = reduce_hydrogen.leave_out_h_on_own_mate(hierarchy,
+      self.model.crystal_symmetry(), self._h_origins)
+    lines = reduce_hydrogen.own_mate_log_lines(result)
+    if lines:
+      print('\n' + '\n'.join(lines), file=self.logger)
+    placement = getattr(self, '_placement', None)
+    if placement is not None:
+      placement.not_placed.extend(e.record for e in result.left_out)
+      if result.left_out:
+        # the H that are in the model now
+        placement.find_na_terminal_h(hierarchy, self._h_origins.supplied)
+      note = placement.na_terminal_h_text()
+      text = text.replace(_NA_ENDS_MARK, '\n' + note + '\n' if note else '')
+      note = placement.not_placed_text(self._water_rule)
+      text = text.replace(_NOT_PLACED_MARK, '\n' + note + '\n' if note else '')
+    if _PROTONATION_MARK in text:
+      text = text.replace(_PROTONATION_MARK,
+        self._ProtonationText(optimized=self.params.approach == 'add'))
+    note = reduce_hydrogen.own_mate_supplied_text(result,
+      with_model=hierarchy.models_size() > 1)
+    if note:
+      text += '\n' + note + '\n'
+    return text
+
   def _FinalizeModel(self, hierarchy):
     # The model that ends the run: a fresh, unprocessed manager built from the
     # finished hierarchy (crystal symmetry, restraint objects and
@@ -3318,6 +3370,7 @@ NOTES:
     # Input H/D check (neutron_option): records of collapsed pairs, notes and
     # floating H/D dropped there
     self._hd_records = {}
+    self._h_origins = None
     self._supplied_metal_rows = []
     self._input_notes = []
     self._input_floating = []
@@ -3472,7 +3525,8 @@ NOTES:
       outString += self._dod_renamed_note
       outString += self._unknown_atoms_note
       outString += self._metal_thiol_note
-      outString += self._ProtonationText()
+      # written when the H are final (_LeaveOutHOnOwnMate())
+      outString += _PROTONATION_MARK
       outString += self._UnchangedText()
       if neutron:
         self._CheckAmbiguousParents()
@@ -3493,7 +3547,8 @@ NOTES:
         outString += self._unknown_atoms_note
         outString += self._metal_thiol_note
         # its text goes here, written after the Optimizer (acid H angles)
-        protonationAt = len(outString)
+        # and when the H are final (_LeaveOutHOnOwnMate())
+        outString += _PROTONATION_MARK
         outString += self._UnchangedText()
         if neutron:
           self._CheckAmbiguousParents()
@@ -3522,6 +3577,9 @@ NOTES:
             'optimize them.')
         if neutron:
           self._CheckAmbiguousParents()
+        # every H is of the input; the parent of each, while the restraints
+        # describe the hierarchy
+        self._h_origins = reduce_hydrogen.h_origins(self.model)
         outString += self._SuppliedMetalHText()
         # a supplied metal-bound NH2 stays as it is: out of riding H before
         # the Optimizer builds and idealizes its manager
@@ -3678,8 +3736,6 @@ NOTES:
           'optimization\n')
 
       if self.params.approach == 'add':
-        outString = (outString[:protonationAt] +
-          self._ProtonationText(optimized=True) + outString[protonationAt:])
         outString += 'Time to Add Hydrogen = {:.3f} sec'.format(doneAdd-startAdd)+'\n'
       if optimized:
         outString += 'Time to Optimize = {:.3f} sec'.format(doneOpt-startOpt)+'\n'
@@ -3735,6 +3791,10 @@ NOTES:
               chain.remove_residue_group(rg)
           if chain.residue_groups_size() == 0:
             m.remove_chain(chain)
+
+    # after the Optimizer and its deletions, before the water H
+    if self.params.approach != 'remove':
+      outString = self._LeaveOutHOnOwnMate(outString)
 
     # Water H go on last, once every other H is final.
     if self.water_hydrogens_on():
