@@ -1,3 +1,19 @@
+2026.12
+=======
+
+* mmtbx.reduce2 no longer adds H to acid, phenol, and other O and N atoms
+  deprotonated by a bound metal, and keeps rotatable and His ring H away
+  from metals; its qmready preset is now a separate program, mmtbx.qmready
+* mmtbx.clashscore2 chooses His protonation by default, handles ligands
+  without library restraints, reports atom names as in the input file, and
+  can count clashes with symmetry mates
+* Fixed early termination of individual ADP refinement, automatic
+  optimization of coordinate and ADP weights at 1.2 A or better, faster
+  outlier rejection and side-chain fitting, and a new density search for
+  alternative conformations (mmtbx.building.alt_conf_search)
+* Faster restraints generation, especially for large models and models
+  with NCS, and faster copying and iteration of flex arrays
+
 2026.11
 =======
 
