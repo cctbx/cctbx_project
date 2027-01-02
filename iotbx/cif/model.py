@@ -670,6 +670,8 @@ class loop(MutableMapping):
 
   def update_column(self, key, values):
     assert type(key)==type(""), "first argument is column key string"
+    # the column already there, in whatever case it is spelled
+    key = self.keys_lower.get(key.lower(), key)
     if self.size() != 0:
       assert len(values) == self.size(), "len(values) %d != self.size() %d" % (
         len(values),

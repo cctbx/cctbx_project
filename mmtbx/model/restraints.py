@@ -104,13 +104,19 @@ def get_restraints_from_model_via_grm(ligand_model,
                                       ):
   """Write the restraints from the geometry using the CIF object from the beginning
 
+  With ideal=False, X-H value_dist get X-ray lengths from
+  mmtbx.hydrogens.xh_bond_lengths (or keep the input value when the bond
+  can't be classified), and value_dist_neutron (added if absent) and
+  value_dist_nucleus get the actual lengths of every bond.
+
   Args:
       ligand_model (TYPE): Model object of one entity with no alt. loc.
-      ideal (bool, optional): Use the ideal distance from the proxy rather than the acutal
+      ideal (bool, optional): Use the ideal distance from the proxy rather
+          than the actual length.
       cartesian_coordinates (bool, optional): Update the atom loop with the hierachy coordinates
 
   Returns:
-      TYPE: CIF object
+      TYPE: CIF object of the model's restraints, edited in place
 
   Raises:
       Sorry: Description
@@ -167,16 +173,44 @@ def get_restraints_from_model_via_grm(ligand_model,
     else:
       outl = 'To write restraints, a restraints file needs to be provided to refinement.'
       raise Sorry(outl)
+  xh_lengths = {}
+  if not ideal:
+    from mmtbx.hydrogens.xh_bond_lengths import classify_xh_bonds_from_cif
+    atom_elements = {}
+    for atom in ligand_model.get_hierarchy().atoms():
+      atom_elements[atom.name.strip()] = atom.element.strip()
+    xh_lengths = classify_xh_bonds_from_cif(co, atom_elements=atom_elements)
   for key, loop in co.loops.items():
     if key=='_chem_comp_bond':
       values = []
+      neutron_values = []
       for row in loop.iterrows():
         key = [row['_chem_comp_bond.atom_id_1'], row['_chem_comp_bond.atom_id_2']]
         key.sort()
         distance_ideal = bond_lookup.get(tuple(key), None)
         assert distance_ideal
+        neutron_values.append(distance_ideal)
+        pair = tuple(sorted([name.strip() for name in key]))
+        if pair in xh_lengths:
+          # X-H: the measured (QM) length is nuclear; X-ray from the table, or
+          # the input's own value when the bond can't be classified
+          xh = xh_lengths[pair]
+          if xh is None:
+            distance_ideal = float(row['_chem_comp_bond.value_dist'])
+          else:
+            distance_ideal = xh.xray
         values.append(distance_ideal)
       loop.update_column('_chem_comp_bond.value_dist', values)
+      if not ideal:
+        for column in ['_chem_comp_bond.value_dist_neutron',
+                       '_chem_comp_bond.value_dist_nucleus',
+                       ]:
+          present = column in loop
+          if present and column not in loop.keys():
+            # spelled in another case, which the monomer library doesn't read
+            del loop[column]
+          if present or column=='_chem_comp_bond.value_dist_neutron':
+            loop.update_column(column, neutron_values)
     elif key=='_chem_comp_angle':
       values = []
       for row in loop.iterrows():
