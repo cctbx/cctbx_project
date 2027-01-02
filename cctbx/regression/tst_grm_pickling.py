@@ -184,6 +184,10 @@ def make_geo_pickle_unpickle(geometry, xrs, prefix):
   # print from_file_v
   # STOP()
   assert not show_diff(init_v, from_file_v)
+  # the same with the nonbonded interactions made again, as after a move
+  grm_from_file.reset_internals()
+  energy_from_pickle = grm_from_file.energies_sites(sites_cart=xrs.sites_cart())
+  assert approx_equal(energy_original.target, energy_from_pickle.target)
   return grm_from_file
 
 def test_simple_protein(

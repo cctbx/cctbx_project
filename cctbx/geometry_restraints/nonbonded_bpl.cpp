@@ -8,6 +8,7 @@
 #include <boost/python/return_internal_reference.hpp>
 #include <boost/python/return_by_value.hpp>
 #include <scitbx/array_family/boost_python/shared_wrapper.h>
+#include <scitbx/stl/map_as_python_dict.h>
 #include <cctbx/geometry_restraints/nonbonded.h>
 
 
@@ -27,6 +28,46 @@ namespace {
         self.minimum_distance,
         self.const_shrink_donor_acceptor
         );
+    }
+
+    // a dict, not a tuple: versions without setstate can read it
+    static boost::python::dict
+    getstate(w_t const& self)
+    {
+      using scitbx::stl::boost_python::map_as_dict;
+      boost::python::dict distances;
+      for(nonbonded_distance_table::const_iterator
+            i=self.distance_table.begin();i!=self.distance_table.end();i++) {
+        distances[i->first] = map_as_dict(i->second);
+      }
+      boost::python::dict result;
+      result["distance_table"] = distances;
+      result["radius_table"] = map_as_dict(self.radius_table);
+      result["ionic_radius_table"] = map_as_dict(self.ionic_radius_table);
+      result["donor_acceptor_table"] = map_as_dict(self.donor_acceptor_table);
+      // versions without setstate need this to pickle or copy what they loaded
+      result["__getstate_manages_dict__"] = true;
+      return result;
+    }
+
+    static void
+    setstate(w_t& self, boost::python::dict state)
+    {
+      using namespace boost::python;
+      using scitbx::stl::boost_python::update_map_from_dict;
+      dict distances = extract<dict>(state["distance_table"])();
+      list keys = distances.keys();
+      for(long i=0;i<len(keys);i++) {
+        update_map_from_dict(
+          self.distance_table[extract<std::string>(keys[i])()],
+          extract<dict>(distances[keys[i]])());
+      }
+      update_map_from_dict(self.radius_table,
+        extract<dict>(state["radius_table"])());
+      update_map_from_dict(self.ionic_radius_table,
+        extract<dict>(state["ionic_radius_table"])());
+      update_map_from_dict(self.donor_acceptor_table,
+        extract<dict>(state["donor_acceptor_table"])());
     }
 
     static void
