@@ -147,6 +147,36 @@ ATOM     20  O   PRO A 454       4.328   1.201  43.695  1.00 20.00           O
 ATOM     21  CB  PRO A 454       3.262  -1.660  43.546  1.00 20.00           C
 ATOM     22  CG  PRO A 454       2.305  -2.684  44.151  1.00 20.00           C
 """
+# caps: 3C3H (N-CB-CA-C) and 4A1W (N-CA-CB-C)
+ACE_XPC = CRYST1 + """\
+ATOM      1  C   ACE A   1       7.656   3.647  21.521  1.00 20.00           C
+ATOM      2  O   ACE A   1       8.146   2.523  21.424  1.00 20.00           O
+ATOM      3  CH3 ACE A   1       6.188   3.823  21.780  1.00 20.00           C
+ATOM      4  N   XPC A   2       8.373   4.760  21.407  1.00 20.00           N
+ATOM      5  CB  XPC A   2       9.835   4.764  21.150  1.00 20.00           C
+ATOM      6  CG  XPC A   2      10.368   6.192  21.378  1.00 20.00           C
+ATOM      7  ND  XPC A   2      11.817   6.057  21.810  1.00 20.00           N
+ATOM      8  CE  XPC A   2      11.986   4.640  22.390  1.00 20.00           C
+ATOM      9  CA  XPC A   2      10.773   3.811  21.948  1.00 20.00           C
+ATOM     10  C   XPC A   2      11.253   2.541  21.215  1.00 20.00           C
+ATOM     11  O   XPC A   2      11.429   2.468  20.024  1.00 20.00           O
+"""
+B3Y_NH2 = CRYST1 + """\
+ATOM      1  O   B3Y A   1     -33.113  -8.493  35.120  1.00 20.00           O
+ATOM      2  C   B3Y A   1     -32.892  -7.642  34.265  1.00 20.00           C
+ATOM      3  CB  B3Y A   1     -31.501  -7.460  33.679  1.00 20.00           C
+ATOM      4  CA  B3Y A   1     -31.199  -8.622  32.728  1.00 20.00           C
+ATOM      5  N   B3Y A   1     -32.191  -8.607  31.676  1.00 20.00           N
+ATOM      6  CG  B3Y A   1     -29.802  -8.470  32.142  1.00 20.00           C
+ATOM      7  CD  B3Y A   1     -29.251  -9.807  31.688  1.00 20.00           C
+ATOM      8  CE2 B3Y A   1     -29.332 -10.190  30.353  1.00 20.00           C
+ATOM      9  CF2 B3Y A   1     -28.819 -11.413  29.944  1.00 20.00           C
+ATOM     10  CZ  B3Y A   1     -28.219 -12.270  30.865  1.00 20.00           C
+ATOM     11  OH  B3Y A   1     -27.717 -13.475  30.463  1.00 20.00           O
+ATOM     12  CF1 B3Y A   1     -28.125 -11.886  32.199  1.00 20.00           C
+ATOM     13  CE1 B3Y A   1     -28.641 -10.654  32.605  1.00 20.00           C
+ATOM     14  N   NH2 A   2     -33.845  -6.860  33.765  1.00 20.00           N
+"""
 
 def link_restraints(pdb_str, phil_str=""):
   """
@@ -303,6 +333,33 @@ def exercise_long_bond():
   assert link["bond"] == ("C", "N"), link
   assert link["omega"] == ("CB", "C", "N", "CA", 180), link
 
+def exercise_caps():
+  """The links of caps use the atoms bonded in the beta-amino acid."""
+  link, = link_restraints(ACE_XPC)
+  assert link["bond"] == ("C", "N"), link
+  assert set(link["angles"]) == set([
+    ("O", "C", "N"), ("CH3", "C", "N"), ("C", "N", "CB")]), link
+  assert link["omega"] == ("CH3", "C", "N", "CB", 180), link
+  assert set(["CH3", "C", "O", "N", "CB"]) in link["planes"], link
+  # FOR: O takes the place of CH3
+  lines = [line.replace("ACE", "FOR") for line in ACE_XPC.splitlines()
+    if line[12:16].strip() != "CH3"]
+  link, = link_restraints("\n".join(lines))
+  assert link["angles"] == {("O", "C", "N"): 123, ("C", "N", "CB"): 121.7}, \
+    link
+  assert link["omega"] == ("O", "C", "N", "CB", 0), link
+  link, = link_restraints(B3Y_NH2)
+  assert set(link["angles"]) == set([
+    ("O", "C", "N"), ("CB", "C", "N")]), link
+  assert set(["CB", "C", "O", "N"]) in link["planes"], link
+  # NME: N and CA of LEU, its methyl group is named C
+  lines = [line.replace("CA  LEU", "C   NME").replace("LEU", "NME")
+    for line in B3K_LEU.splitlines()
+    if line[17:20] != "LEU" or line[12:16].strip() in ("N", "CA")]
+  link, = link_restraints("\n".join(lines))
+  assert set(link["angles"]) == set([
+    ("O", "C", "N"), ("CB", "C", "N"), ("C", "N", "C")]), link
+
 if (__name__ == "__main__"):
   exercise_names()
   exercise_side_chain()
@@ -312,4 +369,5 @@ if (__name__ == "__main__"):
   exercise_cis_trans_specification()
   exercise_peptide_plane()
   exercise_long_bond()
+  exercise_caps()
   print("OK")
