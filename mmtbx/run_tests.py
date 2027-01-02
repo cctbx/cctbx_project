@@ -132,6 +132,7 @@ general_tests = [
   #
   ["$D/regression/tst_fmodel.py", "1"],
   ["$D/regression/tst_fmodel.py", "2"],
+  "$D/regression/tst_fit_residues_neighbors.py",
   "$D/regression/tst_utils.py",
   "$D/regression/tst_alignment.py",
   ["$D/regression/tst_fmodel_fd.py", "P31"],
@@ -311,6 +312,7 @@ general_tests = [
   "$D/refinement/real_space/tst_fit_residues_neighbors.py",
   "$D/refinement/real_space/tst_fit_ext_angles.py",
   "$D/refinement/real_space/tst_fit_residue_0.py",
+  "$D/refinement/real_space/tst_backrub_move.py",
   "$D/refinement/real_space/tst_fit_residue_0H.py",
   "$D/refinement/real_space/tst_fit_residue_1.py",
   "$D/refinement/real_space/tst_fit_residue_1H.py",
