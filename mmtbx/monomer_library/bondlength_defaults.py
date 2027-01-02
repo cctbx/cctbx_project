@@ -3279,7 +3279,7 @@ def generic_metal_run(metal_element,
   if coordination_atom_element=="O":
     # is this too harsh? excludes non-standard aminoacids
     if resName.upper() in three_letter_given_one_letter.values():
-      if name and name=="O":
+      if name and name.strip()=="O":
         result = carbonyl.get(metal_element.capitalize(), None)
         return result
   element_defaults = local_metal_defaults.get(coordination_atom_element,

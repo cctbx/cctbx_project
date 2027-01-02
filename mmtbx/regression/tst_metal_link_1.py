@@ -4,6 +4,73 @@ import iotbx.pdb
 import time
 from libtbx.utils import null_out
 
+# Ca 201 of 2QNG (X-ray, 1.40 A) with its ligands
+pdb_str_ca = """\
+ATOM     98  N   TRP A  17      38.955  20.931  31.417  1.00  7.43           N
+ATOM     99  CA  TRP A  17      39.643  21.787  32.368  1.00  8.50           C
+ATOM    100  C   TRP A  17      40.839  22.403  31.669  1.00  8.27           C
+ATOM    101  O   TRP A  17      41.202  22.014  30.546  1.00  8.61           O
+ATOM    102  CB  TRP A  17      40.056  21.034  33.649  1.00  8.57           C
+ATOM    103  CG  TRP A  17      41.075  19.968  33.464  1.00  7.50           C
+ATOM    104  CD1 TRP A  17      42.412  20.063  33.753  1.00  8.64           C
+ATOM    105  CD2 TRP A  17      40.873  18.634  32.943  1.00  7.06           C
+ATOM    106  NE1 TRP A  17      43.050  18.866  33.478  1.00  9.98           N
+ATOM    107  CE2 TRP A  17      42.121  17.971  32.993  1.00  8.28           C
+ATOM    108  CE3 TRP A  17      39.755  17.916  32.513  1.00  7.92           C
+ATOM    109  CZ2 TRP A  17      42.287  16.650  32.575  1.00  9.19           C
+ATOM    110  CZ3 TRP A  17      39.918  16.595  32.095  1.00  9.10           C
+ATOM    111  CH2 TRP A  17      41.177  15.975  32.120  1.00  8.04           C
+ATOM    507  N   GLY A  69      44.898  18.202  30.821  1.00  9.50           N
+ATOM    508  CA  GLY A  69      43.978  19.245  30.434  1.00  8.57           C
+ATOM    509  C   GLY A  69      44.438  20.086  29.247  1.00  8.44           C
+ATOM    510  O   GLY A  69      43.710  20.982  28.819  1.00  8.26           O
+ATOM    520  N   GLY A  71      44.670  21.361  25.794  1.00  7.49           N
+ATOM    521  CA  GLY A  71      43.780  21.151  24.660  1.00  8.29           C
+ATOM    522  C   GLY A  71      42.470  21.873  24.863  1.00  7.35           C
+ATOM    523  O   GLY A  71      41.904  21.840  25.970  1.00  8.11           O
+ATOM    553  N   ASP A  75      38.196  17.520  27.111  1.00  8.29           N
+ATOM    554  CA  ASP A  75      39.452  16.801  27.318  1.00  8.01           C
+ATOM    555  C   ASP A  75      39.266  15.306  27.524  1.00  8.50           C
+ATOM    556  O   ASP A  75      40.131  14.517  27.140  1.00  9.73           O
+ATOM    557  CB  ASP A  75      40.207  17.377  28.521  1.00  8.02           C
+ATOM    558  CG  ASP A  75      40.586  18.820  28.314  1.00  6.89           C
+ATOM    559  OD1 ASP A  75      41.402  19.115  27.402  1.00  8.64           O
+ATOM    560  OD2 ASP A  75      40.093  19.681  29.054  1.00  8.74           O
+HETATM 1410 CA    CA A 201      41.478  21.516  28.256  1.00  7.76          CA
+HETATM 1413  O   HOH A 204      42.185  23.796  28.247  1.00  9.12           O
+HETATM 1417  O   HOH A 208      39.393  22.460  27.717  1.00  9.14           O
+"""
+
+def exercise_carbonyl():
+  """
+  With link_metals=True, automatic linking restrains the Ca to the backbone
+  O of Trp 17, Gly 69 and Gly 71 with the carbonyl value of the metal table,
+  2.36 +- 0.10 A. The backbone O of a residue with its own side-chain value,
+  Tyr with Zn, also gets the carbonyl value.
+  """
+  from libtbx.test_utils import approx_equal
+  from mmtbx.monomer_library import bondlength_defaults
+  pdb_inp = iotbx.pdb.input(lines=pdb_str_ca, source_info=None)
+  params = mmtbx.model.manager.get_default_pdb_interpretation_params()
+  params.pdb_interpretation.automatic_linking.link_metals=True
+  m = mmtbx.model.manager(model_input=pdb_inp, log=null_out())
+  m.process(pdb_interpretation_params=params, make_restraints=True)
+  atoms = m.get_hierarchy().atoms()
+  ca = [a.i_seq for a in atoms if a.element.strip().upper() == "CA"]
+  carbonyl_o = [a.i_seq for a in atoms
+                if a.name == " O  " and a.parent().resname != "HOH"]
+  bond_proxies_simple, asu = m.get_restraints_manager(
+    ).geometry.get_all_bond_proxies(sites_cart=atoms.extract_xyz())
+  links = [p for p in bond_proxies_simple
+           if ca[0] in p.i_seqs and set(p.i_seqs) & set(carbonyl_o)]
+  assert len(links) == 3, links
+  for p in links:
+    assert approx_equal(p.distance_ideal, 2.36)
+    assert approx_equal(p.weight, 1/0.10**2)
+  assert approx_equal(
+    bondlength_defaults.generic_metal_run("Zn", "O", "TYR", " O  "),
+    bondlength_defaults.carbonyl["Zn"])
+
 pdb_str = """
 CRYST1   20.645   25.843   29.055  90.00  90.00  90.00 P 1
 SCALE1      0.048438  0.000000  0.000000        0.00000
@@ -124,5 +191,6 @@ def run():
 
 if (__name__ == "__main__"):
   t0 = time.time()
+  exercise_carbonyl()
   run()
   print("Time: %6.3f"%(time.time()-t0))
