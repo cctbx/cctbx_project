@@ -70,6 +70,9 @@ def print_restraints(db):
 def check_other_in_database(metal, other):
   sub = database.get(metal.name.strip(), None)
   if sub is None: return False
+  # keys such as ('ZN', 'SG') hold the metal's own name: an atom of that
+  # name is another metal, not a ligand
+  if other.name.strip()==metal.name.strip(): return False
   for key, item in sub.items():
     for atoms in item:
       if other.name.strip() in atoms: return True
@@ -84,6 +87,36 @@ def get_metal_coordination_proxies(pdb_hierarchy,
                                    log=sys.stdout,
                                    add_segid=None,
                                    verbose=False):
+  """Return the ligand atoms of each metal of the library.
+
+  Parameters
+  ----------
+  pdb_hierarchy : iotbx.pdb.hierarchy.root
+    The model.
+  nonbonded_proxies : cctbx.geometry_restraints.nonbonded_sorted_asu_proxies
+    Its nonbonded pairs. A pair of a metal and an atom of a name the
+    library has for it (SG, ND1 or NE2 for a Zn), within the cutoff of
+    each other, makes the atom a ligand of the metal; of several such
+    atoms of one residue, only the nearest.
+  params : libtbx.phil.scope_extract, optional
+    Its hbond_distance_cutoff is the cutoff (A); 3 without params.
+  verbose : bool
+    Print the metals and their ligand atoms.
+  sorted_nb_proxies_res, prefix, log, add_segid
+    Not used.
+
+  Returns
+  -------
+  dict
+    For the i_seq of each metal with such an atom within the cutoff:
+    {'metal': the metal atom, 'others': the list of its ligand atoms}. A
+    metal of the same name is no ligand. Two different Zn that are a
+    nonbonded pair closer than 2.5 A are not bonded to the same atom: an
+    atom that get_proxies_zn would bond to both stays with the Zn that
+    gets more bonds (the first of the two in the model when they get as
+    many) and is taken from the list of the other, which can end up
+    empty.
+  """
   def is_residue_already_linked_to_metal(linked, atom):
     for link in linked:
       if link.parent().id_str()==atom.parent().id_str():
@@ -95,6 +128,11 @@ def get_metal_coordination_proxies(pdb_hierarchy,
   if params is not None:
     hbond_distance_cutoff = params.hbond_distance_cutoff
   mbonds = {}
+  # Two metals closer than this (A) are taken as not both there, whatever
+  # their occupancies (two Zn bridged by two SG in one plane are 2.69 A
+  # apart at the library's values for four Cys)
+  metal_metal_min = 2.5
+  close_metals = [] # pairs of different metals closer than metal_metal_min
   selection_string = " or ".join(["element ZN"])
   s = pdb_hierarchy.atom_selection_cache().selection(selection_string)
   if s.all_eq(False):
@@ -120,6 +158,10 @@ def get_metal_coordination_proxies(pdb_hierarchy,
         metal = a2
         other = a1
       if metal:
+        if (other.name.strip()==metal.name.strip() and
+            other.i_seq!=metal.i_seq and # not its own symmetry mate
+            dist<metal_metal_min):
+          close_metals.append((metal.i_seq, other.i_seq))
         if not check_other_in_database(metal, other): continue
         mbonds.setdefault(metal.i_seq, {})
         mbonds[metal.i_seq]['metal'] = metal
@@ -132,6 +174,26 @@ def get_metal_coordination_proxies(pdb_hierarchy,
           sub = mbonds[metal.i_seq]['others']
           if other not in sub:
             sub.append(other)
+
+  # Two such Zn are not bonded to the same atom: they would lose the
+  # nonbonded restraint between them. An atom that both would be bonded to
+  # stays with the Zn that gets more bonds (the first of the two in the
+  # model when they get as many), so that a site the library has keeps it.
+  def bonded(i_seq):
+    # the i_seqs of the atoms that get a bond to this Zn
+    if i_seq not in mbonds: return [] # a Zn without ligand atoms
+    return [p.i_seqs[1] for p in get_proxies_zn({i_seq: mbonds[i_seq]})[0]]
+  for i_seq, j_seq in close_metals:
+    first = min(i_seq, j_seq)
+    second = max(i_seq, j_seq)
+    bonded_first = bonded(first)
+    bonded_second = bonded(second)
+    loser = second
+    if len(bonded_second)>len(bonded_first):
+      loser = first
+    for i_seq_other in bonded_first:
+      if i_seq_other in bonded_second:
+        mbonds[loser]['others'].remove(atoms[i_seq_other])
 
   pairs = []
   if verbose:
@@ -155,16 +217,39 @@ def _angle_generator(atoms):
      yield a1, atoms['metal'], a2
 
 def _default_bonds(atoms,
-                   distance_ideal=2.3,
-                   sigma=0.03,
+                   distance_ideal=None,
+                   sigma=None,
                    origin_id_key='metal coordination',
                    ):
+  """Return bond proxies from the metal to each of its ligands.
+
+  Parameters
+  ----------
+  atoms : dict
+    'metal': the metal atom; 'others': the list of its ligand atoms.
+  distance_ideal, sigma : float, optional
+    Ideal length and sigma (A) of every bond. Give both, or give neither to
+    take each bond from bondlength_defaults.run() (2.3 +- 0.03 A where it
+    has no value).
+  origin_id_key : str
+    Origin of the proxies.
+
+  Returns
+  -------
+  list of cctbx.geometry_restraints.bond_simple_proxy
+  """
+  from mmtbx.monomer_library import bondlength_defaults
   tmp = []
   for a1, a2 in _bond_generator(atoms):
+    bond_ideal, bond_sigma = distance_ideal, sigma
+    if bond_ideal is None:
+      bond_ideal, bond_sigma = bondlength_defaults.run(a1, a2)
+    if bond_ideal is None: # a ligand element without a value
+      bond_ideal, bond_sigma = 2.3, 0.03
     p = geometry_restraints.bond_simple_proxy(
       i_seqs=[a1.i_seq, a2.i_seq],
-      distance_ideal=distance_ideal,
-      weight=1.0/sigma**2,
+      distance_ideal=bond_ideal,
+      weight=1.0/bond_sigma**2,
       slack=0,
       top_out=False,
       limit=1,
@@ -173,7 +258,7 @@ def _default_bonds(atoms,
   return tmp
 
 def _default_bonds_zn(atoms):
-  return _default_bonds(atoms) # defaults to ZN
+  return _default_bonds(atoms) # each bond from bondlength_defaults
 
 def _default_bonds_mg_nuc(atoms):
   return _default_bonds(atoms,

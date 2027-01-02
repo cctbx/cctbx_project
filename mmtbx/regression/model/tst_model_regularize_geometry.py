@@ -156,9 +156,9 @@ HETATM 1815 ZN    ZN A 352      16.052  15.301  13.150  1.00124.81          ZN
 END
 """
 
-# The three His and the Zn of the zinc site of 3ks3 (0.9 A resolution):
-# Zn-N 2.02-2.04 A, 0.3 A shorter than the ideal length of the restraints
-# (2.30 A, sigma 0.03 A). In a P 1 box.
+# The three His and the Zn of the zinc site of 3ks3 (0.9 A resolution), the
+# Zn moved 0.35 A towards NE2 of His 94: that Zn-N is 1.68 A, 0.35 A shorter
+# than the ideal length of the restraints (2.03 A, sigma 0.05 A). In a P 1 box.
 pdb_str_zn_his = """\
 CRYST1   30.000   30.000   30.000  90.00  90.00  90.00 P 1
 ATOM      1  N   HIS A  94      12.392  17.495  12.012  1.00  5.61           N
@@ -191,7 +191,7 @@ ATOM     27  ND1 HIS A 119      15.433  15.720  17.676  1.00  5.96           N
 ATOM     28  CD2 HIS A 119      13.546  15.055  18.628  1.00  5.67           C
 ATOM     29  CE1 HIS A 119      15.713  14.788  18.579  1.00  5.93           C
 ATOM     30  NE2 HIS A 119      14.598  14.368  19.167  1.00  6.15           N
-HETATM   31 ZN    ZN A 262      16.871  16.351  16.401  1.00  5.63          ZN
+HETATM   31 ZN    ZN A 262      16.745  16.499  16.110  1.00  5.63          ZN
 END
 """
 
@@ -556,20 +556,21 @@ def exercise_metal_coordination():
 
 def exercise_metal_coordination_untouched():
   """A bond to a metal many sigmas from the ideal length of the restraints
-  but not collapsed is not an outlier: the Zn-N bonds of 3ks3 are 9-10
-  sigma short of an ideal that is too long for them, and stay."""
+  but not collapsed is not an outlier: with the Zn of 3ks3 moved 0.35 A
+  towards one His, that Zn-N bond is 7 sigma short of the ideal, and the
+  site stays."""
   from cctbx.geometry_restraints.linking_class import linking_class
   model = get_model(pdb_str_zn_his)
   sites_cart_start = model.get_sites_cart().deep_copy()
   d = zn_distances(model, ["ND1", "NE2"])
-  assert len(d) == 3 and 1.95 < min(d) and max(d) < 2.05, d
+  assert len(d) == 3 and 1.6 < min(d) < 1.75 and max(d) < 2.25, d
   metal = linking_class().get_origin_id('metal coordination')
   grm = model.get_restraints_manager().geometry
   bond_proxies = grm.pair_proxies(sites_cart=sites_cart_start).bond_proxies
   z = flex.sqrt(bond_proxies.residuals(sites_cart=sites_cart_start))
   z_metal = [z[k] for k, p in enumerate(bond_proxies.simple)
              if p.origin_id == metal]
-  assert len(z_metal) == 3 and min(z_metal) > 6, z_metal
+  assert len(z_metal) == 3 and max(z_metal) > 6, z_metal
   v = violations(model)
   assert len(v.bonds) == 0 and len(v.clashes) == 0, (v.bonds, v.clashes)
   r = model.regularize_geometry()
