@@ -17,6 +17,12 @@ metal_defaults = {
       "HOH" : [2.07, 0.05],
       "ASP" : [2.07, 0.10],
       },
+    # Mg-N(His): median of chlorophyll Mg-N(His) in X-ray entries at 2.0 A
+    # or better (#1300); DFT agrees (Heimdal et al., J. Biol. Inorg. Chem.
+    # 12 (2007) 49-61)
+    "N" : {
+      "HIS" : [2.20, 0.05],
+      },
     },
   "K" : {
     "O" : {
@@ -3357,6 +3363,24 @@ def get_basepair_target_distance(atom1, atom2, which_basepair):
                         # is so distorted that wrong atoms seems to be linked
 
 def run(atom1, atom2, return_non_protein=True):
+  """
+  Target and sigma of the bond of an automatic link.
+
+  Parameters
+  ----------
+  atom1, atom2 : iotbx.pdb.hierarchy.atom or eLBOW atom
+    The linked atoms, in either order.
+  return_non_protein : bool
+    If True, a ligand atom of a residue the metal table does not list gets
+    the metal's non-protein value; if False, the fallback below.
+
+  Returns
+  -------
+  list or tuple
+    (target in A, sigma in A). A pair the metal table has no value for
+    gets get_default_bondlength(), which may be None, with sigma 0.25 when
+    either atom is a metal and 0.01 otherwise.
+  """
   from mmtbx.monomer_library.linking_utils import ad_hoc_single_metal_residue_element_types
   metal = None
   coordination_atom = None
@@ -3383,14 +3407,22 @@ def run(atom1, atom2, return_non_protein=True):
                              return_non_protein=return_non_protein,
         )
   if rc is None:
+    from cctbx.eltbx.chemical_elements import metals_upper_set
+    metals = metals_upper_set()
+    sigma = 0.01
+    # Se, Te and Sb, also in ad_hoc_single_metal_residue_element_types,
+    # are not metals and keep 0.01
+    if (atom1.element.strip().upper() in metals
+        or atom2.element.strip().upper() in metals):
+      sigma = non_protein_sigma
     if not hasattr(atom1, "symbol"): # iotbx atom
       return get_default_bondlength(atom1.element.strip(),
                                     atom2.element.strip(),
-                                    ), 0.01
+                                    ), sigma
     else:
       return get_default_bondlength(atom1.symbol,
                                     atom2.symbol,
-                                    ), 0.01
+                                    ), sigma
   else: return rc
 
 if __name__=="__main__":
